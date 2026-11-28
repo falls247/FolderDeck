@@ -179,6 +179,29 @@ public sealed class TextPreviewTests : IDisposable
         Assert.Equal(["only in the cloud"], TextPreview.Read(path)!.Lines);
     }
 
+    [Fact]
+    public void Line_count_of_a_whole_file_is_exact_and_counts_every_kind_of_break()
+    {
+        // CR LF, LF, a lone CR, and a last line without a break: 4 lines, beyond the 2 shown.
+        var excerpt = TextPreview.Read(Write("breaks.txt", Encoding.UTF8.GetBytes("a\r\nb\nc\rd")), maxLines: 2);
+
+        Assert.NotNull(excerpt);
+        Assert.Equal(4, excerpt.LineCount);
+        Assert.True(excerpt.LineCountComplete);
+        Assert.Equal("4 行", excerpt.LineCountText);
+    }
+
+    [Fact]
+    public void Line_count_of_a_file_longer_than_the_bytes_read_is_a_lower_bound()
+    {
+        var excerpt = TextPreview.Read(Write("long.log", Encoding.UTF8.GetBytes(string.Concat(Enumerable.Repeat("line\n", 3000)))), maxBytes: 1000);
+
+        Assert.NotNull(excerpt);
+        Assert.False(excerpt.LineCountComplete);
+        Assert.Equal(200, excerpt.LineCount); // 1000 bytes = 200 whole lines; the file goes on
+        Assert.Equal("200 行以上", excerpt.LineCountText);
+    }
+
     private string Write(string name, byte[] bytes)
     {
         string path = Path.Combine(_dir, name);

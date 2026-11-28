@@ -64,6 +64,11 @@ public sealed class PreviewTests : IDisposable
     [InlineData("setup.exe", PreviewKind.None)]
     [InlineData("noext", PreviewKind.None)]
     [InlineData("dot.", PreviewKind.None)]
+    [InlineData("manual.PDF", PreviewKind.Pdf)]
+    [InlineData("photos.zip", PreviewKind.Archive)]
+    [InlineData("lib.jar", PreviewKind.Archive)]
+    [InlineData("pkg.nupkg", PreviewKind.Archive)]
+    [InlineData("backup.7z", PreviewKind.None)]
     public void Kind_of_a_file_follows_its_extension(string name, PreviewKind expected) =>
         Assert.Equal(expected, PreviewKinds.KindOf(name));
 

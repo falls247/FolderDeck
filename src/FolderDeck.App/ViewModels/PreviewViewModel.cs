@@ -61,14 +61,24 @@ public sealed partial class PreviewViewModel : ObservableObject
     {
         Row = row;
         Title = row.Name;
-        InfoText = $"{Formatting.FileSize(row.Length)} · {Formatting.DateTimeText(new DateTimeOffset(DateTime.SpecifyKind(row.ModifiedUtc, DateTimeKind.Utc)))}";
+        _baseInfo = $"{Formatting.FileSize(row.Length)} · {Formatting.DateTimeText(new DateTimeOffset(DateTime.SpecifyKind(row.ModifiedUtc, DateTimeKind.Utc)))}";
+        _infoText = _baseInfo;
     }
+
+    /// <summary>Size and modified time, from the listing.</summary>
+    private readonly string _baseInfo;
 
     public EntryRowViewModel Row { get; }
 
     public string Title { get; }
 
-    public string InfoText { get; }
+    /// <summary>Size · modified time, then what was learnt of the content (lines, pixels, pages, files) once read.</summary>
+    [ObservableProperty]
+    private string _infoText;
+
+    /// <summary>Adds <paramref name="detail"/> (e.g. "120 行", "1920 × 1080") after the size and time; empty: just those.</summary>
+    public void SetDetail(string? detail) =>
+        InfoText = string.IsNullOrEmpty(detail) ? _baseInfo : $"{_baseInfo} · {detail}";
 
     public string ToolTipText => $"{Row.Path}\nクリックで開く";
 
@@ -90,6 +100,7 @@ public sealed partial class PreviewViewModel : ObservableObject
     {
         Lines = text.Lines;
         IsTruncated = text.Truncated;
+        SetDetail(text.LineCountText);
         IsLoading = false;
         Content = PreviewContent.Text;
     }

@@ -145,9 +145,10 @@
                         <DataTrigger Binding="{Binding IsGrouped}" Value="True">
                             <Setter TargetName="GroupHandle" Property="Visibility" Value="Visible" />
                         </DataTrigger>
-                        <Trigger SourceName="GroupHandle" Property="IsMouseOver" Value="True">
+                        <!-- thick over the whole group while the pointer is on its bar or it is dragged by it (FolderTabStrip.UpdateHotGroup) -->
+                        <DataTrigger Binding="{Binding IsGroupBarHot}" Value="True">
                             <Setter TargetName="GroupBar" Property="Height" Value="4" />
-                        </Trigger>
+                        </DataTrigger>
                         <DataTrigger Binding="{Binding IsOnScreen}" Value="True">
                             <Setter TargetName="GroupBar" Property="Background" Value="{DynamicResource Brush.Accent}" />
                         </DataTrigger>

@@ -4,7 +4,8 @@ using FolderDeck.Shell;
 namespace FolderDeck.Services;
 
 /// <summary>
-/// Text excerpts for the hover preview — Word paragraphs, sheet cells, text-file lines — read on a
+/// Text excerpts for the hover preview — Word paragraphs, sheet cells, text-file lines, a PDF's page
+/// count, a zip archive's file count — read on a
 /// background thread and kept in a small LRU (keyed by path, modification time and length) so
 /// resting on the same row again shows them at once. Failures are not cached.
 /// </summary>
@@ -18,8 +19,9 @@ public sealed class PreviewTextCache
     private readonly LruCache<string, object> _cache = new(Capacity, 16L * 1024 * 1024, EstimateBytes);
 
     /// <summary>
-    /// A <see cref="WordExcerpt"/>, <see cref="SheetExcerpt"/> or <see cref="TextExcerpt"/> for
-    /// <paramref name="kind"/>, or null when the file cannot be read (or is binary).
+    /// A <see cref="WordExcerpt"/>, <see cref="SheetExcerpt"/>, <see cref="TextExcerpt"/>,
+    /// <see cref="PdfSummary"/> or <see cref="ArchiveSummary"/> for <paramref name="kind"/>, or null when
+    /// the file cannot be read (or is binary).
     /// </summary>
     public async Task<object?> GetAsync(string path, PreviewKind kind, DateTime modifiedUtc, long length, CancellationToken cancellationToken)
     {
@@ -30,20 +32,25 @@ public sealed class PreviewTextCache
         }
 
         object? excerpt;
+        using var reading = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        var token = reading.Token; // also cancelled at the timeout: a reader that checks it stops (a stalled read call does not)
         try
         {
             excerpt = await Task.Run<object?>(
                 () => kind switch
                 {
-                    PreviewKind.WordDocument => OfficeText.ReadWord(path, cancellationToken: cancellationToken),
-                    PreviewKind.Spreadsheet => OfficeText.ReadSheet(path, cancellationToken: cancellationToken),
-                    PreviewKind.Text => TextPreview.Read(path, cancellationToken: cancellationToken),
+                    PreviewKind.WordDocument => OfficeText.ReadWord(path, cancellationToken: token),
+                    PreviewKind.Spreadsheet => OfficeText.ReadSheet(path, cancellationToken: token),
+                    PreviewKind.Text => TextPreview.Read(path, cancellationToken: token),
+                    PreviewKind.Pdf => PdfInfo.Read(path, token),
+                    PreviewKind.Archive => ArchiveInfo.Read(path, token),
                     _ => null,
                 },
-                cancellationToken).WaitAsync(ReadTimeout, cancellationToken).ConfigureAwait(false);
+                token).WaitAsync(ReadTimeout, cancellationToken).ConfigureAwait(false);
         }
         catch (TimeoutException)
         {
+            reading.Cancel();
             return null; // a stalled drive: the read finishes (or not) in the background, unused
         }
 

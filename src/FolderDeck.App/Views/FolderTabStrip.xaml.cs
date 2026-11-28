@@ -61,6 +61,13 @@ public partial class FolderTabStrip : UserControl
         DataContextChanged += OnDataContextChanged;
         Tabs.PreviewMouseLeftButtonDown += OnLeftDown;
         Tabs.MouseMove += OnMouseMove;
+        Tabs.MouseLeave += (_, _) =>
+        {
+            if (!(_groupDrag && _moving)) // a press on the bar that left the strip before a drag began is no drag
+            {
+                UpdateHotGroup(null);
+            }
+        };
         Tabs.PreviewMouseLeftButtonUp += (_, e) => EndPress(e);
         Tabs.LostMouseCapture += (_, _) =>
         {
@@ -85,6 +92,7 @@ public partial class FolderTabStrip : UserControl
             _selectOnRelease = false;
             _shownAtPress = null;
             _groupDrag = false;
+            UpdateHotGroup(null);
         };
         Tabs.PreviewMouseDown += OnMouseDown;
         Tabs.MouseRightButtonUp += OnRightUp;
@@ -429,8 +437,28 @@ public partial class FolderTabStrip : UserControl
         }
     }
 
+    /// <summary>
+    /// Thickens the bar over the whole group of <paramref name="tab"/> (null: no group's bar), as one
+    /// bar: each tab draws its own piece of it, so the pointer over one piece marks them all.
+    /// </summary>
+    private void UpdateHotGroup(TabLayoutViewModel? tab)
+    {
+        if (_vm is null)
+        {
+            return;
+        }
+
+        var block = tab is { IsGrouped: true } && _vm.StripBlocks().FirstOrDefault(b => b.Contains(tab)) is { } tabs ? tabs : [];
+        foreach (var each in _vm.Tabs)
+        {
+            each.IsGroupBarHot = block.Contains(each);
+        }
+    }
+
     private void OnMouseMove(object sender, MouseEventArgs e)
     {
+        // The bar stays thick over the group dragged by it, whatever is under the pointer meanwhile.
+        UpdateHotGroup(_groupDrag && _moving ? _pressed : OnGroupHandle(e.OriginalSource) ? TabAt(e.OriginalSource) : null);
         if (_pressed is not { } tab || _vm is null || e.LeftButton != MouseButtonState.Pressed)
         {
             return;
@@ -640,6 +668,7 @@ public partial class FolderTabStrip : UserControl
         _shownAtPress = null;
         EndDragVisuals();
         _groupDrag = false;
+        UpdateHotGroup(null); // the next move marks the bar under the pointer again
         if (tab is null || _vm is null)
         {
             return;
@@ -750,6 +779,13 @@ public partial class FolderTabStrip : UserControl
         var others = new MenuItem { Header = "ほかのタブを閉じる", IsEnabled = vm.Tabs.Count > 1 };
         others.Click += (_, _) => _ = vm.CloseOtherTabsAsync(tab);
         menu.Items.Add(others);
+        if (vm.IsInGroup(tab))
+        {
+            var closeGroup = new MenuItem { Header = "現在のグループを閉じる" };
+            closeGroup.Click += (_, _) => _ = vm.CloseGroupOfAsync(tab);
+            menu.Items.Add(closeGroup);
+        }
+
         menu.Items.Add(new Separator());
 
         // The key acts on the last closed tab whatever tab was right-clicked: its keys belong here.

@@ -422,6 +422,22 @@ public sealed class ThumbnailService : IDisposable
         && (PreviewKinds.IsOpenXml(path) || PreviewKinds.KindOf(path) == PreviewKind.Image)
         && FileContent.IsCloudOnly(path);
 
+    /// <summary>
+    /// The pixel size of a picture decoded here (<see cref="ImageDecoder.ReadSize"/>: its header only),
+    /// on the decode workers; null for other formats, a cloud-only file or a failure.
+    /// </summary>
+    public async Task<(int Width, int Height)?> ReadSizeAsync(string path, CancellationToken cancellationToken)
+    {
+        try
+        {
+            return await _decoders.RunAsync(() => ImageDecoder.ReadSize(path), cancellationToken, CallTimeout).ConfigureAwait(true);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            return null; // a stalled drive or a full queue: no size
+        }
+    }
+
     public void Clear()
     {
         _cache.Clear();

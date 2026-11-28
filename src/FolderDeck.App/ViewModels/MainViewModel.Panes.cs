@@ -517,6 +517,55 @@ public sealed partial class MainViewModel
     }
 
     /// <summary>
+    /// Whether <paramref name="tab"/> is in a pane group (its menu offers 「現在のグループを閉じる」).</summary>
+    public bool IsInGroup(TabLayoutViewModel tab) => GroupOf(tab.ActivePane) is not null;
+
+    /// <summary>Whether a group opened from (or registered as) <paramref name="row"/> is open (its menu offers 「現在のグループを閉じる」).</summary>
+    public bool HasOpenGroup(RegisteredPaneItemViewModel row) => _groups.Any(g => g.RegisteredPaneId == row.Id);
+
+    /// <summary>「現在のグループを閉じる」 of a tab's menu: closes every tab of its group.</summary>
+    public Task CloseGroupOfAsync(TabLayoutViewModel tab) =>
+        GroupOf(tab.ActivePane) is { } group ? CloseGroupAsync(group) : Task.CompletedTask;
+
+    /// <summary>「現在のグループを閉じる」 of a 登録ペイン row: closes every tab of the group linked to it.</summary>
+    public Task CloseGroupOfAsync(RegisteredPaneItemViewModel row) =>
+        _groups.FirstOrDefault(g => g.RegisteredPaneId == row.Id) is { } group ? CloseGroupAsync(group) : Task.CompletedTask;
+
+    /// <summary>
+    /// Closes the tabs of <paramref name="group"/> (each as closed by ×: recorded for 閉じたタブを開き直す)
+    /// and ends the group. The other tabs and groups stay. When the group was on screen (or held the
+    /// shown tab), the tab now at the place of its first tab is shown, else <see cref="NoTab"/>.
+    /// </summary>
+    private async Task CloseGroupAsync(PaneGroup group)
+    {
+        var tabs = TabsOf(group).Where(Tabs.Contains).ToList();
+        bool onScreen = ReferenceEquals(group, _shownGroup) || group.Layout.Contains(ActivePane);
+        int index = tabs.Count > 0 ? tabs.Min(Tabs.IndexOf) : 0;
+        if (onScreen)
+        {
+            View?.CloseCascade();
+            Message.ClearPersistent();
+            foreach (var shown in VisiblePanes)
+            {
+                shown.SavedScrollOffset = View?.GetScrollOffset(shown) ?? 0; // before the group ends: the closed tabs are recorded with them
+            }
+        }
+
+        SetGroupLayout(group, null); // its empty panes go with it; the tabs stay on the strip until removed below
+        foreach (var tab in tabs)
+        {
+            RemoveFromStrip(tab);
+        }
+
+        if (onScreen)
+        {
+            await ShowTabAsync(Tabs.Count > 0 ? Tabs[Math.Min(index, Tabs.Count - 1)] : NoTab);
+        }
+
+        SaveLocations();
+    }
+
+    /// <summary>
     /// Closes <paramref name="pane"/> of the group on screen (「ペインを閉じる」, the split buttons at the
     /// limit): the rest of the group takes its space, and when it was the active pane the nearest pane
     /// becomes active (<see cref="PaneLayout{T}.Close"/>). Its tab stays on the strip, outside the group,
