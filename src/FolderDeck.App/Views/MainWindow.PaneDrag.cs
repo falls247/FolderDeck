@@ -239,9 +239,7 @@ public partial class MainWindow
 
     // ---- a folder dropped on an empty pane ----
 
-    /// <summary>At most this many of a drag's items are looked at for a folder, for at most <see cref="EmptyPaneProbeMs"/> in all.</summary>
-    private const int EmptyPaneProbeItems = 64;
-
+    /// <summary>How long the check for a folder among a drag's items may take, all the items together.</summary>
     private const int EmptyPaneProbeMs = 2000;
 
     /// <summary>
@@ -252,7 +250,7 @@ public partial class MainWindow
 
     /// <summary>
     /// The answer of <see cref="FindFirstFolderAsync"/>: the first folder, or none. <c>Unsure</c>: the time ran
-    /// out (or items were left unchecked) before a folder was found. The empty pane then refuses the drop rather than let it fall through to
+    /// out before a folder was found. The empty pane then refuses the drop rather than let it fall through to
     /// the drop that registers (a folder on a slow share would be registered instead of opened).
     /// </summary>
     private readonly record struct FolderProbe(string? Folder, bool Unsure);
@@ -307,32 +305,14 @@ public partial class MainWindow
     }
 
     /// <summary>
-    /// The first folder of a drag's items, looked for off the UI thread: a share that does not answer
-    /// must not hold the window and the app the drag comes from. Only the first
-    /// <see cref="EmptyPaneProbeItems"/> items, for <see cref="EmptyPaneProbeMs"/> in all. Never faults.
+    /// The first folder of a drag's items, looked for off the UI thread (<see cref="SourceProbe.FirstFolderAsync"/>):
+    /// a share that does not answer must not hold the window and the app the drag comes from. All the items,
+    /// for <see cref="EmptyPaneProbeMs"/> at most. Never faults.
     /// </summary>
     private static async Task<FolderProbe> FindFirstFolderAsync(IReadOnlyList<string> sources)
     {
-        bool unsure = false;
-        long until = Environment.TickCount64 + EmptyPaneProbeMs;
-        foreach (string path in sources.Take(EmptyPaneProbeItems))
-        {
-            long left = until - Environment.TickCount64;
-            if (left <= 0)
-            {
-                unsure = true;
-                break;
-            }
-
-            if (await SourceProbe.FolderExistsAsync(path, TimeSpan.FromMilliseconds(left)).ConfigureAwait(false))
-            {
-                return new FolderProbe(path, Unsure: false);
-            }
-        }
-
-        // FolderExistsAsync says false on a timeout too: a check that used up the time is not sure, nor one
-        // that left items unchecked (a folder further on would otherwise be registered instead of opened).
-        return new FolderProbe(null, unsure || Environment.TickCount64 >= until || sources.Count > EmptyPaneProbeItems);
+        var (folder, unsure) = await SourceProbe.FirstFolderAsync(sources, TimeSpan.FromMilliseconds(EmptyPaneProbeMs)).ConfigureAwait(false);
+        return new FolderProbe(folder, unsure);
     }
 
     /// <summary>
