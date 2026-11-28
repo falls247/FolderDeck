@@ -1,7 +1,7 @@
-using System.IO;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Threading;
+using FolderDeck.Core.Infrastructure;
 using FolderDeck.Core.Layout;
 using FolderDeck.Core.Paths;
 using FolderDeck.Shell;
@@ -239,15 +239,31 @@ public partial class MainWindow
 
     // ---- a folder dropped on an empty pane ----
 
-    /// <summary>The folder found in the drag's items last (a drag lists the same items on every DragOver).</summary>
-    private (IReadOnlyList<string> Sources, string? Folder)? _emptyPaneFolder;
+    /// <summary>At most this many of a drag's items are looked at for a folder, for at most <see cref="EmptyPaneProbeMs"/> in all.</summary>
+    private const int EmptyPaneProbeItems = 64;
+
+    private const int EmptyPaneProbeMs = 2000;
+
+    /// <summary>
+    /// The check for a folder among the drag's items (a drag lists the same items on every DragOver):
+    /// it runs off the UI thread (<see cref="FindFirstFolderAsync"/>).
+    /// </summary>
+    private (IReadOnlyList<string> Sources, Task<FolderProbe> Probe)? _emptyPaneFolder;
+
+    /// <summary>
+    /// The answer of <see cref="FindFirstFolderAsync"/>: the first folder, or none. <c>Unsure</c>: the time ran
+    /// out (or items were left unchecked) before a folder was found. The empty pane then refuses the drop rather than let it fall through to
+    /// the drop that registers (a folder on a slow share would be registered instead of opened).
+    /// </summary>
+    private readonly record struct FolderProbe(string? Folder, bool Unsure);
 
     /// <summary>
     /// A drag over an empty pane that carries a folder (a folder card or row of another pane, a 登録フォルダ,
-    /// a folder from Explorer): the pane, the folder (the first of the items), and the effect to answer
-    /// (Link, else Copy: never Move, which would let another app delete what it dragged). Null otherwise.
+    /// a folder from Explorer): the pane, the check that finds the folder (the first of the items; it may
+    /// still run), and the effect to answer (Link, else Copy: never Move, which would let another app
+    /// delete what it dragged). Null otherwise, and once the check is sure there is no folder.
     /// </summary>
-    private (PaneView View, string Folder, DragDropEffects Effect)? EmptyPaneDropOf(DragEventArgs e)
+    private (PaneView View, Task<FolderProbe> Probe, DragDropEffects Effect)? EmptyPaneDropOf(DragEventArgs e)
     {
         if (PaneViewOf(e.OriginalSource as DependencyObject) is not { Pane: { } pane } view || !_vm.IsEmptyPane(pane))
         {
@@ -258,10 +274,22 @@ public partial class MainWindow
             : (e.AllowedEffects & DragDropEffects.Copy) != 0 ? DragDropEffects.Copy
             : DragDropEffects.None;
         IReadOnlyList<string>? sources = FileDragOut.Current is { } own ? own.Paths : ExternalPaths(e.Data);
-        return effect != DragDropEffects.None && FirstFolder(sources) is { } folder ? (view, folder, effect) : null;
+        if (effect == DragDropEffects.None || FolderProbeOf(sources) is not { } probe
+            || (AnswerOf(probe) is { Folder: null, Unsure: false }))
+        {
+            return null;
+        }
+
+        return (view, probe, effect);
     }
 
-    private string? FirstFolder(IReadOnlyList<string>? sources)
+    /// <summary>The answer once the check is done; null while it runs (a faulted check counts as no folder).</summary>
+    private static FolderProbe? AnswerOf(Task<FolderProbe> probe) =>
+        probe.IsCompletedSuccessfully ? probe.Result
+        : probe.IsCompleted ? new FolderProbe(null, Unsure: false)
+        : null;
+
+    private Task<FolderProbe>? FolderProbeOf(IReadOnlyList<string>? sources)
     {
         if (sources is not { Count: > 0 })
         {
@@ -270,27 +298,47 @@ public partial class MainWindow
 
         if (_emptyPaneFolder is { } known && ReferenceEquals(known.Sources, sources))
         {
-            return known.Folder;
+            return known.Probe;
         }
 
-        string? folder = sources.FirstOrDefault(IsFolder);
-        _emptyPaneFolder = (sources, folder);
-        return folder;
-
-        static bool IsFolder(string path)
-        {
-            try
-            {
-                return Directory.Exists(path);
-            }
-            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException)
-            {
-                return false;
-            }
-        }
+        var probe = FindFirstFolderAsync(sources);
+        _emptyPaneFolder = (sources, probe);
+        return probe;
     }
 
-    /// <summary>DragOver on an empty pane with a folder: marks the pane. False when the drag is something else.</summary>
+    /// <summary>
+    /// The first folder of a drag's items, looked for off the UI thread: a share that does not answer
+    /// must not hold the window and the app the drag comes from. Only the first
+    /// <see cref="EmptyPaneProbeItems"/> items, for <see cref="EmptyPaneProbeMs"/> in all. Never faults.
+    /// </summary>
+    private static async Task<FolderProbe> FindFirstFolderAsync(IReadOnlyList<string> sources)
+    {
+        bool unsure = false;
+        long until = Environment.TickCount64 + EmptyPaneProbeMs;
+        foreach (string path in sources.Take(EmptyPaneProbeItems))
+        {
+            long left = until - Environment.TickCount64;
+            if (left <= 0)
+            {
+                unsure = true;
+                break;
+            }
+
+            if (await SourceProbe.FolderExistsAsync(path, TimeSpan.FromMilliseconds(left)).ConfigureAwait(false))
+            {
+                return new FolderProbe(path, Unsure: false);
+            }
+        }
+
+        // FolderExistsAsync says false on a timeout too: a check that used up the time is not sure, nor one
+        // that left items unchecked (a folder further on would otherwise be registered instead of opened).
+        return new FolderProbe(null, unsure || Environment.TickCount64 >= until || sources.Count > EmptyPaneProbeItems);
+    }
+
+    /// <summary>
+    /// DragOver on an empty pane with a folder (or while the check for one still runs): marks the pane.
+    /// False when the drag is something else.
+    /// </summary>
     private bool DragOverEmptyPane(DragEventArgs e)
     {
         if (EmptyPaneDropOf(e) is not { } open)
@@ -300,14 +348,28 @@ public partial class MainWindow
         }
 
         SetDropMark(null);
+        e.Handled = true;
+        if (AnswerOf(open.Probe) is { Folder: null })
+        {
+            MarkDropView(null); // the time ran out: no drop here (OLE then sends no Drop)
+            e.Effects = DragDropEffects.None;
+            ShowDropHint("フォルダを確かめられませんでした");
+            return true;
+        }
+
         MarkDropView(open.View);
         e.Effects = open.Effect;
-        ShowDropHint($"「{PathTools.DisplayName(open.Folder)}」をこのペインで開く");
-        e.Handled = true;
+        ShowDropHint(AnswerOf(open.Probe) is { Folder: { } folder }
+            ? $"「{PathTools.DisplayName(folder)}」をこのペインで開く"
+            : "フォルダを確かめています…");
         return true;
     }
 
-    /// <summary>Drop on an empty pane with a folder: it opens there once the drag is over. False when the drop is something else.</summary>
+    /// <summary>
+    /// Drop on an empty pane with a folder: it opens there once the drag is over (and the check is
+    /// done: a drop while it runs is taken too, and opens nothing if no folder is found; a check whose
+    /// time ran out takes the drop and opens nothing). False when the drop is something else.
+    /// </summary>
     private bool DropOnEmptyPane(DragEventArgs e)
     {
         var open = EmptyPaneDropOf(e);
@@ -320,15 +382,28 @@ public partial class MainWindow
 
         HideDropHint();
         _externalDrop = null;
-        e.Effects = found.Effect;
+        e.Effects = AnswerOf(found.Probe) is { Folder: null } ? DragDropEffects.None : found.Effect;
         e.Handled = true;
         if (FileDragOut.Current is { } own)
         {
             own.OpenedInPane = true; // nothing to move or watch afterwards
         }
 
-        string folder = found.Folder;
-        _ = Dispatcher.BeginInvoke(DispatcherPriority.Background, () => _ = _vm.OpenInEmptyPaneAsync(pane, folder));
+        var probe = found.Probe;
+        _ = Dispatcher.BeginInvoke(DispatcherPriority.Background, () => _ = OpenWhenFoundAsync(pane, probe));
         return true;
+    }
+
+    private async Task OpenWhenFoundAsync(PaneViewModel pane, Task<FolderProbe> probe)
+    {
+        var answer = await probe;
+        if (answer.Folder is { } folder)
+        {
+            await _vm.OpenInEmptyPaneAsync(pane, folder);
+            return;
+        }
+
+        AppLog.Info($"Empty pane drop: {(answer.Unsure ? "the items did not answer in time" : "no folder among the items")}.");
+        _vm.Message.Info(answer.Unsure ? "フォルダを確かめられなかったため、ペインで開きませんでした。" : "ドラッグした項目にフォルダがないため、ペインで開きませんでした。");
     }
 }

@@ -431,6 +431,7 @@ public sealed partial class PaneViewModel : ObservableObject
     public void CancelLoad()
     {
         _loadCts?.Cancel();
+        CancelDeepSearch(); // a closed tab keeps its Location: nothing else would stop the search of its subfolders
     }
 
     /// <summary>

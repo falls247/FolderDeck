@@ -2,7 +2,7 @@
 
 - 作成日：2026-11-29
 - 対象：FolderDeck v0.8.1（`feat/preview-info-group-close` 7419219。`main` は 0b3075b）
-- 状態：未実装。§5 の差分はすべて**提案差分**（実装済み差分ではない）
+- 状態：実装済み（未コミット・手動確認は未実施）。§5 は提案差分のまま残し、実装との違いは §9.2
 - 作業ブランチ（案）：`fix/review-defects`（`feat/preview-info-group-close` が `main` に入ってから `main` より切る。先に進めるなら同ブランチから切る）
 - 元：2026-11-28 の敵対的レビュー（メモリ管理・状態描画・無駄な関数の 3 観点）
 
@@ -251,4 +251,34 @@ F5（`src/FolderDeck.App/ViewModels/MainViewModel.cs` の `_services.Thumbnails.
 
 ## 9. 実装結果
 
-未実装。実装後に、実装したもの・提案差分との違い・見送ったもの・手動確認の結果を書く。
+2026-11-29 実装（ブランチ `fix/review-defects`、未コミット）。§5 の差分は実装済み差分になった（違いは下記）。
+
+### 9.1 実装したもの
+
+| # | 変更 |
+|---|---|
+| B1 | `PaneViewModel.CancelLoad` に `CancelDeepSearch()`（§5.1 のとおり） |
+| B2 | `CardGrid.ScrollTo` の `offset <= 0` で `_pendingOffset = null`（§5.2 のとおり） |
+| B3 | `IconCache`：パス単位のアイコンを `LruCache`（4,000 個）へ分け、`ForgetOwnIcons` を `MainViewModel.Refresh` の `Thumbnails.Clear()` の後で呼ぶ |
+| B4 | `MainWindow.PaneDrag.cs`：確認を `Task<string?>`（`FindFirstFolderAsync`、先頭 64 個・合計 2 秒）にして `_emptyPaneFolder` に持つ。確認中も空のペインのドロップとして受け、離したら `OpenWhenFoundAsync` が確認を待ってから開く |
+
+### 9.2 提案差分との違い
+
+- B3：`LruCache` のコンストラクターに比較子の引数（省略時は既定の比較子）を足し、`OrdinalIgnoreCase` を渡した。`AppServices.DescribeMemory` の `memory:` の行に `own icons N` を足した（§6 の B3 の確認用）。
+- B4：§5.4 の案（確認中は `null` を返し、ふつうのドロップの判定へ流す）は、敵対的レビューで不具合が見つかったので変えた。確認中に離すと `OnDrop` が `FolderDropOf` へ進み、エクスプローラーのフォルダが登録フォルダに入る（空のペインはフォルダの的にならず、外からのドラッグは `RegisterDroppedAsync` へ行くため）。アプリのドラッグでは何も起きない。そこで、確認中も空のペインのドロップとして受けるようにした。確認中の案内は「フォルダを確かめています…」。確認が済んでフォルダが無いと分かった後は、今までどおりふつうのドロップの判定へ進む。確認中に離してフォルダが見つからなかったときは何もしない（app.log に INFO、メッセージ行に案内）。
+- B4：再検証で、時間切れの後（と、確認中の表示の直後に確認が終わる競合）にも同じ登録へ落ちると分かった。確認の答えを `FolderProbe(Folder, Unsure)` にし、時間切れか 65 個目以降が未確認のときは `Unsure`：空のペインは効果 None で受けず（「フォルダを確かめられませんでした」）、登録へ流さない。結果は `IsCompletedSuccessfully` で読む（失敗した確認はフォルダなし扱い）。
+- B4：`using System.IO` を外し、`FolderDeck.Core.Infrastructure`（`AppLog`）を足した。
+
+### 9.3 見送ったもの
+
+- 項目の種別を `OutgoingDrag` に持たせる案（§5.4。変更が広がる）。
+- B3：F5 の時点で読み込み中のアイコンは、`Clear` の後に古いまま書き戻されることがある（レビューの指摘。推定でまれ。世代番号で直せる）。
+- B2 の周辺：`PaneView.ScrollWhenReady` が `BeginInvoke(Loaded)` で待たせたスクロールは、同じ同期処理の中で後から来た `ScrollTo(0)` を上書きしうる（レビューの指摘。到達する手順は未確認。`DetailsListView` も同じ）。本 SOW の範囲外。
+
+### 9.4 検証
+
+- ビルド：`dotnet build src/FolderDeck.App -c Debug -o <scratch>` で警告 0・エラー 0。実行中の FolderDeck（Debug）が `binDebug` を掴んでいたため、出力先を変えた。`FolderDeck.sln` のビルドはアプリを終了してから行う。
+- 自動テスト：追加 0 件（§6）。Core は変更なしのため実行していない。
+- 敵対的レビュー：B1〜B4 を 1 件ずつ独立に検証した。B1・B2・B3 は不具合なし。B4 は上記の 1 件（修正済み）。直した B4 の再検証で時間切れの経路の 1 件（修正済み）と、軽いもの 2 件（下記）。
+- 手動確認（§6 の表）：**未実施**。
+- 残るリスク：B4 の「確認中…」の印は、ポインターを動かさないと次の DragOver が来ず、更新されない可能性がある（OLE は止まっていても DragOver を定期的に呼ぶ想定。未確認）。応答の遅い共有で、ファイルだけのドラッグにも最長 2 秒「確かめています…」が出る。確認を待つ間（最長 2 秒）に別のペインを選ぶ・カスケードを開くなどすると、確認が済んで開くときに操作中のペインが替わり、カスケードが閉じる（`OpenInEmptyPaneAsync` の既存の動き。ペインが閉じた・グループを替えたときは開かない）。65 個以上の項目のドラッグは、先頭にフォルダが無いと空のペインに落とせない（今までは何個目でも開けた）。

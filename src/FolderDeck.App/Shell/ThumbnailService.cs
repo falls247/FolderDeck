@@ -633,15 +633,16 @@ public sealed class LruCache<TKey, TValue>
     where TKey : notnull
 {
     private readonly object _gate = new();
-    private readonly Dictionary<TKey, LinkedListNode<(TKey Key, TValue Value, long Bytes)>> _map = new();
+    private readonly Dictionary<TKey, LinkedListNode<(TKey Key, TValue Value, long Bytes)>> _map;
     private readonly LinkedList<(TKey Key, TValue Value, long Bytes)> _order = new();
     private readonly int _maxCount;
     private readonly long _maxBytes;
     private readonly Func<TValue, long> _sizeOf;
     private long _bytes;
 
-    public LruCache(int maxCount, long maxBytes, Func<TValue, long> sizeOf)
+    public LruCache(int maxCount, long maxBytes, Func<TValue, long> sizeOf, IEqualityComparer<TKey>? comparer = null)
     {
+        _map = new(comparer);
         _maxCount = maxCount;
         _maxBytes = maxBytes;
         _sizeOf = sizeOf;

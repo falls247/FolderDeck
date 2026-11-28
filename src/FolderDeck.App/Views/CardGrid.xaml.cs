@@ -186,6 +186,7 @@ public partial class CardGrid : UserControl, IItemsView
 
         if (offset <= 0)
         {
+            _pendingOffset = null; // a later move to the top wins over an offset still waiting for layout
             _scroll.ScrollToTop();
             return;
         }

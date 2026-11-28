@@ -1105,6 +1105,7 @@ public sealed partial class MainViewModel : ObservableObject
         AppLog.Info(_services.DescribeMemory()); // before the caches are dropped: what they held
         _services.ClearCaches();
         _services.Thumbnails.Clear();
+        _services.Icons.ForgetOwnIcons(); // an exe or a shortcut may have a new icon
         foreach (var tab in AllTabs)
         {
             tab.IsStale = true; // the hidden tabs list again when they are shown
