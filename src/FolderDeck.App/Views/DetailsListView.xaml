@@ -22,7 +22,7 @@
             <Setter Property="HorizontalContentAlignment" Value="Left" />
             <Setter Property="Cursor" Value="Hand" />
             <Setter Property="Focusable" Value="False" />
-            <Setter Property="ToolTip" Value="クリックでこの列で並べ替え（もう一度クリックで逆順）" />
+            <Setter Property="ToolTip" Value="クリックでこの列で並べ替え（もう一度クリックで逆順）。ドラッグで列を移動" />
             <Setter Property="ToolTipService.InitialShowDelay" Value="900" />
             <Setter Property="Template">
                 <Setter.Value>
@@ -94,31 +94,31 @@
         <Border x:Name="HeaderBar" Grid.Row="0" Margin="12,8,12,0" Height="{DynamicResource Size.Details.Header}" BorderBrush="{DynamicResource Brush.Border}" BorderThickness="0,0,0,1"
                 Background="Transparent" MouseRightButtonUp="OnHeaderRightUp">
             <!-- the * column is the empty space right of the last column (the rows have it too) -->
+            <!-- the positions after 名前 are inserted in code (BuildHeaders); the titles and grips after 名前 get their Grid.Column there -->
             <Grid x:Name="HeaderGrid" ClipToBounds="True">
                 <Grid.ColumnDefinitions>
                     <ColumnDefinition x:Name="HeaderName" Width="360" />
-                    <ColumnDefinition x:Name="HeaderModified" Width="150" />
-                    <ColumnDefinition x:Name="HeaderType" Width="170" />
-                    <ColumnDefinition x:Name="HeaderSize" Width="96" />
                     <ColumnDefinition Width="*" />
                     <ColumnDefinition x:Name="HeaderEnd" Width="8" />
                 </Grid.ColumnDefinitions>
 
+                <!-- 名前 stays first: it does not move -->
                 <Button x:Name="NameHeader" Grid.Column="0" Style="{StaticResource HeaderCell}" Padding="6,0,8,0" Click="OnHeaderClick"
+                        ToolTip="クリックでこの列で並べ替え（もう一度クリックで逆順）"
                         AutomationProperties.Name="名前">
                     <StackPanel Orientation="Horizontal">
                         <TextBlock Text="名前" />
                         <TextBlock x:Name="NameArrow" Style="{StaticResource HeaderArrow}" />
                     </StackPanel>
                 </Button>
-                <Button x:Name="ModifiedHeader" Grid.Column="1" Style="{StaticResource HeaderCell}" Click="OnHeaderClick"
+                <Button x:Name="ModifiedHeader" Tag="modified" Style="{StaticResource HeaderCell}" Click="OnHeaderClick"
                         AutomationProperties.Name="更新日時">
                     <StackPanel Orientation="Horizontal">
                         <TextBlock Text="更新日時" />
                         <TextBlock x:Name="ModifiedArrow" Style="{StaticResource HeaderArrow}" />
                     </StackPanel>
                 </Button>
-                <Button x:Name="TypeHeader" Grid.Column="2" Style="{StaticResource HeaderCell}" Click="OnHeaderClick"
+                <Button x:Name="TypeHeader" Tag="type" Style="{StaticResource HeaderCell}" Click="OnHeaderClick"
                         AutomationProperties.Name="種類">
                     <StackPanel Orientation="Horizontal">
                         <TextBlock Text="種類" />
@@ -126,7 +126,7 @@
                     </StackPanel>
                 </Button>
                 <!-- right-aligned like the sizes below it; the mark goes before the title, which keeps its place -->
-                <Button x:Name="SizeHeader" Grid.Column="3" Style="{StaticResource HeaderCell}" HorizontalContentAlignment="Right" Click="OnHeaderClick"
+                <Button x:Name="SizeHeader" Tag="size" Style="{StaticResource HeaderCell}" HorizontalContentAlignment="Right" Click="OnHeaderClick"
                         AutomationProperties.Name="サイズ">
                     <StackPanel Orientation="Horizontal">
                         <TextBlock x:Name="SizeArrow" Style="{StaticResource HeaderArrow}" Margin="0,1,5,0" />
@@ -137,12 +137,16 @@
                 <!-- after the titles, so that the grips lie on top of them (Tag: the DetailsColumns key) -->
                 <Thumb Grid.Column="0" Style="{StaticResource HeaderGrip}" Tag="name"
                        DragStarted="OnGripDragStarted" DragDelta="OnGripDragDelta" DragCompleted="OnGripDragCompleted" />
-                <Thumb x:Name="ModifiedGrip" Grid.Column="1" Style="{StaticResource HeaderGrip}" Tag="modified"
+                <Thumb x:Name="ModifiedGrip" Style="{StaticResource HeaderGrip}" Tag="modified"
                        DragStarted="OnGripDragStarted" DragDelta="OnGripDragDelta" DragCompleted="OnGripDragCompleted" />
-                <Thumb x:Name="TypeGrip" Grid.Column="2" Style="{StaticResource HeaderGrip}" Tag="type"
+                <Thumb x:Name="TypeGrip" Style="{StaticResource HeaderGrip}" Tag="type"
                        DragStarted="OnGripDragStarted" DragDelta="OnGripDragDelta" DragCompleted="OnGripDragCompleted" />
-                <Thumb x:Name="SizeGrip" Grid.Column="3" Style="{StaticResource HeaderGrip}" Tag="size"
+                <Thumb x:Name="SizeGrip" Style="{StaticResource HeaderGrip}" Tag="size"
                        DragStarted="OnGripDragStarted" DragDelta="OnGripDragDelta" DragCompleted="OnGripDragCompleted" />
+
+                <!-- where a dragged title would land (OnTitleMove): a line on the boundary, over every column -->
+                <Rectangle x:Name="ColumnDropMarker" Grid.Column="0" Width="2" HorizontalAlignment="Left" Margin="0,4"
+                           Fill="{DynamicResource Brush.Accent}" IsHitTestVisible="False" Visibility="Collapsed" Panel.ZIndex="2" />
             </Grid>
         </Border>
 

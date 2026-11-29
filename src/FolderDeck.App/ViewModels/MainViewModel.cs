@@ -170,6 +170,13 @@ public sealed partial class MainViewModel : ObservableObject
     private string? _detailsWidenedColumn;
 
     /// <summary>
+    /// The order of the columns of the details list after 名前 (<c>details_column_order</c>: every movable key once).
+    /// Replaced, never changed in place, by <see cref="MoveDetailsColumn"/>.
+    /// </summary>
+    [ObservableProperty]
+    private IReadOnlyList<string> _detailsColumnOrder = DetailsColumnRules.DefaultOrder;
+
+    /// <summary>
     /// The extra columns shown in the details list (<c>details_extra_columns</c>, ids of
     /// <see cref="DetailsPropertyColumns"/>), chosen in the header's menu. Replaced by <see cref="SetDetailsColumnShown"/>.
     /// </summary>
@@ -196,6 +203,7 @@ public sealed partial class MainViewModel : ObservableObject
         _isSidebarCollapsed = settings.SidebarCollapsed;
         _detailsColumns = DetailsColumnRules.Normalize(settings.DetailsColumns);
         _detailsWidenedColumn = DetailsColumnRules.NormalizeKey(settings.DetailsWidenedColumn);
+        _detailsColumnOrder = DetailsColumnRules.NormalizeOrder(settings.DetailsColumnOrder);
         _detailsExtraColumns = DetailsPropertyColumns.NormalizeShown(settings.DetailsExtraColumns);
         QuickSection = NewSection(SidebarSections.Quick, "クイック アクセス", settings);
         RegisteredSection = NewSection(SidebarSections.Registered, "登録フォルダ", settings);
@@ -1506,6 +1514,22 @@ public sealed partial class MainViewModel : ObservableObject
         var normalized = DetailsPropertyColumns.NormalizeShown(ids);
         DetailsExtraColumns = normalized;
         _services.Stores.Settings.Update(s => s.DetailsExtraColumns = [.. normalized]);
+    }
+
+    /// <summary>
+    /// A title of the details list was dragged: the column <paramref name="key"/> goes in front of
+    /// <paramref name="before"/> (null: after the last one). Saved at once; a move that changes nothing is ignored.
+    /// </summary>
+    public void MoveDetailsColumn(string key, string? before)
+    {
+        var order = DetailsColumnRules.Move(DetailsColumnOrder, key, before);
+        if (order.SequenceEqual(DetailsColumnOrder))
+        {
+            return;
+        }
+
+        DetailsColumnOrder = order;
+        _services.Stores.Settings.Update(s => s.DetailsColumnOrder = [.. order]);
     }
 
     public void SetDetailsColumnWidth(string key, double width)

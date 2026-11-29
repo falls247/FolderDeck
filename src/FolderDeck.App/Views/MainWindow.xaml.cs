@@ -3617,6 +3617,7 @@ public partial class MainWindow : Window, IMainView, ICardHost
         // The press on a column title made the pane active (PaneView.ActivationRequested): its sort mode changes.
         view.DetailsList.HeaderClicked += column => _vm.SetSortMode(CardSortModes.Next(_vm.ActivePane.SortMode, column));
         view.DetailsList.ColumnResized += (key, width) => _vm.SetDetailsColumnWidth(key, width);
+        view.DetailsList.ColumnMoved += (key, before) => _vm.MoveDetailsColumn(key, before);
 
         // The header's right click: Explorer's column chooser.
         view.DetailsList.HeaderMenuRequested += target =>

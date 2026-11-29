@@ -38,7 +38,7 @@ public partial class DetailsRowView : UserControl
     public DetailsRowView()
     {
         InitializeComponent();
-        BuildExtraCells();
+        BuildColumns();
         _pointer = new ItemPointerTracker(this, () => _vm);
 
         // The hint (クリックで開く / ダブルクリックで開く) follows the setting as it is when the tip opens.
@@ -63,49 +63,67 @@ public partial class DetailsRowView : UserControl
         DataContextChanged += OnDataContextChanged;
     }
 
-    /// <summary>Where the extra columns go in the row's grid: after 名前 / 更新日時 / 種類 / サイズ.</summary>
-    internal const int FirstExtraColumn = 4;
+    /// <summary>The grid column of the first position after 名前 (the movable columns follow it, one position each).</summary>
+    internal const int FirstMovableColumn = 1;
 
     /// <summary>
-    /// The extra columns (<see cref="DetailsPropertyColumns"/>) after サイズ: a column per entry whose
-    /// width follows <see cref="DetailsMetrics.Extras"/> (0 while hidden) and a cell whose text is
-    /// bound to <c>Props[id]</c> only while the column is shown (a trigger sets the binding: a
-    /// collapsed cell's binding would still be read and open the file's property store). The ×
-    /// column and the selection frame move right by as many columns.
+    /// Inserts one grid column per position after 名前 (<see cref="DetailsColumns.DefaultOrder"/> many),
+    /// whose width follows <see cref="DetailsMetrics.Positions"/>, and places every movable column's cell
+    /// at the position of its column (<see cref="DetailsMetrics.Slots"/>: the order can change while the
+    /// row is shown). The extra columns' cells are made here: a cell whose text is bound only while its
+    /// column is shown, so a hidden column reads nothing. The XAML's columns after 名前 (the empty * and the ×) move right.
     /// </summary>
-    private void BuildExtraCells()
+    private void BuildColumns()
     {
-        var columns = DetailsPropertyColumns.All;
+        var movable = DetailsColumns.DefaultOrder;
         foreach (UIElement child in RowGrid.Children)
         {
             int column = Grid.GetColumn(child);
-            if (column >= FirstExtraColumn)
+            if (column >= FirstMovableColumn)
             {
-                Grid.SetColumn(child, column + columns.Count);
+                Grid.SetColumn(child, column + movable.Count);
             }
-            else if (Grid.GetColumnSpan(child) > FirstExtraColumn)
+            else if (Grid.GetColumnSpan(child) > FirstMovableColumn)
             {
-                Grid.SetColumnSpan(child, Grid.GetColumnSpan(child) + columns.Count);
+                Grid.SetColumnSpan(child, Grid.GetColumnSpan(child) + movable.Count);
             }
         }
 
         var listView = new RelativeSource(RelativeSourceMode.FindAncestor, typeof(DetailsListView), 1);
-        var cellStyle = (Style)Resources["Cell"];
-        for (int i = 0; i < columns.Count; i++)
+        for (int p = 0; p < movable.Count; p++)
         {
             var definition = new ColumnDefinition();
-            BindingOperations.SetBinding(definition, ColumnDefinition.WidthProperty, new Binding($"Metrics.Extras[{i}].Width") { RelativeSource = listView });
-            RowGrid.ColumnDefinitions.Insert(FirstExtraColumn + i, definition);
+            BindingOperations.SetBinding(definition, ColumnDefinition.WidthProperty, new Binding($"Metrics.Positions[{p}].Width") { RelativeSource = listView });
+            RowGrid.ColumnDefinitions.Insert(FirstMovableColumn + p, definition);
+        }
 
-            var shown = new DataTrigger { Binding = new Binding($"Metrics.Extras[{i}].IsShown") { RelativeSource = listView }, Value = true };
+        var cells = new Dictionary<string, TextBlock>(StringComparer.Ordinal)
+        {
+            [DetailsColumns.Modified] = ModifiedCell,
+            [DetailsColumns.Type] = TypeCell,
+            [DetailsColumns.Size] = SizeCell,
+        };
+        var cellStyle = (Style)Resources["Cell"];
+        foreach (var column in DetailsPropertyColumns.All)
+        {
+            var shown = new DataTrigger { Binding = new Binding($"Metrics.Slots[{column.Id}].IsShown") { RelativeSource = listView }, Value = true };
             shown.Setters.Add(new Setter(VisibilityProperty, Visibility.Visible));
-            shown.Setters.Add(new Setter(TextBlock.TextProperty, new Binding($"Props[{columns[i].Id}]")));
+            shown.Setters.Add(new Setter(TextBlock.TextProperty, new Binding($"Props[{column.Id}]")));
             var style = new Style(typeof(TextBlock), cellStyle);
             style.Setters.Add(new Setter(VisibilityProperty, Visibility.Collapsed));
             style.Triggers.Add(shown);
-            var cell = new TextBlock { Style = style, TextAlignment = columns[i].AlignRight ? TextAlignment.Right : TextAlignment.Left };
-            Grid.SetColumn(cell, FirstExtraColumn + i);
+            var cell = new TextBlock { Style = style, TextAlignment = column.AlignRight ? TextAlignment.Right : TextAlignment.Left };
             RowGrid.Children.Add(cell);
+            cells[column.Id] = cell;
+        }
+
+        for (int p = 0; p < movable.Count; p++)
+        {
+            BindingOperations.SetBinding(cells[movable[p]], Grid.ColumnProperty, new Binding($"Metrics.Slots[{movable[p]}].Column")
+            {
+                RelativeSource = listView,
+                FallbackValue = FirstMovableColumn + p, // the default order until the row is in a list
+            });
         }
     }
 

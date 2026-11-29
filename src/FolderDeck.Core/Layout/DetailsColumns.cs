@@ -27,6 +27,58 @@ public static class DetailsColumns
     /// <summary>The columns <see cref="Fit"/> shrinks in proportion once 名前 is down to its minimum.</summary>
     private static readonly string[] Resizable = [Modified, Type, Size];
 
+    /// <summary>
+    /// The columns that can be moved (every one but 名前, which stays first), in their default order:
+    /// 更新日時, 種類, サイズ, then the extra columns. Also what <see cref="NormalizeOrder"/> fills in with.
+    /// </summary>
+    public static IReadOnlyList<string> DefaultOrder { get; } = Array.AsReadOnly(Keys[1..]);
+
+    /// <summary>
+    /// The order of the movable columns (<c>details_column_order</c>): every key of <see cref="DefaultOrder"/>
+    /// once. The known keys of <paramref name="order"/> come first, in their order (matched as in
+    /// <see cref="Normalize"/>; 名前, unknown keys and repeats are dropped), then the missing ones in the
+    /// default order (a hand-edited file, or one written before a column existed).
+    /// </summary>
+    public static List<string> NormalizeOrder(IEnumerable<string?>? order)
+    {
+        var result = new List<string>(DefaultOrder.Count);
+        foreach (string? item in order ?? [])
+        {
+            if (KnownKey(item) is { } key && key != Name && !result.Contains(key))
+            {
+                result.Add(key);
+            }
+        }
+
+        result.AddRange(DefaultOrder.Where(k => !result.Contains(k)));
+        return result;
+    }
+
+    /// <summary>
+    /// <paramref name="order"/> (normalized) with the column <paramref name="key"/> moved in front of
+    /// <paramref name="before"/>, or to the end when <paramref name="before"/> is null. Unchanged when
+    /// <paramref name="key"/> is not movable or <paramref name="before"/> is <paramref name="key"/> itself or unknown.
+    /// </summary>
+    public static List<string> Move(IEnumerable<string?>? order, string key, string? before)
+    {
+        var result = NormalizeOrder(order);
+        if (!result.Contains(key) || key == before || (before is not null && !result.Contains(before)))
+        {
+            return result;
+        }
+
+        result.Remove(key);
+        result.Insert(before is null ? result.Count : result.IndexOf(before), key);
+        return result;
+    }
+
+    /// <summary>True for 更新日時 / 種類 / サイズ: always shown (unless the list is too narrow), unlike the extra columns.</summary>
+    public static bool IsBase(string key) => Resizable.Contains(key);
+
+    /// <summary>The columns besides 名前 that are drawn, in display order: the base ones and the shown extra ones, as <paramref name="order"/> places them.</summary>
+    private static List<string> ShownInOrder(IReadOnlyCollection<string> shownExtras, IReadOnlyList<string>? order) =>
+        [.. (order ?? DefaultOrder).Where(k => Resizable.Contains(k) || shownExtras.Contains(k))];
+
     /// <summary>Default widths: 名前 360, 更新日時 150, 種類 170, サイズ 96, and each extra column's own.</summary>
     public static IReadOnlyDictionary<string, double> Defaults { get; } = BuildDefaults();
 
@@ -170,10 +222,11 @@ public static class DetailsColumns
 
     /// <summary>
     /// The columns that give way when even their smallest widths do not fit, in the order they are
-    /// hidden: the shown extra columns from the right, then 種類, サイズ, 更新日時. 名前 is never hidden.
+    /// hidden: the shown extra columns from the right (as <paramref name="order"/> places them), then 種類,
+    /// サイズ, 更新日時 wherever they are. 名前 is never hidden.
     /// </summary>
-    public static IReadOnlyList<string> HideOrder(IReadOnlyCollection<string> shownExtras) =>
-        [.. DetailsPropertyColumns.All.Select(c => c.Id).Where(shownExtras.Contains).Reverse(), Type, Size, Modified];
+    public static IReadOnlyList<string> HideOrder(IReadOnlyCollection<string> shownExtras, IReadOnlyList<string>? order = null) =>
+        [.. NormalizeOrder(order).Where(shownExtras.Contains).Where(k => !Resizable.Contains(k)).Reverse(), Type, Size, Modified];
 
     /// <summary>
     /// The widths to draw with when the list is <paramref name="available"/> wide, and the columns hidden
@@ -194,10 +247,12 @@ public static class DetailsColumns
     /// others, the priority column among them). Null, or a column that is not shown: no priority.
     /// </para>
     /// </summary>
+    /// <para><paramref name="order"/>: the order of the movable columns (<see cref="NormalizeOrder"/>); null is <see cref="DefaultOrder"/>.</para>
     public static DetailsColumnLayout Arrange(
         double available, IReadOnlyDictionary<string, double> widths, IReadOnlyCollection<string> shownExtras,
-        double minName = NameMin, string? priority = null)
+        double minName = NameMin, string? priority = null, IReadOnlyList<string>? order = null)
     {
+        order = order is null ? null : NormalizeOrder(order);
         var stored = Normalize(widths);
         var hidden = new HashSet<string>(StringComparer.Ordinal);
         if (!double.IsFinite(available) || !double.IsFinite(minName))
@@ -205,8 +260,8 @@ public static class DetailsColumns
             return new DetailsColumnLayout(stored, hidden);
         }
 
-        var shown = Resizable.Concat(DetailsPropertyColumns.All.Select(c => c.Id).Where(shownExtras.Contains)).ToList();
-        IReadOnlyList<string> order = HideOrder(shownExtras);
+        var shown = ShownInOrder(shownExtras, order);
+        IReadOnlyList<string> hideOrder = HideOrder(shownExtras, order);
         if (priority is not null && (priority == Name || shown.Contains(priority))
             && stored[Name] + shown.Sum(k => stored[k]) > available)
         {
@@ -215,7 +270,7 @@ public static class DetailsColumns
             int at = all.IndexOf(priority);
             var right = all.Skip(at + 1).ToList();
             double fixedWidth = all.Take(at + 1).Sum(k => stored[k]);
-            foreach (string key in order.Where(right.Contains).ToList())
+            foreach (string key in hideOrder.Where(right.Contains).ToList())
             {
                 if (fixedWidth + (right.Count * Min) <= available)
                 {
@@ -234,10 +289,10 @@ public static class DetailsColumns
 
             // Not even the priority column and the ones left of it fit: they give way as without a priority.
             shown = [.. all.Take(at + 1).Where(k => k != Name)];
-            order = [.. order.Where(shown.Contains)];
+            hideOrder = [.. hideOrder.Where(shown.Contains)];
         }
 
-        return ArrangeShown(available, stored, shown, order, hidden, minName);
+        return ArrangeShown(available, stored, shown, hideOrder, hidden, minName);
     }
 
     /// <summary>
