@@ -198,7 +198,13 @@ public partial class DetailsListView : UserControl, IItemsView
         _scroller = new ItemsViewScroll(
             RowsHost,
             scrolled: () => Scrolled?.Invoke(this, EventArgs.Empty));
-        _reorder = new ReorderDragController(this, () => _scroller.Viewer, HitTestInsertion, MarkerHeight, AutoScrollZone);
+        _reorder = new ReorderDragController(
+            this,
+            () => _scroller.Viewer,
+            HitTestInsertion,
+            p => ReorderDragController.ItemInMiddle(this, p, d => d is DetailsRowView { ViewModel: { } c } ? c : null, across: false),
+            MarkerHeight,
+            AutoScrollZone);
         _scroller.Changed += _reorder.Refresh; // rows moved under the pointer (auto-scroll)
         Loaded += (_, _) => _scroller.Attach();
         UpdateSortMarks();
@@ -486,17 +492,23 @@ public partial class DetailsListView : UserControl, IItemsView
         UpdateColumns(); // back to the stored widths (the new one included, once it is stored)
     }
 
-    // ---- drag & drop reordering (top level) ---------------------------------------------------
+    // ---- drag & drop reordering (a fixed tab's top level, a folder tab's folder) ----------------
 
     /// <summary>
     /// Drags <paramref name="card"/> to a new position (blocks until the drop, Esc or a drop
     /// elsewhere) and returns the insertion index in <see cref="Items"/> (0…Count, counted with the
     /// row still in place), or null when the drag was cancelled or dropped outside the list. A line
     /// between two rows shows where the row would land. The list is the drag source: the row's own
-    /// container may be recycled while auto-scrolling.
+    /// container may be recycled while auto-scrolling. Over the middle of a row
+    /// <paramref name="intoFolders"/> accepts, or with a modifier key held, the window's folder drop
+    /// takes it (<see cref="ReorderDragController"/>).
     /// </summary>
-    public int? RunReorderDrag(CardViewModel card, Func<DependencyObject, DragDropEffects> doDragDrop) =>
-        _reorder.Run(card, Items, doDragDrop);
+    public int? RunReorderDrag(
+        CardViewModel card,
+        Func<DependencyObject, DragDropEffects> doDragDrop,
+        Func<CardViewModel, bool>? intoFolders = null,
+        Action? yieldEnded = null) =>
+        _reorder.Run(card, Items, doDragDrop, intoFolders, yieldEnded);
 
     /// <summary>
     /// Where a drop at <paramref name="p"/> (list coordinates) inserts: at the row boundary nearest

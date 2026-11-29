@@ -111,7 +111,13 @@ public partial class CardGrid : UserControl, IItemsView
         _scroller = new ItemsViewScroll(
             RowsHost,
             scrolled: () => Scrolled?.Invoke(this, EventArgs.Empty));
-        _reorder = new ReorderDragController(this, () => _scroller.Viewer, HitTestInsertion, MarkerWidth, AutoScrollZone);
+        _reorder = new ReorderDragController(
+            this,
+            () => _scroller.Viewer,
+            HitTestInsertion,
+            p => ReorderDragController.ItemInMiddle(this, p, d => d is CardView { ViewModel: { } c } ? c : null, across: true),
+            MarkerWidth,
+            AutoScrollZone);
         _scroller.Changed += _reorder.Refresh; // rows moved under the pointer (auto-scroll)
         Loaded += (_, _) => _scroller.Attach();
         PreviewMouseWheel += OnPreviewMouseWheel;
@@ -384,7 +390,7 @@ public partial class CardGrid : UserControl, IItemsView
         return null;
     }
 
-    // ---- drag & drop reordering (top level) ---------------------------------------------------
+    // ---- drag & drop reordering (a fixed tab's top level, a folder tab's folder) ----------------
 
     /// <summary>
     /// Drags <paramref name="card"/> to a new position (blocks until the drop, Esc or a drop
@@ -392,10 +398,16 @@ public partial class CardGrid : UserControl, IItemsView
     /// card still in place), or null when the drag was cancelled or dropped outside the grid.
     /// <paramref name="doDragDrop"/> runs the drag with the given source (the grid) and data that
     /// carries <see cref="FileDrag.ReorderFormat"/> next to the file drop: released over the grid it
-    /// reorders, released over another app (Explorer, PowerPoint…) that app gets the file.
+    /// reorders, released over another app (Explorer, PowerPoint…) that app gets the file. Over
+    /// the middle of a card <paramref name="intoFolders"/> accepts, or with a modifier key held, the
+    /// window's folder drop takes it (<see cref="ReorderDragController"/>).
     /// </summary>
-    public int? RunReorderDrag(CardViewModel card, Func<DependencyObject, DragDropEffects> doDragDrop) =>
-        _reorder.Run(card, Items, doDragDrop);
+    public int? RunReorderDrag(
+        CardViewModel card,
+        Func<DependencyObject, DragDropEffects> doDragDrop,
+        Func<CardViewModel, bool>? intoFolders = null,
+        Action? yieldEnded = null) =>
+        _reorder.Run(card, Items, doDragDrop, intoFolders, yieldEnded);
 
     /// <summary>
     /// Where a drop at <paramref name="p"/> (grid coordinates) inserts: the card under the pointer

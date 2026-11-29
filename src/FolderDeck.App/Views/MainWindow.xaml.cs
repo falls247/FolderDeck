@@ -1403,7 +1403,7 @@ public partial class MainWindow : Window, IMainView, ICardHost
 
     /// <summary>
     /// Toolbar sort button: a menu of every mode, the current one checked, and on 最近の履歴 /
-    /// よく使う項目 「手動の並びをリセット」 (enabled when cards were dragged there).
+    /// よく使う項目 and folder tabs 「手動の並びをリセット」 (enabled when cards were dragged there).
     /// </summary>
     private void OnSortClick(object sender, RoutedEventArgs e)
     {
@@ -1436,7 +1436,7 @@ public partial class MainWindow : Window, IMainView, ICardHost
                 Header = SortModeLabels.ResetManual,
                 Tag = "", // undo glyph
                 IsEnabled = _vm.CanResetManualOrder,
-                ToolTip = SortModeLabels.ResetManualTip,
+                ToolTip = SortModeLabels.ResetManualTipFor(_vm.ActivePane.Kind),
             };
             ToolTipService.SetShowOnDisabled(reset, true);
             reset.Click += (_, _) => _ = _vm.ResetManualOrderAsync();
@@ -2204,8 +2204,11 @@ public partial class MainWindow : Window, IMainView, ICardHost
 
     /// <summary>
     /// A drag of an item that is part of the selection carries the whole selection (in display
-    /// order), else the item alone. At the top level of a tab a drag of one card also carries the
-    /// reorder format: released over the list it moves the card. Released over a folder of the app
+    /// order), else the item alone. Where the list can be ordered (a fixed tab's top level, a folder
+    /// tab's folder: <see cref="MainViewModel.CanReorder"/>) a drag of one card also carries the
+    /// reorder format: released over the list it moves the card; in a folder tab, released over the
+    /// middle of a folder item or with a modifier key held, it goes to the folder drop below instead
+    /// (<see cref="ReorderDragController"/>). Released over a folder of the app
     /// (a folder card or row, a 登録フォルダ or drive row) the items are moved or copied into it once
     /// the drag has ended (<see cref="MainViewModel.FinishDrag"/>); released over another app, that
     /// app gets the files. Move is offered only when every item can be cut (items of a folder).
@@ -2238,7 +2241,20 @@ public partial class MainWindow : Window, IMainView, ICardHost
         {
             if (reorder)
             {
-                index = list.RunReorderDrag(vm, source => FileDragOut.Run(source, drag, "top card"));
+                // a folder tab: the folder items the window's folder drop takes (FolderTargetAt's
+                // test), never while a file operation or a rename runs (FolderDropOf refuses then)
+                Func<CardViewModel, bool>? intoFolders = _vm.ActivePane.IsFolderTab
+                    ? c => !c.IsBusy && !_vm.IsFileOperationRunning && !IsNameBusy && _vm.PasteFolderOf(c.ToItemRef()) is not null
+                    : null;
+                index = list.RunReorderDrag(
+                    vm,
+                    source => FileDragOut.Run(source, drag, "top card"),
+                    intoFolders,
+                    () =>
+                    {
+                        SetDropMark(null);
+                        HideDropHint();
+                    });
             }
             else
             {
@@ -2260,7 +2276,7 @@ public partial class MainWindow : Window, IMainView, ICardHost
             list.ScrollTo(offset); // the list rebuilds its rows: stay where the item was dropped
         }
 
-        _vm.FinishDrag(drag);
+        _vm.FinishDrag(drag, reordered: index is not null); // a reorder drop: nothing went to another app
     }
 
     // ---- drives of the PC section --------------------------------------------------------------

@@ -13,11 +13,15 @@ public sealed partial class MainViewModel
     /// A folder was renamed or moved (<paramref name="oldPath"/> → <paramref name="newPath"/>): the
     /// 登録フォルダ at or below it and every tab whose location, or a back / forward entry, is at or
     /// below it follow (in place: same row order, same tab). A tab that moved keeps its folder's
-    /// identity and is listed again when shown; the caller lists the shown one. Pins, the history and
-    /// the manual orders keep their old paths. True when anything moved.
+    /// identity and is listed again when shown; the caller lists the shown one. The folder drag
+    /// orders (card_order.json) follow too: an item renamed in place keeps its slot in its folder's
+    /// order, and the orders of the folder and of those below it move with it. Pins, the history and
+    /// the fixed tabs' manual orders keep their old paths. True when anything moved (the drag orders
+    /// do not count: they change nothing on screen).
     /// </summary>
     private bool ApplyRename(string oldPath, string newPath)
     {
+        _services.Stores.CardOrders.Repath(oldPath, newPath);
         bool moved = false;
         if (_services.Stores.Registered.Repath(oldPath, newPath) > 0)
         {

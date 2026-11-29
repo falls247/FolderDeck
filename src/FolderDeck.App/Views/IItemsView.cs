@@ -25,10 +25,17 @@ public interface IItemsView
     /// <summary>
     /// Drags <paramref name="card"/> to a new position (blocks until the drag ends) and returns the
     /// insertion index among the items (0…Count, counted with the item still in place), or null when
-    /// the drag was cancelled or released outside the view. <paramref name="doDragDrop"/> runs the
-    /// drag with the source the view gives it.
+    /// the drag was cancelled or released outside the view, or into a folder.
+    /// <paramref name="doDragDrop"/> runs the drag with the source the view gives it.
+    /// <paramref name="intoFolders"/> (a folder tab; null in a fixed tab) tells the folder items whose
+    /// middle takes the drop into them instead (the window's folder drop, also while Ctrl, Shift or
+    /// Alt is held); <paramref name="yieldEnded"/> runs when the drag reorders again after that.
     /// </summary>
-    int? RunReorderDrag(CardViewModel card, Func<DependencyObject, DragDropEffects> doDragDrop);
+    int? RunReorderDrag(
+        CardViewModel card,
+        Func<DependencyObject, DragDropEffects> doDragDrop,
+        Func<CardViewModel, bool>? intoFolders = null,
+        Action? yieldEnded = null);
 
     /// <summary>
     /// The realized item view (<see cref="CardView"/> / <see cref="DetailsRowView"/>) under the

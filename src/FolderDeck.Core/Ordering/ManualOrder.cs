@@ -56,4 +56,57 @@ public static class ManualOrder
 
         return result;
     }
+
+    /// <summary>
+    /// The keys to save after a reorder: <paramref name="listed"/> (the new order of what is listed
+    /// now), with each key of <paramref name="saved"/> that is not listed now (moved away, deleted,
+    /// hidden) kept right after the saved key before it that is still listed (at the front when
+    /// none is), so <see cref="Apply"/> puts it back in its place when it returns. Missing keys
+    /// over <paramref name="limit"/> are dropped, the last saved first; listed keys are never
+    /// dropped. Keys are compared case-insensitively.
+    /// </summary>
+    /// <example>listed [b, c, a], saved [a, b, X, c] → [b, X, c, a].</example>
+    public static List<string> WithMissing(IReadOnlyList<string> listed, IReadOnlyList<string> saved, int limit = int.MaxValue)
+    {
+        var showing = new HashSet<string>(listed, PathTools.Comparer);
+        var runs = new Dictionary<string, List<string>>(PathTools.Comparer);
+        var seen = new HashSet<string>(PathTools.Comparer);
+        var leading = new List<string>();
+        var current = leading;
+        int budget = Math.Max(0, limit - showing.Count);
+        foreach (string key in saved)
+        {
+            if (key is null)
+            {
+                continue;
+            }
+
+            if (showing.Contains(key))
+            {
+                if (!runs.TryGetValue(key, out current!))
+                {
+                    current = [];
+                    runs[key] = current;
+                }
+            }
+            else if (budget > 0 && seen.Add(key))
+            {
+                current.Add(key);
+                budget--;
+            }
+        }
+
+        var result = new List<string>(listed.Count + seen.Count);
+        result.AddRange(leading);
+        foreach (string key in listed)
+        {
+            result.Add(key);
+            if (runs.Remove(key, out var run))
+            {
+                result.AddRange(run);
+            }
+        }
+
+        return result;
+    }
 }

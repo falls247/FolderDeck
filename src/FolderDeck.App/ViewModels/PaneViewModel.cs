@@ -42,7 +42,10 @@ public sealed partial class PaneViewModel : ObservableObject
     private readonly DispatcherTimer _slowTimer = new() { Interval = SlowAfter };
     private CancellationTokenSource? _loadCts;
 
-    /// <summary>The order before sorting: the manual order at the top level, the default order inside folders.</summary>
+    /// <summary>
+    /// The order before sorting: the manual order at the top level and in a folder tab's folder
+    /// with a saved drag order, the default order inside other folders.
+    /// </summary>
     private IReadOnlyList<CardViewModel> _baseCards = [];
 
     /// <summary>The listing the folder's cards were made from (null: no folder listed), compared by the auto refresh.</summary>
@@ -291,7 +294,7 @@ public sealed partial class PaneViewModel : ObservableObject
     /// <summary>The stand-in that is selected while no tab is open (<see cref="TabKind.None"/>).</summary>
     public bool IsPlaceholder => Kind == TabKind.None;
 
-    /// <summary>A fixed tab: 最近の履歴 or よく使う項目 (a top level, a filter, a manual order).</summary>
+    /// <summary>A fixed tab: 最近の履歴 or よく使う項目 (a top level, a filter, a manual order of the top level).</summary>
     private bool IsFixedTab => Kind is TabKind.Recent or TabKind.Frequent;
 
     /// <summary>
@@ -345,8 +348,21 @@ public sealed partial class PaneViewModel : ObservableObject
     /// <summary>Text of the button on the error banner (a folder tab has no list to go back to).</summary>
     public string BackText => IsFolderTab ? "タブを閉じる" : IsFixedTab ? TabKinds.Title(Kind) + "の一覧に戻る" : string.Empty;
 
-    /// <summary>Cards can be dragged to a new position: top level only, not while loading.</summary>
-    public bool CanReorder => IsFixedTab && IsTop && _baseIsTop && !IsLoading;
+    /// <summary>
+    /// Cards can be dragged to a new position: the top level of a fixed tab, or the folder a folder
+    /// tab shows (<see cref="OrderFolder"/>, not while its subfolders are searched); never while loading.
+    /// </summary>
+    public bool CanReorder => !IsLoading && (IsFixedTab
+        ? IsTop && _baseIsTop
+        : OrderFolder is not null && _deepRoot is null && _deepCards.Count == 0);
+
+    /// <summary>
+    /// The folder whose drag order (card_order.json) this pane shows and saves: a folder tab's
+    /// listed folder while it is the tab's location (the guard of <see cref="DeepSearchRoot"/>); null
+    /// for the fixed tabs (also the folders opened inside them), while nothing is listed, and while a
+    /// new location has not been listed yet.
+    /// </summary>
+    public string? OrderFolder => IsFolderTab ? DeepSearchRoot : null;
 
     /// <summary>The tab's data changed while hidden: reload when shown.</summary>
     public bool IsStale { get; set; } = true;
@@ -539,7 +555,7 @@ public sealed partial class PaneViewModel : ObservableObject
             cards.Add(NewEntryCard(e, pins));
         }
 
-        ShowCards(cards, isTop: false);
+        ShowCards(WithSavedOrder(cards, listing.Path), isTop: false); // _shownListing is set below: the path is passed
         ApplyFolderSummary(listing, cards.Count);
         _shownListing = listing;
         LastListedAt = Environment.TickCount64;
@@ -654,9 +670,44 @@ public sealed partial class PaneViewModel : ObservableObject
             }
         }
 
-        ShowCards(cards, isTop: false);
+        ShowCards(WithSavedOrder(cards, fresh.Path), isTop: false);
         ApplyFolderSummary(fresh, cards.Count);
         return true;
+    }
+
+    /// <summary>
+    /// A folder tab's listed cards in the folder's saved drag order (an entry that is not saved goes
+    /// right after the one before it in the default order: <see cref="ManualOrder.Apply"/>). The
+    /// fixed tabs' folders keep the default order.
+    /// </summary>
+    private IReadOnlyList<CardViewModel> WithSavedOrder(List<CardViewModel> cards, string folder) =>
+        IsFolderTab && _services.Stores.CardOrders.GetFolder(folder) is { Count: > 0 } saved
+            ? ManualOrder.Apply(cards, saved, c => c.Name)
+            : cards;
+
+    /// <summary>
+    /// The saved drag order of the shown folder (<see cref="OrderFolder"/>) changed in another tab:
+    /// the base order is rebuilt from the listing's default order and that saved order (the same
+    /// cards), so a later drag or pin here does not save this tab's older order over it. Returns
+    /// true when <see cref="Cards"/> was replaced (the caller restores the scroll position).
+    /// </summary>
+    public bool ApplySavedOrder()
+    {
+        if (IsLoading || OrderFolder is null || _shownListing is not { } shown)
+        {
+            return false;
+        }
+
+        var rank = new Dictionary<string, int>(shown.Entries.Count, StringComparer.Ordinal);
+        for (int i = 0; i < shown.Entries.Count; i++)
+        {
+            rank.TryAdd(shown.Entries[i].FullPath, i);
+        }
+
+        var byDefault = _baseCards.OrderBy(c => rank.TryGetValue(c.Path, out int i) ? i : int.MaxValue).ToList();
+        var before = Cards;
+        SetBaseOrder(WithSavedOrder(byDefault, shown.Path));
+        return !ReferenceEquals(before, Cards);
     }
 
     // ---- top level --------------------------------------------------------------------------
@@ -789,7 +840,7 @@ public sealed partial class PaneViewModel : ObservableObject
         ShowInPlace(Ordered(_baseCards));
     }
 
-    /// <summary>The order before sorting (the manual order at the top level, the default order inside folders).</summary>
+    /// <summary>The order before sorting (the manual order at the top level and in a folder tab's ordered folder, else the default order).</summary>
     public IReadOnlyList<CardViewModel> BaseCards => _baseCards;
 
     /// <summary>
@@ -998,7 +1049,7 @@ public sealed partial class PaneViewModel : ObservableObject
     /// </summary>
     public Action<Action>? AroundDeepBatch { get; set; }
 
-    /// <summary>The given order becomes the base (manual) order: after a drop.</summary>
+    /// <summary>The given order becomes the base (manual) order: after a drop (top level or a folder tab's folder).</summary>
     public void SetBaseOrder(IReadOnlyList<CardViewModel> order)
     {
         _baseCards = order.ToList();
@@ -1099,8 +1150,9 @@ public sealed partial class PaneViewModel : ObservableObject
     }
 
     /// <summary>
-    /// Shows a freshly loaded list. <paramref name="baseOrder"/> is the manual order (top level) or
-    /// the default order (inside a folder); the tab's sort mode and filter are applied on top of it.
+    /// Shows a freshly loaded list. <paramref name="baseOrder"/> is the manual order (top level, a
+    /// folder tab's folder with a saved drag order) or the default order (inside other folders); the
+    /// tab's sort mode and filter are applied on top of it.
     /// </summary>
     private void ShowCards(IReadOnlyList<CardViewModel> baseOrder, bool isTop)
     {

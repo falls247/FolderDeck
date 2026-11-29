@@ -579,7 +579,7 @@ public sealed class ContextMenuFactory
 
     /// <summary>
     /// 「並べ替え」 ▶ of the blank area: the modes of the toolbar's sort menu (<see cref="CardSortModes.All"/>),
-    /// the shown tab's one checked, and on 最近の履歴 / よく使う項目 「手動の並びをリセット」. For the tab of
+    /// the shown tab's one checked, and on 最近の履歴 / よく使う項目 and folder tabs 「手動の並びをリセット」. For the tab of
     /// the right click only (RunEntry may run the action after the menu closed; a tab switch meanwhile drops it).
     /// </summary>
     private MenuEntry SortEntry()

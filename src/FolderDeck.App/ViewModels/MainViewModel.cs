@@ -1516,9 +1516,14 @@ public sealed partial class MainViewModel : ObservableObject
         View?.ScrollTo(0);
     }
 
-    /// <summary>True when <paramref name="card"/> may be dragged to a new position (top level of the selected tab).</summary>
+    /// <summary>
+    /// True when <paramref name="card"/> may be dragged to a new position: a card of the selected
+    /// tab's list where it can be ordered (<see cref="PaneViewModel.CanReorder"/>: a fixed tab's top
+    /// level, a folder tab's folder), not one of a cascade.
+    /// </summary>
     public bool CanReorder(CardViewModel card) =>
-        card.IsTopLevel && ActivePane.CanReorder && ActivePane.Cards.Count > 1 && ActivePane.Cards.Contains(card);
+        card.Context is ItemContext.TopCard or ItemContext.InnerCard
+        && ActivePane.CanReorder && ActivePane.Cards.Count > 1 && ActivePane.Cards.Contains(card);
 
     /// <summary>
     /// A card was dropped at <paramref name="insertIndex"/> (0…Count, counted with the card still in
@@ -1577,24 +1582,50 @@ public sealed partial class MainViewModel : ObservableObject
     }
 
     /// <summary>
-    /// Saves <paramref name="shown"/> (every card of the list, in order) as the manual order of the
-    /// tab's top level in card_order.json: these paths first, then the previously saved ones that
-    /// are not listed now. (The order of 登録フォルダ is registered_folders.json: <see cref="MoveRegistered"/>.)
+    /// Saves <paramref name="shown"/> (every card of the list, in order) as the manual order in
+    /// card_order.json: of a fixed tab's top level (paths), or of the folder a folder tab shows
+    /// (<see cref="PaneViewModel.OrderFolder"/>: entry names, so the order holds whatever the path's
+    /// spelling). The previously saved ones that are not listed now (moved away, deleted) stay right
+    /// after the one before them (<see cref="ManualOrder.WithMissing"/>: back in their place when they
+    /// return). Other folder tabs showing the same folder take the new order at once
+    /// (<see cref="ApplySavedOrderElsewhere"/>), so they never save their older one over it. (The
+    /// order of 登録フォルダ is registered_folders.json: <see cref="MoveRegistered"/>.)
     /// </summary>
     private void SaveManualOrder(PaneViewModel tab, IReadOnlyList<CardViewModel> shown)
     {
-        if (OrderListOf(tab.Kind) is not { } list)
+        var orders = _services.Stores.CardOrders;
+        if (OrderListOf(tab.Kind) is { } list)
         {
-            return;
+            orders.Set(list, ManualOrder.WithMissing(shown.Select(c => c.Path).ToList(), orders.Get(list), CardOrderStore.MaxEntries));
         }
-
-        var paths = shown.Select(c => c.Path).ToList();
-        var showing = new HashSet<string>(paths, PathTools.Comparer);
-        var hidden = _services.Stores.CardOrders.Get(list).Where(p => !showing.Contains(p));
-        _services.Stores.CardOrders.Set(list, paths.Concat(hidden));
+        else if (tab.OrderFolder is { } folder
+            && orders.SetFolder(folder, ManualOrder.WithMissing(shown.Select(c => c.Name).ToList(), orders.GetFolder(folder), CardOrderStore.MaxFolderEntries)))
+        {
+            ApplySavedOrderElsewhere(tab, folder);
+        }
     }
 
-    /// <summary>The card_order.json list of a fixed tab, or null for a folder tab and the placeholder (no top level to order).</summary>
+    /// <summary>
+    /// The saved order of <paramref name="folder"/> changed in <paramref name="source"/> (a drag, a
+    /// pin kept in place, a reset): every other folder tab showing that folder rebuilds its base
+    /// order from it, staying where it was scrolled.
+    /// </summary>
+    private void ApplySavedOrderElsewhere(PaneViewModel source, string folder)
+    {
+        foreach (var other in AllTabs)
+        {
+            if (!ReferenceEquals(other, source) && other.OrderFolder is { } shown && PathTools.PathEquals(shown, folder))
+            {
+                double offset = View?.GetScrollOffset(other) ?? 0;
+                if (other.ApplySavedOrder())
+                {
+                    View?.ScrollTo(other, offset);
+                }
+            }
+        }
+    }
+
+    /// <summary>The card_order.json list of a fixed tab, or null for a folder tab (its orders are per folder) and the placeholder.</summary>
     private static CardOrderList? OrderListOf(TabKind kind) => kind switch
     {
         TabKind.Recent => CardOrderList.Recent,
@@ -1602,35 +1633,53 @@ public sealed partial class MainViewModel : ObservableObject
         _ => null,
     };
 
-    /// <summary>True when the tab's top level has a saved drag &amp; drop order in card_order.json.</summary>
-    private bool HasSavedOrder(TabKind kind) => OrderListOf(kind) is { } list && _services.Stores.CardOrders.HasOrder(list);
+    /// <summary>
+    /// True when the tab has a saved drag &amp; drop order in card_order.json: its top level (a fixed
+    /// tab), or the folder it shows (a folder tab).
+    /// </summary>
+    private bool HasSavedOrder(PaneViewModel tab) => OrderListOf(tab.Kind) is { } list
+        ? _services.Stores.CardOrders.HasOrder(list)
+        : tab.OrderFolder is { } folder && _services.Stores.CardOrders.HasFolderOrder(folder);
 
     /// <summary>
-    /// 「手動の並びをリセット」 is offered on 最近の履歴 and よく使う項目, at any level (a folder tab
-    /// has no manual order).
+    /// 「手動の並びをリセット」 is offered on 最近の履歴 and よく使う項目 at any level (their top
+    /// level's order), and in a folder tab (the shown folder's order).
     /// </summary>
-    public bool ShowResetManualOrder => OrderListOf(ActivePane.Kind) is not null;
+    public bool ShowResetManualOrder => OrderListOf(ActivePane.Kind) is not null || ActivePane.IsFolderTab;
 
     /// <summary>The reset does something: the selected tab has a saved order (cards were dragged there).</summary>
-    public bool CanResetManualOrder => HasSavedOrder(ActivePane.Kind);
+    public bool CanResetManualOrder => HasSavedOrder(ActivePane);
 
     /// <summary>
-    /// Forgets the selected tab's saved drag &amp; drop order: its top level goes back to the default
-    /// order (最近の履歴: last used first, so re-opened items move to the front again; よく使う項目:
-    /// pinned items, then the most used). Reloaded now
-    /// when the tab shows its top level; inside a folder, the top level is rebuilt when it is shown.
+    /// Forgets the selected tab's saved drag &amp; drop order. A fixed tab's top level goes back to
+    /// the default order (最近の履歴: last used first, so re-opened items move to the front again;
+    /// よく使う項目: pinned items, then the most used): reloaded now when the tab shows its top level;
+    /// inside a folder, the top level is rebuilt when it is shown. A folder tab's folder goes back to
+    /// folders → files by name: reloaded now, and re-ordered in the other folder tabs showing it
+    /// (nothing to forget while it loads or after a failed load: <see cref="PaneViewModel.OrderFolder"/>
+    /// is null then).
     /// </summary>
     public async Task ResetManualOrderAsync()
     {
         View?.CloseCascade();
         var tab = ActivePane;
-        if (OrderListOf(tab.Kind) is not { } list || !_services.Stores.CardOrders.Clear(list))
+        var orders = _services.Stores.CardOrders;
+        string? folder = OrderListOf(tab.Kind) is null ? tab.OrderFolder : null;
+        bool cleared = OrderListOf(tab.Kind) is { } list
+            ? orders.Clear(list)
+            : folder is not null && orders.ClearFolder(folder);
+        if (!cleared)
         {
             return;
         }
 
+        if (folder is not null)
+        {
+            ApplySavedOrderElsewhere(tab, folder);
+        }
+
         Message.Info("手動の並びをリセットしました。");
-        if (tab.IsTop && await tab.LoadAsync() == LoadOutcome.Ok && ReferenceEquals(tab, ActivePane) && tab.IsTop)
+        if ((tab.IsTop || tab.IsFolderTab) && await tab.LoadAsync() == LoadOutcome.Ok && ReferenceEquals(tab, ActivePane))
         {
             View?.ScrollTo(0);
         }
@@ -2184,7 +2233,11 @@ public sealed partial class MainViewModel : ObservableObject
 
         if (card.Kind == CardKind.Folder && result.NewPath is { } renamed)
         {
-            ApplyRename(card.Path, renamed); // the 登録フォルダ and tabs at or below it keep up with it
+            ApplyRename(card.Path, renamed); // the 登録フォルダ, tabs and drag orders at or below it keep up with it
+        }
+        else if (result.NewPath is { } renamedFile)
+        {
+            _services.Stores.CardOrders.Repath(card.Path, renamedFile); // the new name (the shell's) keeps its slot in the folder's drag order
         }
 
         await ReloadAfterFileChangeAsync();
@@ -2271,7 +2324,11 @@ public sealed partial class MainViewModel : ObservableObject
         {
             if (cards.FirstOrDefault(c => PathTools.PathEquals(c.Path, r.OldPath)) is { Kind: CardKind.Folder })
             {
-                ApplyRename(r.OldPath, r.NewPath); // the 登録フォルダ and tabs at or below it keep up with it
+                ApplyRename(r.OldPath, r.NewPath); // the 登録フォルダ, tabs and drag orders at or below it keep up with it
+            }
+            else
+            {
+                _services.Stores.CardOrders.Repath(r.OldPath, r.NewPath); // keeps its slot in the folder's drag order
             }
         }
 
@@ -3165,8 +3222,10 @@ public sealed partial class MainViewModel : ObservableObject
     /// A drag the app started has ended (DoDragDrop returned): a drop on a folder of the app starts
     /// its transfer now, outside the drag's modal loop; a drag that offered Move to another app is
     /// watched for the items going away (Explorer moves them itself). Deletes nothing.
+    /// <paramref name="reordered"/>: the drag ended as a reorder drop on the list (nothing left the
+    /// app), so nothing is watched.
     /// </summary>
-    public void FinishDrag(OutgoingDrag drag)
+    public void FinishDrag(OutgoingDrag drag, bool reordered = false)
     {
         if (!drag.Ran || drag.OpenedInPane)
         {
@@ -3181,7 +3240,7 @@ public sealed partial class MainViewModel : ObservableObject
             return;
         }
 
-        if (drag.MoveAllowed)
+        if (drag.MoveAllowed && !reordered)
         {
             WatchDraggedOut(drag.Paths);
         }
@@ -3627,10 +3686,10 @@ public sealed partial class MainViewModel : ObservableObject
     /// Pinning a card of a sorted top level: the card takes its index in the sorted order (counted
     /// with the cards the filter hides) as its base-order slot (only that card moves in the base
     /// order), so it stays where it is once pinned (pinned cards sit at their base-order slot). The
-    /// move is saved in card_order.json only for a tab that already has a saved order (cards were
-    /// dragged there); otherwise it is kept in memory only and a later reload puts the card at its
-    /// default slot (saving would freeze the recency / usage order for good). Returns true in that
-    /// last case.
+    /// move is saved in card_order.json for a folder tab's folder, and for a fixed tab's top level
+    /// only when it already has a saved order (cards were dragged there); otherwise it is kept in
+    /// memory only and a later reload puts the card at its default slot (saving would freeze the
+    /// recency / usage order for good). Returns true in that last case.
     /// </summary>
     private bool KeepInPlace(PaneViewModel tab, string path)
     {
@@ -3651,12 +3710,16 @@ public sealed partial class MainViewModel : ObservableObject
             }
         }
 
-        if (slot < 0 || !tab.PlaceInBase(shown[slot], slot))
+        // Already on that slot in a folder tab (名前 in a folder never dragged): nothing to save.
+        if (slot < 0 || (tab.IsFolderTab && slot < tab.BaseCards.Count && ReferenceEquals(tab.BaseCards[slot], shown[slot]))
+            || !tab.PlaceInBase(shown[slot], slot))
         {
             return false;
         }
 
-        if (!HasSavedOrder(tab.Kind))
+        // A folder tab saves even without a saved order: its default order (by name) freezes nothing
+        // time-dependent, and the folder is listed again on every change by the auto refresh.
+        if (!tab.IsFolderTab && !HasSavedOrder(tab))
         {
             return true;
         }
