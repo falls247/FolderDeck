@@ -59,7 +59,8 @@ public readonly record struct TransferSource(string Path, SourceMedia Media, boo
 
 /// <summary>One item of a plan: the normalized source path and what is done with it.</summary>
 /// <param name="RenameOnCollision">
-/// The copy goes into the folder the source is already in, so it gets a new name ("x - コピー").
+/// The copy goes into the folder the source is already in, so it gets a new name ("x - コピー"); or
+/// it is a saved clipboard image, which never overwrites a file that took its name meanwhile.
 /// </param>
 public readonly record struct TransferItem(string Path, TransferKind Kind, CopyReason Reason, bool RenameOnCollision);
 

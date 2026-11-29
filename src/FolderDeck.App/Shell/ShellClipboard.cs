@@ -12,16 +12,54 @@ namespace FolderDeck.Shell;
 /// </summary>
 public sealed record ClipboardRead(ClipboardFiles Files, uint Sequence);
 
+/// <summary>How a read of the clipboard's image ended (<see cref="ShellClipboard.ReadImageAsync"/>).</summary>
+public enum ClipboardImageStatus
+{
+    Ok,
+
+    /// <summary>The clipboard offers no image.</summary>
+    None,
+
+    /// <summary>Another program kept the clipboard open, or its owner did not answer in time.</summary>
+    Busy,
+
+    /// <summary>The image's block is larger than <see cref="ClipboardImage.MaxBytes"/>.</summary>
+    TooLarge,
+
+    /// <summary>No offered form could be read (an unsupported DIB, a broken PNG, data offered only as a stream).</summary>
+    Unreadable,
+}
+
+/// <summary>Which form <see cref="ClipboardImageRead.Bytes"/> holds: a PNG file, or a DIB (a header, maybe masks and a palette, the pixels).</summary>
+public enum ClipboardImageFormat
+{
+    Png,
+    Dib,
+}
+
+/// <summary>The clipboard's image: its bytes (a copy) when <see cref="Status"/> is <see cref="ClipboardImageStatus.Ok"/>.</summary>
+public sealed record ClipboardImageRead(ClipboardImageStatus Status, ClipboardImageFormat Format = ClipboardImageFormat.Png, byte[]? Bytes = null);
+
 /// <summary>
 /// The file list of the system clipboard (CF_HDROP plus "Preferred DropEffect"), as Explorer's
 /// Ctrl+C / Ctrl+X write it and its Ctrl+V reads it. Raw Win32 rather than WPF's <c>Clipboard</c>:
 /// the app needs the sequence number of its own write (to know later whether the clipboard is still
 /// its own) and a read that can be given up on. The byte layouts are <see cref="FileClipboard"/>'s.
+/// It also reads the clipboard's image (<see cref="ReadImageAsync"/>, checked by <see cref="ClipboardImage"/>).
 /// </summary>
 public static class ShellClipboard
 {
     /// <summary><c>CF_HDROP</c>.</summary>
     private const uint CfHDrop = 15;
+
+    /// <summary><c>CF_DIB</c> (the system makes it from a CF_BITMAP or CF_DIBV5 too).</summary>
+    private const uint CfDib = 8;
+
+    /// <summary><c>CF_DIBV5</c>.</summary>
+    private const uint CfDibV5 = 17;
+
+    /// <summary>The registered format browsers and the Snipping Tool put a PNG file in.</summary>
+    private const string PngFormatName = "PNG";
 
     /// <summary>The whole wait for another program to close the clipboard before a write (UI thread).</summary>
     private const int WriteOpenBudgetMs = 100;
@@ -36,7 +74,9 @@ public static class ShellClipboard
 
     private static uint s_effectFormat;
 
-    /// <summary>A read the caller gave up on; while it is still stuck in the clipboard owner, no new read starts.</summary>
+    private static uint s_pngFormat;
+
+    /// <summary>A read the caller gave up on (a file list or an image); while it is still stuck in the clipboard owner, no new read starts.</summary>
     private static volatile Task? s_abandonedRead;
 
     /// <summary>
@@ -47,6 +87,18 @@ public static class ShellClipboard
 
     /// <summary>True when the clipboard offers a file list. Does not open the clipboard; fine on the UI thread.</summary>
     public static bool HasFiles() => PInvoke.IsClipboardFormatAvailable(CfHDrop);
+
+    /// <summary>
+    /// True when the clipboard offers an image: a PNG, a DIB or a bitmap (the system makes a DIB of
+    /// it). Does not open the clipboard; fine on the UI thread.
+    /// </summary>
+    public static bool HasImage()
+    {
+        uint png = PngFormat();
+        return (png != 0 && PInvoke.IsClipboardFormatAvailable(png))
+            || PInvoke.IsClipboardFormatAvailable(CfDibV5)
+            || PInvoke.IsClipboardFormatAvailable(CfDib);
+    }
 
     /// <summary>
     /// Replaces the clipboard's content with <paramref name="paths"/> as a copy or a cut (UI thread).
@@ -184,6 +236,51 @@ public static class ShellClipboard
             s_abandonedRead = read;
             AppLog.Warn($"Clipboard read: the clipboard owner did not answer within {timeout.TotalMilliseconds:0} ms.");
             return null;
+        }
+    }
+
+    /// <summary>
+    /// The clipboard's image, for 「クリップボードの画像を保存」: its "PNG" block if it has a valid
+    /// one (transparency kept), else its CF_DIBV5, else its CF_DIB. Like <see cref="ReadWithSequenceAsync"/>
+    /// the read runs on its own thread with <paramref name="timeout"/> (a browser renders a large
+    /// image only when asked) and shares the abandoned read: while one is stuck, the result is
+    /// <see cref="ClipboardImageStatus.Busy"/> at once. The clipboard is closed before anything is
+    /// decoded. Never throws; WPF's <c>Clipboard.GetImage</c> is not used (it misreads many DIBs).
+    /// </summary>
+    public static async Task<ClipboardImageRead> ReadImageAsync(TimeSpan timeout)
+    {
+        if (!HasImage())
+        {
+            return new ClipboardImageRead(ClipboardImageStatus.None);
+        }
+
+        if (s_abandonedRead is { IsCompleted: false })
+        {
+            return new ClipboardImageRead(ClipboardImageStatus.Busy);
+        }
+
+        if (timeout < TimeSpan.Zero)
+        {
+            timeout = TimeSpan.Zero;
+        }
+
+        Task<ClipboardImageRead> read = StaThread.Run(
+            "FolderDeck clipboard image read",
+            ReadImage,
+            ex =>
+            {
+                AppLog.Warn("Clipboard image read failed.", ex);
+                return new ClipboardImageRead(ClipboardImageStatus.Unreadable);
+            });
+        try
+        {
+            return await read.WaitAsync(timeout).ConfigureAwait(false);
+        }
+        catch (TimeoutException)
+        {
+            s_abandonedRead = read;
+            AppLog.Warn($"Clipboard image read: the clipboard owner did not answer within {timeout.TotalMilliseconds:0} ms.");
+            return new ClipboardImageRead(ClipboardImageStatus.Busy);
         }
     }
 
@@ -342,12 +439,66 @@ public static class ShellClipboard
         return new ClipboardRead(new ClipboardFiles(expanded, kind), sequence);
     }
 
-    /// <summary>
-    /// A copy of one clipboard format's bytes, or null. The clipboard must be open. The handle stays
-    /// the clipboard's: it is never freed here.
-    /// </summary>
-    private static unsafe byte[]? ReadBlock(uint format)
+    private static ClipboardImageRead ReadImage()
     {
+        if (!Open(HWND.Null, ReadOpenBudgetMs))
+        {
+            AppLog.Info("Clipboard image read: another program kept the clipboard open.");
+            return new ClipboardImageRead(ClipboardImageStatus.Busy);
+        }
+
+        bool tooLarge = false;
+        try
+        {
+            // May block: the owner renders the image now. A PNG offered only as a stream has no
+            // block (GetClipboardData is null) and falls through to the DIBs.
+            uint png = PngFormat();
+            if (png != 0 && PInvoke.IsClipboardFormatAvailable(png))
+            {
+                byte[]? bytes = ReadBlock(png, ClipboardImage.MaxBytes, out bool large);
+                tooLarge |= large;
+                if (bytes is not null && ClipboardImage.PngLength(bytes) is int length)
+                {
+                    return new ClipboardImageRead(ClipboardImageStatus.Ok, ClipboardImageFormat.Png, length == bytes.Length ? bytes : bytes[..length]);
+                }
+            }
+
+            foreach (uint format in (ReadOnlySpan<uint>)[CfDibV5, CfDib])
+            {
+                if (!PInvoke.IsClipboardFormatAvailable(format))
+                {
+                    continue;
+                }
+
+                byte[]? dib = ReadBlock(format, ClipboardImage.MaxBytes, out bool large);
+                tooLarge |= large;
+                if (dib is not null && ClipboardImage.ParseDib(dib) is not null)
+                {
+                    return new ClipboardImageRead(ClipboardImageStatus.Ok, ClipboardImageFormat.Dib, dib);
+                }
+            }
+        }
+        finally
+        {
+            PInvoke.CloseClipboard();
+        }
+
+        AppLog.Info(tooLarge ? "Clipboard image read: the image is too large." : "Clipboard image read: no readable form.");
+        return new ClipboardImageRead(tooLarge ? ClipboardImageStatus.TooLarge : ClipboardImageStatus.Unreadable);
+    }
+
+    /// <summary>A file list's block (at most <see cref="MaxBlockBytes"/>), as <see cref="ReadBlock(uint, long, out bool)"/>.</summary>
+    private static byte[]? ReadBlock(uint format) => ReadBlock(format, MaxBlockBytes, out _);
+
+    /// <summary>
+    /// A copy of one clipboard format's bytes, or null (also when the block is larger than
+    /// <paramref name="maxBytes"/>: then <paramref name="tooLarge"/> is true). The clipboard must be
+    /// open. The handle stays the clipboard's: it is never freed here. <paramref name="maxBytes"/>
+    /// stays below 2 GB (the copy is one array).
+    /// </summary>
+    private static unsafe byte[]? ReadBlock(uint format, long maxBytes, out bool tooLarge)
+    {
+        tooLarge = false;
         HANDLE data = PInvoke.GetClipboardData(format);
         if (data.IsNull)
         {
@@ -358,8 +509,14 @@ public static class ShellClipboard
 
         // The size may be rounded up past what the owner wrote; the decoders stop at the terminators.
         ulong size = PInvoke.GlobalSize(memory);
-        if (size == 0 || size > (ulong)MaxBlockBytes)
+        if (size == 0)
         {
+            return null;
+        }
+
+        if (size > (ulong)maxBytes)
+        {
+            tooLarge = true;
             return null;
         }
 
@@ -389,6 +546,19 @@ public static class ShellClipboard
         {
             format = PInvoke.RegisterClipboardFormat(FileClipboard.PreferredDropEffect);
             s_effectFormat = format;
+        }
+
+        return format;
+    }
+
+    /// <summary>The id of the "PNG" format (the same in every process of the session), or 0.</summary>
+    private static uint PngFormat()
+    {
+        uint format = s_pngFormat;
+        if (format == 0)
+        {
+            format = PInvoke.RegisterClipboardFormat(PngFormatName);
+            s_pngFormat = format;
         }
 
         return format;

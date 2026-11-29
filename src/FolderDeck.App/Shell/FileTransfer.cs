@@ -57,7 +57,8 @@ public sealed record MoveBackResult(int Requested, IReadOnlyList<PathMove> Done,
 
 /// <summary>
 /// Copies or moves files and folders into a folder with <c>IFileOperation</c>, like Explorer's paste
-/// (its callers are the app's paste and drops on a folder). This is the only code in the app that copies or moves the user's files.
+/// (its callers are the app's paste, drops on a folder, and the save of the clipboard image, copied
+/// in from a temporary file). This is the only code in the app that copies or moves the user's files.
 /// <para>
 /// Nothing is decided silently: the shell's own dialogs (name collision, folder merge, "file in
 /// use", elevation, errors) and its progress window all show, owned by <c>owner</c>, and the

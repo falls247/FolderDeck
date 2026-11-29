@@ -19,6 +19,13 @@ namespace FolderDeck.Views;
 /// pixels (30 DIP is 30.4 DIP at 125 %), so code that steps through rows by their height must use
 /// a laid-out row's ActualHeight (as DetailsListView.HitTestInsertion does), not the resource value.
 /// </para>
+/// <para>
+/// It also writes the line count of the cascade lists' names (<see cref="AppSettings.CascadeNameLines"/>,
+/// <see cref="NameLines"/>) into the <c>Size.List.*</c> / <c>List.Name*</c> keys of EntryListView's row.
+/// At 1 line every one of those values is the one the row had before the setting (or the WPF default),
+/// so the row looks exactly as before; from 2 lines the row grows with its name (<see cref="ListRowKey"/>
+/// is then its minimum height) and the icon and chevron stay on the first line.
+/// </para>
 /// </summary>
 public static class TextScale
 {
@@ -41,6 +48,12 @@ public static class TextScale
 
     public const double ListFont = 12;
     public const double ListRowBase = 24;
+
+    /// <summary>One line of a wrapped cascade-list name (<see cref="ListFont"/> × <see cref="LineFactor"/>).</summary>
+    public const double ListNameLineBase = 16.2;
+
+    /// <summary>Top and bottom padding of a cascade-list row whose name may wrap (2 lines or more).</summary>
+    private const double ListWrapPadding = 3;
     public const double OverlayHeaderFont = 11;
     public const double FlyoutTitleFont = 12.5;
     public const double FlyoutTitleLineBase = 17;
@@ -73,6 +86,13 @@ public static class TextScale
     public const string DetailsRowKey = "Size.Details.Row";
     public const string ListFontKey = "Size.List.Font";
     public const string ListRowKey = "Size.List.Row";
+    public const string ListRowFixedKey = "Size.List.RowFixed";
+    public const string ListRowPaddingKey = "Size.List.RowPadding";
+    public const string ListNameLineKey = "Size.List.NameLine";
+    public const string ListNameBoxKey = "Size.List.NameBox";
+    public const string ListNameWrappingKey = "List.NameWrapping";
+    public const string ListNameStackingKey = "List.NameStacking";
+    public const string ListNameSlotAlignKey = "List.NameSlotAlign";
     public const string OverlayHeaderFontKey = "Size.Overlay.HeaderFont";
     public const string FlyoutTitleFontKey = "Size.Flyout.TitleFont";
     public const string FlyoutTitleLineKey = "Size.Flyout.TitleLine";
@@ -86,6 +106,9 @@ public static class TextScale
     /// <summary><see cref="Percent"/> as a factor (1 = the standard size).</summary>
     public static double Factor => Percent / 100.0;
 
+    /// <summary>The applied line count of the cascade lists' names (already clamped).</summary>
+    public static int NameLines { get; private set; } = AppSettings.CascadeNameLinesDefault;
+
     /// <summary>Height of a row of the details list at the applied scale (resource <see cref="DetailsRowKey"/>).</summary>
     public static double DetailsRowHeight => RowHeight(DetailsRowBase, DetailsNameFont);
 
@@ -96,10 +119,14 @@ public static class TextScale
     public static double RowHeight(double baseHeight, double font) =>
         Math.Round(baseHeight + ((Factor - 1) * font * LineFactor));
 
-    /// <summary>Applies <paramref name="percent"/> (clamped like the setting) to every view. UI thread.</summary>
-    public static void Apply(int percent)
+    /// <summary>
+    /// Applies <paramref name="percent"/> and the cascade lists' <paramref name="nameLines"/> (both clamped
+    /// like the settings) to every view. UI thread.
+    /// </summary>
+    public static void Apply(int percent, int nameLines)
     {
         Percent = AppSettings.ClampTextScale(percent);
+        NameLines = AppSettings.ClampCascadeNameLines(nameLines);
         if (Application.Current is not { } app)
         {
             return;
@@ -124,7 +151,19 @@ public static class TextScale
         r[DetailsRowKey] = DetailsRowHeight;
 
         r[ListFontKey] = ListFont * f;
-        r[ListRowKey] = RowHeight(ListRowBase, ListFont);
+        // 1 line: a fixed row and a one-line name, as before the setting (the values below are the row's
+        // old ones or the WPF defaults). More: the row grows with its name, ListRowKey is its minimum.
+        bool wrap = NameLines > 1;
+        double listRow = RowHeight(ListRowBase, ListFont);
+        double nameLine = ListNameLineBase * f;
+        r[ListRowKey] = listRow;
+        r[ListRowFixedKey] = wrap ? double.NaN : listRow;
+        r[ListRowPaddingKey] = wrap ? new Thickness(4, ListWrapPadding, 2, ListWrapPadding) : new Thickness(4, 0, 2, 0);
+        r[ListNameLineKey] = wrap ? nameLine : double.NaN;
+        r[ListNameBoxKey] = wrap ? nameLine * NameLines : double.PositiveInfinity;
+        r[ListNameWrappingKey] = wrap ? TextWrapping.Wrap : TextWrapping.NoWrap; // Wrap, not WithOverflow: long words break too
+        r[ListNameStackingKey] = wrap ? LineStackingStrategy.BlockLineHeight : LineStackingStrategy.MaxHeight;
+        r[ListNameSlotAlignKey] = wrap ? VerticalAlignment.Top : VerticalAlignment.Center;
         r[OverlayHeaderFontKey] = OverlayHeaderFont * f;
         r[FlyoutTitleFontKey] = FlyoutTitleFont * f;
         r[FlyoutTitleLineKey] = FlyoutTitleLineBase * f;

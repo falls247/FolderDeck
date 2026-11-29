@@ -16,6 +16,7 @@ public enum ShortcutId
     Delete,
     Rename,
     NewFolder,
+    SaveClipboardImage,
     Undo,
     Redo,
     Properties,
@@ -66,7 +67,7 @@ public static class ShortcutCatalog
             new("Ctrl + Shift + 移動キー", "起点からの範囲を選択に追加"), // same branch, select: false + extend
             new("Space", "現在の項目を選択（フォルダでは中身の一覧を開く / 閉じる。Ctrl + 移動キーで動かしたあとは、その項目も選択に加える / 外す）"), // HandleSelectionKey: Key.Space → IsCtrlMoveMode / OpenCascadeFromKeys / SelectAtCursor
             new("Ctrl + Space", "現在の項目の選択を切り替え"), // same branch, toggle
-            new("文字キー", "名前がその文字で始まる次の項目へ（1 秒以内に続けて入力すると 1 つの名前として探す）"), // MainWindow.OnPreviewTextInput → JumpToTypedName
+            new("文字キー", "名前がその文字で始まる次の項目へ（同じ文字を続けると順にたどる。1 秒以内に別の文字を続けるか日本語を確定すると、打った文字で検索の入力欄を開く）"), // MainWindow.OnPreviewTextInput → HandleTypedName (TypeAhead.Decide) → MoveCursorToName / BeginSearchWith
             new("Ctrl + A", "すべて選択"), // HandleSelectionKey: Ctrl + A / C / X / V switch
             new("Esc", "選択を解除"), // HandleSelectionKey: Key.Escape → ClearSelection
         ]),
@@ -79,6 +80,7 @@ public static class ShortcutCatalog
             new("Delete / Ctrl + D", "削除（ごみ箱へ移動。確認あり）", ShortcutId.Delete), // HandleSelectionKey: Key.Delete / Ctrl + D → DeleteAsync
             new("F2", "名前の変更（複数の選択では連番を付ける）", ShortcutId.Rename), // HandleSelectionKey: Key.F2 → BeginRename
             new("Ctrl + Shift + N", "新しいフォルダー（名前の入力欄が開く）", ShortcutId.NewFolder), // OnPreviewKeyDown switch: Key.N → CreateFolderAndRenameAsync
+            new("Ctrl + S", "クリップボードの画像を表示中のフォルダに PNG で保存（名前の入力欄が開く）", ShortcutId.SaveClipboardImage), // OnPreviewKeyDown switch: Key.S → SaveClipboardImageFromKeysAsync
             new("Ctrl + Z", "元に戻す（このアプリで行ったファイル操作）", ShortcutId.Undo), // HandleSelectionKey: Ctrl + Z → UndoAsync
             new("Ctrl + Y / Ctrl + Shift + Z", "やり直し", ShortcutId.Redo), // same branch → RedoAsync
             new("Shift + F10 / アプリケーション キー", "選択した項目のメニュー（選択がないときは表示中のフォルダのメニュー）"), // HandleSelectionKey: Key.Apps / Shift + F10 → ShowMenuFromKeys
@@ -111,7 +113,8 @@ public static class ShortcutCatalog
         ]),
         new("検索・アドレス",
         [
-            new("Ctrl + F / Ctrl + E / F3", "一覧を名前で検索（検索の入力欄へ）", ShortcutId.Search), // OnPreviewKeyDown switch: F / E / F3 → BeginSearch
+            new("Ctrl + F / Ctrl + E / F3", "一覧を名前で検索（検索の入力欄へ。テキストのプレビューを出しているときの F3 はプレビューの中を検索）", ShortcutId.Search), // OnPreviewKeyDown switch: F / E / F3 → BeginSearch (F3 on a text preview: CascadeController.HandleKey first → TryHoldPreview)
+            new("文字を続けて入力 / 日本語を確定", "一覧で：検索の入力欄を開いて打った文字で検索（今の検索と置き換え）"), // MainWindow.HandleTypedName → BeginSearchWith
             new("Enter / ↓", "検索の入力欄：一覧へ戻る（検索はそのまま）"), // MainWindow.OnSearchKeyDown
             new("Esc", "検索の入力欄：検索を解除"), // same handler
             new("Ctrl + L / Alt + D / F4", "アドレス欄にパスを入力", ShortcutId.Address), // OnPreviewKeyDown switch: L / Alt + D / F4 → BeginAddressEdit
@@ -128,6 +131,10 @@ public static class ShortcutCatalog
             new("←", "1 つ前の一覧へ戻る（キーで開いた最初の一覧では一覧を閉じる）"), // HandleKey: Left → CloseFrom; level 0 opened by keys → CloseAll
             new("Enter", "選んだ行を開く"), // HandleKey: Enter → OnRowClicked
             new("Esc", "いちばん奥の一覧を閉じる"), // HandleKey: Escape → CloseDeepest
+            new("F3", "テキストのプレビュー：プレビューを固定してその中を検索（検索の入力欄へ）"), // CascadeController.HandleKey: F3 → TryHoldPreview → BeginHold
+            new("Enter / F3・Shift + Enter / Shift + F3", "プレビューの検索：次 / 前の一致へ（見つからなければ続きを読み込んで探す）"), // PreviewView.OnHeldKeyDown → SearchStepRequested → PreviewSearch.StepAsync
+            new("↑ ↓ / PageUp / PageDown", "プレビューの検索：行をスクロール"), // same handler → ScrollLines
+            new("Esc", "プレビューの検索：検索の入力欄を閉じる（もう一度で固定を解いてプレビューを閉じる）"), // same handler → CloseSearch, then HoldReleaseRequested → ClosePreview
         ]),
         new("その他",
         [

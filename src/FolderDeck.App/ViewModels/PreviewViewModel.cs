@@ -1,3 +1,4 @@
+using System.Collections.ObjectModel;
 using System.Windows.Media;
 using CommunityToolkit.Mvvm.ComponentModel;
 using FolderDeck.Core.Listing;
@@ -25,15 +26,30 @@ public enum PreviewContent
 public sealed partial class PreviewViewModel : ObservableObject
 {
     [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(ShowStatus), nameof(ShowDocument))]
+    [NotifyPropertyChangedFor(nameof(ShowStatus), nameof(ShowDocument), nameof(HasLines), nameof(ShowDocumentBlocks))]
     private PreviewContent _content;
 
     [ObservableProperty]
     private ImageSource? _image;
 
-    /// <summary>Lines of a text file (monospace, not wrapped).</summary>
+    /// <summary>
+    /// Lines of a text file (monospace, not wrapped): the excerpt's, then the ones read on
+    /// (<see cref="AppendLines"/>). Only added to, never rebuilt (the cached excerpt's own list stays as it is).
+    /// </summary>
     [ObservableProperty]
-    private IReadOnlyList<string>? _lines;
+    [NotifyPropertyChangedFor(nameof(HasLines), nameof(ShowDocumentBlocks))]
+    private ObservableCollection<PreviewLine>? _lines;
+
+    /// <summary>The text file's excerpt (where reading on starts: <see cref="TextExcerpt.Continuation"/>).</summary>
+    public TextExcerpt? Excerpt { get; private set; }
+
+    /// <summary>The text is being read on past the excerpt and scrolls (CascadeController.BeginReading).</summary>
+    [ObservableProperty]
+    private bool _isReading;
+
+    /// <summary>The line under the text: "（以下省略）", or how reading on goes (PreviewReading).</summary>
+    [ObservableProperty]
+    private string _footerText = "（以下省略）";
 
     /// <summary>Paragraphs of a Word document (wrapped; headings bold).</summary>
     [ObservableProperty]
@@ -84,8 +100,14 @@ public sealed partial class PreviewViewModel : ObservableObject
 
     public bool ShowStatus => Content == PreviewContent.None;
 
-    /// <summary>Text or table content (laid out in the clipped document area).</summary>
+    /// <summary>Text or table content (the footer line belongs to it).</summary>
     public bool ShowDocument => Content is PreviewContent.Text or PreviewContent.Table;
+
+    /// <summary>A text file's lines (in their own area, which can scroll once reading on).</summary>
+    public bool HasLines => Content == PreviewContent.Text && Lines is not null;
+
+    /// <summary>A Word document's paragraphs or a sheet (laid out in the clipped document area).</summary>
+    public bool ShowDocumentBlocks => ShowDocument && !HasLines;
 
     public bool ShowCaption => Caption.Length > 0;
 
@@ -98,12 +120,40 @@ public sealed partial class PreviewViewModel : ObservableObject
 
     public void ShowLines(TextExcerpt text)
     {
-        Lines = text.Lines;
+        Excerpt = text;
+        Lines = new ObservableCollection<PreviewLine>(text.Lines.Select(line => new PreviewLine(line)));
         IsTruncated = text.Truncated;
         SetDetail(text.LineCountText);
         IsLoading = false;
         Content = PreviewContent.Text;
     }
+
+    /// <summary>Lines read on past the excerpt: added at the end.</summary>
+    public void AppendLines(IEnumerable<string> lines)
+    {
+        if (Lines is not { } shown)
+        {
+            return;
+        }
+
+        foreach (string line in lines)
+        {
+            shown.Add(new PreviewLine(line));
+        }
+    }
+
+    /// <summary>The excerpt stopped inside its last line: that line, now read whole.</summary>
+    public void ReplaceLast(string line)
+    {
+        if (Lines is { Count: > 0 } shown)
+        {
+            shown[^1].Text = line;
+        }
+    }
+
+    /// <summary>The info line's count while reading on: "N 行以上", and "N 行" once the whole file is read.</summary>
+    public void SetLineCount(int count, bool complete) =>
+        SetDetail(complete ? $"{count:N0} 行" : $"{count:N0} 行以上");
 
     public void ShowParagraphs(WordExcerpt document)
     {

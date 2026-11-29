@@ -488,6 +488,25 @@ internal static class ShellInterop
         }
     }
 
+    /// <summary>
+    /// Makes a window of this thread the active one (a popup, which never activates by itself:
+    /// WS_EX_NOACTIVATE), so that the keyboard can go into it. False when it still is not the
+    /// foreground window.
+    /// </summary>
+    public static bool ActivateOwnWindow(IntPtr hwnd)
+    {
+        var window = new HWND(hwnd);
+        PInvoke.SetActiveWindow(window);
+        return PInvoke.GetForegroundWindow() == window;
+    }
+
+    /// <summary>
+    /// Asks the window to close as its close button would (a posted WM_SYSCOMMAND SC_CLOSE), so that
+    /// it counts as the user's close (MainWindowHook.IsUserClose: 常駐モード hides rather than ends).
+    /// </summary>
+    public static void PostSysCommandClose(IntPtr hwnd) =>
+        PInvoke.PostMessage(new HWND(hwnd), 0x0112 /* WM_SYSCOMMAND */, new WPARAM(0xF060 /* SC_CLOSE */), new LPARAM(0));
+
     public static void MoveWindow(IntPtr hwnd, int x, int y)
     {
         PInvoke.SetWindowPos(

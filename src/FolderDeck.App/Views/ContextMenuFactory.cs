@@ -42,6 +42,9 @@ public sealed class ContextMenuFactory
     /// <summary>新しいフォルダー of the blank area: the window creates it and opens its edit box (Ctrl+Shift+N does the same).</summary>
     public Action? NewFolderRequested { get; set; }
 
+    /// <summary>クリップボードの画像を保存 of the blank area, with the folder it saves into: the window saves it and opens its edit box (Ctrl + S does the same).</summary>
+    public Action<string>? SaveClipboardImageRequested { get; set; }
+
     /// <summary>
     /// Explorer's own menu opens (true) or has closed (false). True is raised synchronously, before
     /// the menu is built: from the Click of 「その他のメニュー（Windows）」, or, with the setting
@@ -388,9 +391,9 @@ public sealed class ContextMenuFactory
 
     /// <summary>
     /// The menu of the blank area of the item list: the menu of the folder shown, as Explorer's
-    /// blank area. 貼り付け (into that folder), 新しいフォルダー, 元に戻す（…） / やり直し（…） (the app's
-    /// own history, Ctrl+Z / Ctrl+Y; only when there is something to undo / redo, also without a
-    /// folder on screen), 並べ替え ▶ (the shown tab's sort mode) and 最新の情報に更新, then エクスプローラーで表示,
+    /// blank area. 貼り付け (into that folder), クリップボードの画像を保存 (a PNG file in it),
+    /// 新しいフォルダー, 元に戻す（…） / やり直し（…） (the app's own history, Ctrl+Z / Ctrl+Y; only when
+    /// there is something to undo / redo, also without a folder on screen), 並べ替え ▶ (the shown tab's sort mode) and 最新の情報に更新, then エクスプローラーで表示,
     /// パスをコピー and 登録フォルダに追加 for the folder itself, and Explorer's background menu of it
     /// (新規作成, プロパティ…): last as 「その他のメニュー（Windows）」, or with the setting
     /// 「Windows のメニュー」 below these entries. Without a folder on screen (the top lists, while it
@@ -424,6 +427,14 @@ public sealed class ContextMenuFactory
         var shown = _vm.ShownFolderItem();
         if (shown is not null)
         {
+            // Beside 貼り付け: the other way to put what the clipboard holds into the folder. The
+            // folder is the one of the right click (shown.Path, the same as Ctrl + S's PasteFolderOf(null)).
+            entries.Add(new("クリップボードの画像を保存", ImageGlyph, _vm.CanSaveClipboardImage(folder), () =>
+            {
+                BeforeNavigate?.Invoke(); // the reload replaces the cascade
+                SaveClipboardImageRequested?.Invoke(folder!);
+            }, Keys: ShortcutId.SaveClipboardImage));
+
             // Explorer's Ctrl+Shift+N: the new folder opens its edit box (the shell's 新規作成 cannot,
             // without a view of its own to edit in).
             entries.Add(new("新しいフォルダー", NewFolderGlyph, !_vm.IsFileOperationRunning, () =>
@@ -901,6 +912,7 @@ public sealed class ContextMenuFactory
     private const string DeleteGlyph = "\uE74D"; // Delete
     private const string RenameGlyph = "\uE8AC"; // Rename
     private const string NewFolderGlyph = "\uE8F4"; // NewFolder
+    private const string ImageGlyph = "\uE91B"; // Photo
     private const string ExplorerGlyph = "\uEC50"; // File Explorer
     private const string NativeMenuGlyph = "\uE712"; // More (…)
     private const string TerminalGlyph = "\uE756"; // CommandPrompt

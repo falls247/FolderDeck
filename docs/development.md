@@ -12,6 +12,8 @@ FolderDeck をビルド・テスト・起動し、配布用の exe を作ると�
 | [3.1 開発用オプション（データの置き場所を差し替える）](#31-開発用オプションデータの置き場所を差し替える) | `--data-dir` で本番のデータを汚さずに試す |
 | [4. 配布用の exe を作る](#4-配布用の-exe-を作る) | `dotnet publish` の 3 種類、ReadyToRun、サイズ・起動時間・メモリ |
 | [5. 検証用フォルダ](#5-検証用フォルダ) | `tools\make-fixture.ps1` |
+| [5.1 名前の行数・プレビュー・打鍵検索用のフォルダ](#51-名前の行数プレビュー打鍵検索用のフォルダ) | `tools\make-feature-fixture.ps1`、検索の目印の行 |
+| [5.2 クリップボードに画像を置く](#52-クリップボードに画像を置く) | `tools\set-clipboard-image.ps1` の形式 |
 | [6. 構成](#6-構成) | リポジトリのフォルダの配置 |
 | [7. エラー対応](#7-エラー対応) | 症状ごとの原因と対処 |
 | [7.1 「閉じて続けますか？」と聞かれる・exe がロックされてビルドできない](#71-閉じて続けますかと聞かれるexe-がロックされてビルドできない) | 起動中の FolderDeck が exe をロックしている |
@@ -118,6 +120,68 @@ powershell -NoProfile -ExecutionPolicy Bypass -File tools\make-fixture.ps1 -Outp
 8 階層の入れ子、10,000 ファイル、5,000 フォルダ、260 文字を超えるパス、隠し・システム属性、循環ジャンクション、画像あり・なし、`test.bat`、アクセス拒否のフォルダなどを作ります。
 出力先がすでにあると何もせずに止まります。アクセス拒否のフォルダを消す前に、スクリプトが表示する `icacls ... /remove:d ...` を実行してください（[7.10](#710-検証用フォルダを消せない)）。
 
+### 5.1 名前の行数・プレビュー・打鍵検索用のフォルダ
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File tools\make-feature-fixture.ps1 -OutputDir E:\tmp\feature-fixture
+```
+
+数秒で作れます。40 MB のファイルが要らなければ `-SkipLarge` を付けます。出力先がすでにあると何もせずに止まります。アクセス拒否のフォルダは作らないので、そのまま消せます。中身の一覧はフォルダ直下の `_fixture_info.txt` にあります。
+
+| フォルダ | 中身 | 確かめること |
+|---|---|---|
+| `long_names\` | 20・40・60・100・150・200・255 文字の名前（日本語、空白入りの英語、日本語と英数字の混在）、切れ目のない英字と数字、末尾に絵文字（サロゲートペア）、長い拡張子、短い名前、長い名前のフォルダ（中も長い名前） | 名前の行数（`cascade_name_lines`）1・3・15 の折り返しと末尾の「…」、短い名前の行の高さ、子のフライアウトの位置 |
+| `long_names_mixed\` | 長さがまちまちの 1,200 ファイルと `_folders_300\`（300 フォルダ） | 行数 2 以上で、高さの違う行をスクロールしたときにつまみが跳ねないか |
+| `type_ahead\` | apple・apricot・s・ss・sss・ssa・`a b`、会議資料・会議室予約・定例会議メモ、かいぎ・カイギ・ｶｲｷﾞ、全角の ａｂｃ、café・Ébauche、ハングル、`subfolder\` | 1 文字目のジャンプ、同じ文字の巡回、別の 2 文字目と日本語の確定で検索に入るか、かなと全角半角の畳み込み、サブフォルダ検索 |
+| `text_preview\` | 2 行・60 行・61 行、5,000 行の `.md`、10 万行の `app_100k.log`、`encodings\`（UTF-8 の BOM あり・なし、Shift_JIS、UTF-16 LE / BE、ASCII のあとに Shift_JIS / UTF-8）、`line_endings\`（CRLF・LF・CR・混在）、`long_lines\`（改行のない 500 KB、300 KB の行、タブ、長い日本語の行）、`odd\`（空、BOM だけ、バイナリ、空行だけ）、`search\find_cases.txt`、`caps\`（40 MB、`growing.log`） | 続き読み込み（50,000 行・32 MB の上限、文字コード、チャンクの境目）、F3 の検索 |
+| `preview_size\` | 4000×3000・1000×4000・1024 四方・3000×300・16×16・200×150・半透明の PNG、1920×1080 の JPEG、幅いっぱいの行のテキスト、3 行のテキスト | プレビューの大きさ 小・中・大 |
+| `clipboard_target\` | 空の `save_here\`、長い名前のフォルダ、PNG が 1 つあるフォルダ | クリップボードの画像の保存先 |
+
+`app_100k.log` の検索の目印：
+
+| 行 | 目印 |
+|---|---|
+| 5 | `NEEDLE-START` |
+| 12 | `needle-lower` |
+| 20 | 全角の `ＮＥＥＤＬＥ` |
+| 1,500 | `NEEDLE-AFTER-EXCERPT`（最初の 60 行より後） |
+| 25,000 | `needle-middle` |
+| 30,000〜32,000 | ｶﾞｲﾄﾞ・ガイド・がいど |
+| 49,990 | `NEEDLE-END` |
+| 60,000 | `NEEDLE-BEYOND-CAP`（上限の外なので、見つからないのが正しい） |
+
+`find_cases.txt` には次の行がある。
+- 大文字・小文字・全角・かなの違い
+- ガとｶﾞ
+- 31・151・251 文字目の一致。251 文字目は 200 文字で切るため表示されない
+
+読み込み中に追記されるファイルを試すには、`_fixture_info.txt` にある 1 行のコマンドを使います。`caps\growing.log` に 0.5 秒ごとに追記します（Ctrl+C で止める）。
+
+`long_names\` の 255 文字の名前は、フルパスが 260 文字を超えます。エクスプローラーでは開けないことがありますが、FolderDeck での表示の確認には差し支えありません。
+
+### 5.2 クリップボードに画像を置く
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File tools\set-clipboard-image.ps1 -Format png
+```
+
+指定した形式だけをクリップボードに置きます。いまのクリップボードの中身は消えます。
+
+| `-Format` | 置く形式 | 確かめること |
+|---|---|---|
+| `png` | 登録形式 "PNG" だけ | PNG の読み取り（ブラウザー・切り取り領域と同じ） |
+| `dib` | CF_DIB（24 bpp） | DIB の変換 |
+| `dib32` | CF_DIB（32 bpp、40 バイトのヘッダー） | 4 バイト目をアルファとして扱わず、不透明になるか |
+| `dibv5` / `dibv5td` | CF_DIBV5（アルファのマスク付き。下から上 / 上から下） | 半透明の画素と上下の向き |
+| `bitmap` | CF_BITMAP だけ | ペイントと同じ経路 |
+| `browser` | "PNG" と CF_DIBV5 | PNG を先に使うか |
+| `text` | 文字だけ | メニューの項目が無効になり、Ctrl+S で「クリップボードに画像がありません。」と出るか |
+| `clear` | 空にする | 同上 |
+
+`-Width` と `-Height` で大きさを、`-Image <ファイル>` で使う画像を変えられます。`-Format dib32 -Width 9000 -Height 8000`（約 288 MB）を使うと、256 MB の上限を確かめられます。
+
+Windows は CF_DIB・CF_BITMAP・CF_DIBV5 のどれか 1 つから、残りの形式を自動で作ります。このため `dib` でも CF_DIBV5 が見え、FolderDeck は CF_DIBV5 を先に読みます。CF_DIB だけを通る経路は切り分けられません。
+
 ## 6. 構成
 
 ```
@@ -126,6 +190,8 @@ src/FolderDeck.App/    WPF（View / ViewModel、カスケード制御、シェ�
 tests/FolderDeck.Core.Tests/  xUnit（Core のみ）
 tools/dev.ps1                 build / test / run / all / publish の中身（各 BAT から呼ばれる）
 tools/make-fixture.ps1        検証用フォルダの作成
+tools/make-feature-fixture.ps1  名前の行数・プレビュー・打鍵検索用のフォルダの作成
+tools/set-clipboard-image.ps1   クリップボードに試験用の画像を置く
 tools/analyze-log.ps1         ログを起動ごとに分けて終わり方を表示
 build.bat test.bat run.bat build-test-run.bat publish.bat publish-all.bat   よく使う操作（ダブルクリック可）
 docs/                         利用者・開発者向けの資料（本書と詳細仕様）

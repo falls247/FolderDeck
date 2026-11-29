@@ -15,6 +15,9 @@ public enum FileOpKind
 
     /// <summary>Shortcuts made by Alt + drop (undone: the .lnk files go to the Recycle Bin).</summary>
     Shortcut,
+
+    /// <summary>A clipboard image saved as a PNG file (undone: the file goes to the Recycle Bin).</summary>
+    ImageSaved,
 }
 
 /// <summary>The item now at <see cref="Target"/> was at <see cref="Path"/> (a rename or a move).</summary>
@@ -30,7 +33,7 @@ public readonly record struct BinEntry(string Original, string BinPath);
 /// <summary>
 /// One step of the app's undo / redo history, kept in the form its reversal takes, so undo and redo
 /// are the same work: <see cref="Moved"/> go back from their Target to their Path (a rename or a
-/// move), <see cref="Made"/> go to the Recycle Bin (a copy, a new folder, a delete undone) and
+/// move), <see cref="Made"/> go to the Recycle Bin (a copy, a new folder, a saved image, a delete undone) and
 /// <see cref="Binned"/> come back from it (a delete, a copy undone). A copy is redone from the
 /// Recycle Bin, not copied again: same contents, no name collision.
 /// </summary>
@@ -49,6 +52,7 @@ public sealed record FileOpStep(FileOpKind Kind, IReadOnlyList<PathMove> Moved, 
         FileOpKind.Move => "移動",
         FileOpKind.MoveAndCopy => "移動・コピー",
         FileOpKind.Shortcut => "ショートカットの作成",
+        FileOpKind.ImageSaved => "画像の保存",
         _ => "削除",
     };
 
@@ -60,6 +64,9 @@ public sealed record FileOpStep(FileOpKind Kind, IReadOnlyList<PathMove> Moved, 
     /// <summary>The shortcuts an Alt + drop made (each a new file).</summary>
     public static FileOpStep ShortcutsMade(IEnumerable<string> paths) =>
         new(FileOpKind.Shortcut, [], paths.Distinct(PathTools.Comparer).ToList(), []);
+
+    /// <summary>The PNG file a save of the clipboard image made.</summary>
+    public static FileOpStep ImageSaved(string path) => new(FileOpKind.ImageSaved, [], [path], []);
 
     public static FileOpStep Deleted(IEnumerable<BinEntry> binned) => new(FileOpKind.Delete, [], [], binned.ToList());
 

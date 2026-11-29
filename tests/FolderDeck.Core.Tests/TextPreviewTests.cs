@@ -202,6 +202,122 @@ public sealed class TextPreviewTests : IDisposable
         Assert.Equal("200 行以上", excerpt.LineCountText);
     }
 
+    [Theory]
+    [InlineData("utf-8 bom")]
+    [InlineData("utf-8")]
+    [InlineData("shift_jis")]
+    [InlineData("ascii, then shift_jis")]
+    [InlineData("utf-16 le")]
+    [InlineData("utf-16 be")]
+    public void Excerpt_and_chunks_join_to_the_whole_file(string coding)
+    {
+        // CR LF, LF, lone CRs, empty lines and characters of 2 to 4 bytes (😀 is not in Shift_JIS: "?").
+        const string text = "first\r\nsecond\n\nthird\rあい😀 end\r\n\r\nlast but one\rlast";
+        byte[] bytes = coding switch
+        {
+            "utf-8 bom" => [.. Encoding.UTF8.GetPreamble(), .. Encoding.UTF8.GetBytes(text)],
+            "utf-8" => Encoding.UTF8.GetBytes(text),
+            "shift_jis" => ShiftJis.GetBytes(text),
+            // more ASCII than any excerpt below reads: the chunks find out it is Shift_JIS
+            "ascii, then shift_jis" => [.. Encoding.ASCII.GetBytes("ascii 1\nascii 2\r\nascii 3\rascii four\n\nascii 6\r\nascii seven\n"), .. ShiftJis.GetBytes(text)],
+            "utf-16 le" => [.. Encoding.Unicode.GetPreamble(), .. Encoding.Unicode.GetBytes(text)],
+            _ => [.. Encoding.BigEndianUnicode.GetPreamble(), .. Encoding.BigEndianUnicode.GetBytes(text)],
+        };
+        string path = Write("join.txt", bytes);
+        var whole = TextPreview.Read(path, maxLines: int.MaxValue, maxBytes: bytes.Length)!.Lines;
+
+        for (int maxBytes = 16; maxBytes <= 48; maxBytes++)
+        {
+            foreach (int chunkBytes in (int[])[16, 17, 19, 24, 33, 48])
+            {
+                var excerpt = TextPreview.Read(path, maxLines: 3, maxBytes: maxBytes);
+                Assert.NotNull(excerpt);
+                var lines = excerpt.Lines.ToList();
+                if (excerpt.LastLineContinues)
+                {
+                    lines.RemoveAt(lines.Count - 1); // the first line read on is that line, whole
+                }
+
+                for (TextPosition? next = excerpt.Continuation; next is { } from;)
+                {
+                    var chunk = TextPreview.ReadFrom(path, from, chunkBytes);
+                    Assert.NotNull(chunk);
+                    lines.AddRange(chunk.Lines);
+                    next = chunk.Next;
+                }
+
+                Assert.True(whole.SequenceEqual(lines), $"{coding}, excerpt {maxBytes} B, chunks {chunkBytes} B: {string.Join(" | ", lines)}");
+            }
+        }
+    }
+
+    [Fact]
+    public void A_line_longer_than_a_chunk_is_cut_once_and_reading_goes_on()
+    {
+        string longLine = "a" + new string('あ', 1000); // 3001 bytes: past a chunk, and past what is read on before cutting
+        string path = Write("one-line.json", Encoding.UTF8.GetBytes($"{longLine}\r\nnext\nlast"));
+
+        var lines = new List<string>();
+        int calls = 0;
+        for (TextPosition? next = new TextPosition(0, TextCoding.AsciiSoFar); next is { } from;)
+        {
+            var chunk = TextPreview.ReadFrom(path, from, maxBytes: 64);
+            Assert.NotNull(chunk);
+            lines.AddRange(chunk.Lines);
+            next = chunk.Next;
+            Assert.True(++calls < 100);
+        }
+
+        Assert.Equal(["a" + new string('あ', TextPreview.MaxLineChars - 1) + "…", "next", "last"], lines);
+        Assert.Equal(TextPreview.Read(path, maxLines: int.MaxValue)!.Lines, lines);
+    }
+
+    [Fact]
+    public void Reading_stops_when_the_file_shrank_and_never_opens_cloud_only_files()
+    {
+        byte[] content = Encoding.UTF8.GetBytes(string.Concat(Enumerable.Repeat("0123456789\n", 20)));
+        string path = Write("shrink.log", content);
+        var from = TextPreview.Read(path, maxLines: 10)!.Continuation!.Value;
+        Assert.Equal(10, TextPreview.ReadFrom(path, from)!.Lines.Count);
+
+        File.WriteAllBytes(path, Encoding.UTF8.GetBytes("short\n"));
+        Assert.Null(TextPreview.ReadFrom(path, from));
+
+        File.WriteAllBytes(path, content);
+        File.SetAttributes(path, FileAttributes.Archive | FileAttributes.Offline);
+        try
+        {
+            Assert.Null(TextPreview.ReadFrom(path, from));
+        }
+        finally
+        {
+            File.SetAttributes(path, FileAttributes.Normal);
+        }
+    }
+
+    [Fact]
+    public void Continuation_is_null_when_the_excerpt_is_the_whole_file_and_set_after_the_last_shown_line()
+    {
+        var small = TextPreview.Read(Write("small.txt", Encoding.UTF8.GetBytes("a\nb\n")));
+        Assert.NotNull(small);
+        Assert.Null(small.Continuation);
+
+        // 61 lines of 9 bytes after a UTF-8 BOM: offsets count from the start of the file.
+        string path = Write("61.txt", [0xEF, 0xBB, 0xBF, .. Encoding.UTF8.GetBytes(string.Concat(Enumerable.Range(1, 61).Select(i => $"line {i:D2}\r\n")))]);
+        var excerpt = TextPreview.Read(path);
+        Assert.NotNull(excerpt);
+        Assert.Equal(60, excerpt.Lines.Count);
+        Assert.Equal(new TextPosition(3 + (60 * 9), TextCoding.Utf8), excerpt.Continuation);
+        Assert.False(excerpt.LastLineContinues);
+
+        // The bytes read stop inside the second line: it is read again from its start.
+        var cut = TextPreview.Read(path, maxBytes: 3 + 9 + 4);
+        Assert.NotNull(cut);
+        Assert.Equal(["line 01", "line"], cut.Lines);
+        Assert.Equal(new TextPosition(3 + 9, TextCoding.Utf8), cut.Continuation);
+        Assert.True(cut.LastLineContinues);
+    }
+
     private string Write(string name, byte[] bytes)
     {
         string path = Path.Combine(_dir, name);

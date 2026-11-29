@@ -38,8 +38,11 @@ public partial class MainWindow : Window, IMainView, ICardHost
     /// </summary>
     private bool _activationPending;
 
-    /// <summary>Ctrl+Shift+N is making the folder whose edit box opens next: keys do nothing meanwhile, text is kept for the box.</summary>
-    private bool _creatingFolder;
+    /// <summary>
+    /// Ctrl+Shift+N is making the folder, or Ctrl + S saving the clipboard image, whose edit box
+    /// opens next (<see cref="CreateAndRenameAsync"/>): keys do nothing meanwhile, text is kept for the box.
+    /// </summary>
+    private bool _creatingItem;
 
     /// <summary>
     /// A committed name is being handled (<see cref="CommitRenameAsync"/>: its confirmation, the
@@ -64,6 +67,9 @@ public partial class MainWindow : Window, IMainView, ICardHost
 
     /// <summary>Window messages the app reacts to (a drive came or went); created once the window has its handle.</summary>
     private MainWindowHook? _hook;
+
+    /// <summary>The last Activated came from the held preview (F3): the hook's Activated after it (OnHookActivated) does nothing.</summary>
+    private bool _activatedFromHeldPreview;
 
     /// <summary>
     /// When the drives were last read because the window was activated (<see cref="Environment.TickCount64"/>).
@@ -107,6 +113,7 @@ public partial class MainWindow : Window, IMainView, ICardHost
         };
         _menus.RenameRequested = card => BeginRename(card);
         _menus.NewFolderRequested = () => _ = CreateFolderAndRenameAsync();
+        _menus.SaveClipboardImageRequested = folder => _ = CreateAndRenameAsync(() => _vm.SaveClipboardImageAsync(folder));
 
         // The stores are loaded before the window is created: the sidebar opens as it was saved
         // (shown at its width, or hidden).
@@ -188,8 +195,15 @@ public partial class MainWindow : Window, IMainView, ICardHost
             _menus.ShowRegisteredPane(row, element);
         };
 
-        // §9.6 rule 5: these close every flyout at once (Popups are topmost windows).
-        Deactivated += (_, _) => _cascade.CloseAll();
+        // §9.6 rule 5: these close every flyout at once (Popups are topmost windows). Not when the
+        // activation goes to the held preview (F3: its search box takes the keyboard).
+        Deactivated += (_, _) =>
+        {
+            if (!_cascade.IsFocusingHeldPreview && !_cascade.IsHeldPreviewWindow(_hook?.DeactivatedTo ?? 0))
+            {
+                _cascade.CloseAll();
+            }
+        };
         LocationChanged += (_, _) => _cascade.CloseAll();
         SizeChanged += (_, _) => _cascade.CloseAll();
         StateChanged += (_, _) => _cascade.CloseAll();
@@ -197,9 +211,19 @@ public partial class MainWindow : Window, IMainView, ICardHost
 
         SourceInitialized += (_, _) => _theme.ApplyTitleBar(this);
         SourceInitialized += (_, _) => WatchWindowMessages();
-        Activated += OnActivatedReadDrives;
         Activated += (_, _) =>
         {
+            // Back from the held preview (a click here, or its hand-back): not a return to the app,
+            // so nothing is read again; the hold ends.
+            if (_cascade.IsHeldPreviewWindow(_hook?.ActivatedFrom ?? 0))
+            {
+                _activatedFromHeldPreview = true;
+                _cascade.OnActivatedFromHeldPreview();
+                return;
+            }
+
+            OnActivatedReadDrives();
+
             // A cut of ours may have been pasted in Explorer. Not under a name being edited (see _activationPending).
             if (IsNameBusy)
             {
@@ -602,9 +626,9 @@ public partial class MainWindow : Window, IMainView, ICardHost
             return;
         }
 
-        if (_creatingFolder)
+        if (_creatingItem)
         {
-            // The new folder's edit box is about to open: typing goes to it (OnPreviewTextInput),
+            // The new item's edit box is about to open: typing goes to it (OnPreviewTextInput),
             // Backspace takes back what was typed, and no key navigates or deletes meanwhile.
             // Letters are not marked handled: that would drop their text input.
             if (e.Key == Key.Back && _typeAhead.Length > 0)
@@ -759,6 +783,14 @@ public partial class MainWindow : Window, IMainView, ICardHost
                 }
 
                 break;
+            case Key.S when !inTextBox && Keyboard.Modifiers == ModifierKeys.Control:
+                e.Handled = true; // the clipboard image as a PNG file in the folder shown, in its edit box
+                if (!e.IsRepeat)
+                {
+                    _ = SaveClipboardImageFromKeysAsync();
+                }
+
+                break;
             case Key.Left when Keyboard.Modifiers == ModifierKeys.Alt:
             case Key.BrowserBack:
                 e.Handled = true;
@@ -810,6 +842,14 @@ public partial class MainWindow : Window, IMainView, ICardHost
         if (IsAddressEditing && !RenameEditor.IsWithin(e.OriginalSource as DependencyObject, AddressEdit))
         {
             EndAddressEdit();
+        }
+
+        if (IsSearchEditing && !RenameEditor.IsWithin(e.OriginalSource as DependencyObject, SearchBox))
+        {
+            // A press outside closes the search box (the items take no focus, so its lost focus would
+            // not), keeping the search. After the press is handled: closing now filters the list
+            // under the press, and the click could land on another item.
+            Dispatcher.BeginInvoke(DispatcherPriority.Input, () => EndSearch());
         }
 
         if (e.ChangedButton == MouseButton.Left && _sidebarJustToggled)
@@ -900,7 +940,7 @@ public partial class MainWindow : Window, IMainView, ICardHost
 
             if (modifiers == ModifierKeys.None && IsTypingName)
             {
-                return false; // a space inside a typed name: its text input goes on to JumpToTypedName
+                return false; // a space inside a typed name: its text input goes on to HandleTypedName
             }
 
             if (e.IsRepeat)
@@ -1947,9 +1987,23 @@ public partial class MainWindow : Window, IMainView, ICardHost
     }
 
     /// <summary>Ctrl+Shift+N and 新しいフォルダー: creates the folder, then opens its edit box with what was typed meanwhile.</summary>
-    private async Task CreateFolderAndRenameAsync()
+    private Task CreateFolderAndRenameAsync() => CreateAndRenameAsync(_vm.CreateFolderAsync);
+
+    /// <summary>Ctrl + S: saves the clipboard image into the folder shown (as 「クリップボードの画像を保存」 of the blank area).</summary>
+    private Task SaveClipboardImageFromKeysAsync()
     {
-        if (_creatingFolder)
+        string? folder = _vm.PasteFolderOf(null); // taken now: the save is for the folder of the key press
+        return CreateAndRenameAsync(() => _vm.SaveClipboardImageAsync(folder));
+    }
+
+    /// <summary>
+    /// Makes an item (a new folder, a saved clipboard image) with <paramref name="create"/>, which
+    /// returns its selected card or null, then opens its edit box with what was typed meanwhile
+    /// (the name without its extension selected, <see cref="ItemNames.EditSelection"/>).
+    /// </summary>
+    private async Task CreateAndRenameAsync(Func<Task<CardViewModel?>> create)
+    {
+        if (_creatingItem)
         {
             return;
         }
@@ -1959,97 +2013,102 @@ public partial class MainWindow : Window, IMainView, ICardHost
         // The keys typed meanwhile must reach no control: a toolbar button keeps the focus after a
         // click (Space would press it, arrows would switch the view) and would eat the text input.
         RenameEditor.FocusWindowItself(this);
-        _creatingFolder = true;
+        _creatingItem = true;
         _typeAhead.Clear();
         try
         {
-            if (await _vm.CreateFolderAsync() is not { } card)
+            if (await create() is not { } card)
             {
                 return;
             }
 
-            // The reload puts the scroll position back at Loaded priority: bring the folder into view after that.
+            // The reload puts the scroll position back at Loaded priority: bring the item into view after that.
             await Dispatcher.InvokeAsync(() => { }, System.Windows.Threading.DispatcherPriority.Background);
             string typed = _typeAhead.ToString();
-            _creatingFolder = false;
+            _creatingItem = false;
             BeginRename(card, typeAhead: typed);
         }
         finally
         {
-            _creatingFolder = false;
+            _creatingItem = false;
             _typeAhead.Clear();
             RunPendingActivation();
         }
     }
 
     /// <summary>
-    /// While Ctrl+Shift+N makes its folder, typed text waits for the folder's edit box. Otherwise
-    /// letters typed on the list jump to a name (<see cref="JumpToTypedName"/>).
+    /// While Ctrl+Shift+N makes its folder (or Ctrl + S saves its image), typed text waits for the
+    /// item's edit box. Otherwise text typed on the list jumps to a name or opens the search box
+    /// (<see cref="HandleTypedName"/>).
     /// </summary>
     private void OnPreviewTextInput(object sender, TextCompositionEventArgs e)
     {
-        if (_creatingFolder && !_rename.IsOpen)
+        if (_creatingItem && !_rename.IsOpen)
         {
             _typeAhead.Append(e.Text);
             e.Handled = true;
             return;
         }
 
-        if (JumpToTypedName(e.Text))
+        if (HandleTypedName(e.Text))
         {
             e.Handled = true;
         }
     }
 
-    /// <summary>The letters of the jump to a typed name, joined while each comes within <see cref="TypedNamePauseMs"/> of the last.</summary>
+    /// <summary>The text of the jump to a typed name, joined while each piece comes within <see cref="TypeAhead.BurstMs"/> of the last.</summary>
     private readonly System.Text.StringBuilder _typedName = new();
     private long _typedNameAt;
-    private const int TypedNamePauseMs = 1000;
 
     /// <summary>A typed name is still being joined: a Space now is part of it, not the selection key.</summary>
-    private bool IsTypingName => _typedName.Length > 0 && Environment.TickCount64 - _typedNameAt <= TypedNamePauseMs;
+    private bool IsTypingName => _typedName.Length > 0 && Environment.TickCount64 - _typedNameAt <= TypeAhead.BurstMs;
 
     /// <summary>
-    /// Letters typed on the list move the cursor to the next item whose name starts with them, as in
-    /// Explorer, and select it alone; letters within a second of each other are joined into one
-    /// name. Not in a text box or a list with its own search, not while a name is edited, a marquee
-    /// runs or a menu has the keys, nor for Ctrl / Alt chords. Only committed text reaches
-    /// TextInput (an IME's composition raises TextInputUpdate, and its keys arrive as ImeProcessed),
-    /// so a converted name is matched as a whole. Returns true when the text was used.
+    /// Text typed on the list, as <see cref="TypeAhead.Decide"/> says: the first letter (and the same
+    /// letter again) moves the cursor to the next item whose name starts with it, as in Explorer, and
+    /// selects it alone; a different letter within a second, or committed Japanese, opens the search
+    /// box with all the text typed (<see cref="BeginSearchWith"/>). Not in a text box or a list with
+    /// its own search, not while a name is edited, a marquee runs, a menu has the keys or a preview is held (F3), nor for
+    /// Ctrl / Alt chords. Only committed text reaches TextInput (an IME's composition raises
+    /// TextInputUpdate, and its keys arrive as ImeProcessed), so a converted word comes as a whole.
+    /// Returns true when the text was used.
     /// </summary>
-    private bool JumpToTypedName(string text)
+    private bool HandleTypedName(string text)
     {
-        if (string.IsNullOrEmpty(text) || text.Any(char.IsControl) // Enter, Backspace, Esc, Ctrl + letter
-            || !_vm.HasTab || IsNameBusy || ActiveList.IsMarqueeRunning || IsMenuTakingKeys()
+        if (!_vm.HasTab || IsNameBusy || ActiveList.IsMarqueeRunning || IsMenuTakingKeys() || _cascade.IsPreviewHeld
             || Keyboard.FocusedElement is TextBoxBase or Selector
             || (Keyboard.Modifiers & (ModifierKeys.Control | ModifierKeys.Alt)) != 0)
         {
             return false;
         }
 
-        if (!IsTypingName)
+        long now = Environment.TickCount64;
+        var step = TypeAhead.Decide(_typedName.ToString(), text, now - _typedNameAt);
+        switch (step.Action)
         {
-            _typedName.Clear();
-            if (string.IsNullOrWhiteSpace(text))
-            {
-                return false; // no name starts with a space: Space alone is not a jump
-            }
-        }
+            case TypeAheadAction.Jump:
+                _typedName.Clear().Append(step.Text);
+                _typedNameAt = now;
+                _cascade.CloseAll(); // as the arrows: the cursor leaves the item a list may hang on
+                _cascade.NoteKeyMove();
+                if (_vm.MoveCursorToName(step.Text) is { } card)
+                {
+                    ActiveList.BringItemIntoView(card);
+                }
 
-        _typedName.Append(text);
-        _typedNameAt = Environment.TickCount64;
-        _cascade.CloseAll(); // as the arrows: the cursor leaves the item a list may hang on
-        _cascade.NoteKeyMove();
-        if (_vm.MoveCursorToName(_typedName.ToString()) is { } card)
-        {
-            ActiveList.BringItemIntoView(card);
+                return true;
+            case TypeAheadAction.Search:
+                // No burst lives on behind the box: once it closes, a Space selects again.
+                _typedName.Clear();
+                BeginSearchWith(step.Text);
+                return true;
+            default:
+                return false;
         }
-
-        return true;
     }
 
-    /// <summary>A name is edited, or a folder made for its edit box, or a committed name handled: an activation's reload waits.</summary>
-    private bool IsNameBusy => _rename.IsOpen || _creatingFolder || _committingRename;
+    /// <summary>A name is edited, or an item made for its edit box, or a committed name handled: an activation's reload waits.</summary>
+    private bool IsNameBusy => _rename.IsOpen || _creatingItem || _committingRename;
 
     bool IMainView.IsNameBusy => IsNameBusy;
 
@@ -2305,7 +2364,7 @@ public partial class MainWindow : Window, IMainView, ICardHost
     /// to the window is when the list is brought up to date, at most once in 5 s. Only new drives
     /// and drives that were not usable are asked again (F5 asks all of them).
     /// </summary>
-    private void OnActivatedReadDrives(object? sender, EventArgs e)
+    private void OnActivatedReadDrives()
     {
         long now = Environment.TickCount64;
         if (now - _drivesReadAt < DrivesActivationIntervalMs)
@@ -2440,6 +2499,12 @@ public partial class MainWindow : Window, IMainView, ICardHost
     /// </summary>
     private void OnHookActivated()
     {
+        if (_activatedFromHeldPreview)
+        {
+            _activatedFromHeldPreview = false; // this activation came from the held preview (Activated above): the window is in front already
+            return;
+        }
+
         if (_displayChangedAt is not { } changedAt || Environment.TickCount64 - changedAt > RaiseAfterDisplayChangeMs)
         {
             return;
@@ -2500,6 +2565,23 @@ public partial class MainWindow : Window, IMainView, ICardHost
 
         SearchEdit.Focus();
         SearchEdit.SelectAll();
+    }
+
+    /// <summary>
+    /// Opens the search box with <paramref name="text"/> in place of the tab's search, the caret at
+    /// its end (text typed on the list: <see cref="HandleTypedName"/>). The focus moves at once, so
+    /// the next keys already go to the box; the list is filtered after the usual pause.
+    /// </summary>
+    private void BeginSearchWith(string text)
+    {
+        BeginSearch();
+        if (!IsSearchEditing || !SearchEdit.IsKeyboardFocusWithin)
+        {
+            return; // refused (the caller's guards make this practically unreachable)
+        }
+
+        SearchEdit.Text = text;
+        SearchEdit.CaretIndex = text.Length;
     }
 
     /// <summary>Closes the box; what was typed stays the tab's search (the chip shows it).</summary>
@@ -3700,6 +3782,7 @@ public partial class MainWindow : Window, IMainView, ICardHost
         WindowState == WindowState.Minimized
         || IsNameBusy
         || IsAddressEditing // a list swapped under the edit box is the IME's way into a big layout (see MainWindow.xaml)
+        || IsSearchEditing // the same for the search box (typing on the list opens it often)
         || _shownViews.Values.Any(v => v.ActiveList.IsMarqueeRunning)
         || _cascade.IsOpen || _cascade.IsMenuOpen || _cascade.IsHoverPending
         || _modalDepth > 0
@@ -3776,9 +3859,9 @@ public partial class MainWindow : Window, IMainView, ICardHost
         _theme.Apply(theme); // swaps the colour dictionary and the title bars
     }
 
-    public void ApplyTextScale(int percent)
+    public void ApplyTextScale(int percent, int nameLines)
     {
         _cascade.CloseAll(); // its lists are placed by the rows, which change height
-        TextScale.Apply(percent);
+        TextScale.Apply(percent, nameLines);
     }
 }

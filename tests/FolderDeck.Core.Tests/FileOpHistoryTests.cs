@@ -181,6 +181,22 @@ public class FileOpHistoryTests
     }
 
     [Fact]
+    public void ImageSaved_IsLabelled_AndRecyclesTheFile()
+    {
+        const string path = @"C:\d\クリップボードの画像 2026-11-29 153012.png";
+        var step = FileOpStep.ImageSaved(path);
+
+        Assert.Equal("画像の保存", step.Label);
+        Assert.Equal(new[] { path }, step.Made);
+        Assert.Empty(step.Moved);
+        Assert.Empty(step.Binned);
+
+        var history = new FileOpHistory();
+        history.Record(step);
+        Assert.Same(step, history.NextUndo);
+    }
+
+    [Fact]
     public void ProblemReversing_NewFolder_OnlyWhileEmpty()
     {
         var fs = new FakeFileSystem()
