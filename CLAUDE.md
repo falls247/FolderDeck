@@ -1,5 +1,12 @@
 ## 改修・調査の進め方（コードベース把握）
 
+### ドキュメント
+| 文書 | 内容 |
+|---|---|
+| [docs/development.md](docs/development.md) | 開発コマンド（BAT、dotnet、配布用の exe の作り方、検証用フォルダ）とエラー対応 |
+| [docs/specification.md](docs/specification.md) | 詳細仕様：操作、各機能の挙動、設定、`settings.json` などのデータファイル、実装メモ |
+| [dev/docs/codebase_overview.md](dev/docs/codebase_overview.md) | コードの地図。改修するときの入口 |
+
 ### 最初に読むもの
 1. 改修・調査は `dev/docs/codebase_overview.md` から始める。冒頭の目次（節番号・見出し・1 行説明）で節を選び、`rg -n "^##" dev/docs/codebase_overview.md` で位置を引いて、その節だけ読む。通読しない。
 2. §5「改修レシピ」→ §2「ファイルマップ」で触るファイルを決め、該当ファイルの該当メンバーだけ読む。

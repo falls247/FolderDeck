@@ -204,9 +204,9 @@
                     Command="{Binding DataContext.OpenQuickTabCommand, RelativeSource={RelativeSource AncestorType={x:Type UserControl}}}" />
         </StackPanel>
 
-        <DockPanel Grid.Row="2" Margin="6,2,6,0">
+        <DockPanel x:Name="RegisteredHeader" Grid.Row="2" Margin="6,2,6,0" Background="Transparent">
             <Button DockPanel.Dock="Right" Style="{StaticResource Btn.Icon}" Width="30" Height="28" FontSize="14" Content="&#xE8F4;" AutomationProperties.Name="フォルダを選んで登録" Margin="2,0,0,0"
-                    ToolTip="フォルダを選んで登録…（エクスプローラーからフォルダをドロップしても登録できます）" Command="{Binding BrowseCommand}" />
+                    ToolTip="フォルダを選んで登録…（フォルダをここへドロップしても登録できます）" Command="{Binding BrowseCommand}" />
             <Button Style="{StaticResource SectionHeader}" DataContext="{Binding RegisteredSection}" Foreground="{DynamicResource Brush.Folder}"
                     Tag="{Binding DataContext.RegisteredCountText, RelativeSource={RelativeSource AncestorType={x:Type UserControl}}}" />
         </DockPanel>
@@ -221,7 +221,7 @@
 
             <TextBlock Margin="14,6,12,0" VerticalAlignment="Top" TextWrapping="Wrap" FontSize="{DynamicResource Size.Sidebar.HintFont}"
                        Foreground="{DynamicResource Brush.Muted}" IsHitTestVisible="False"
-                       Text="登録フォルダはまだありません。見出しの右のボタンでフォルダを選ぶか、エクスプローラーからフォルダをドロップして追加してください。"
+                       Text="登録フォルダはまだありません。見出しの右のボタンでフォルダを選ぶか、フォルダ（エクスプローラーやこのアプリのカード・行）をここへドロップして追加してください。"
                        Visibility="{Binding HasNoRegistered, Converter={StaticResource BoolToVis}}" />
 
             <!-- where a dragged row lands -->

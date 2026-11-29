@@ -386,6 +386,13 @@ public partial class SidebarView : UserControl
         ItemDragRequested?.Invoke(item);
     }
 
+    /// <summary>
+    /// <paramref name="node"/> is the 登録フォルダ section (its header, or the body around and below its
+    /// rows): the app's own folder drags released there are registered (<c>MainWindow.IsInRegisteredArea</c>).
+    /// </summary>
+    public bool IsRegisteredArea(DependencyObject node) =>
+        ReferenceEquals(node, RegisteredBody) || ReferenceEquals(node, RegisteredHeader);
+
     // ---- drag & drop reordering ---------------------------------------------------------------
 
     /// <summary>

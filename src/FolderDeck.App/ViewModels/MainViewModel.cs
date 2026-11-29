@@ -3346,6 +3346,12 @@ public sealed partial class MainViewModel : ObservableObject
             return;
         }
 
+        if (drag.RegisterOnDrop)
+        {
+            _ = RegisterDroppedAsync(drag.Paths);
+            return;
+        }
+
         if (drag.Dropped is { } dropped)
         {
             _ = dropped.Link
@@ -3885,7 +3891,10 @@ public sealed partial class MainViewModel : ObservableObject
         ReportSummary(summary, extra: null);
     }
 
-    /// <summary>Folders dropped from Explorer (§10.1, P1). Files are ignored and counted.</summary>
+    /// <summary>
+    /// Folders dropped from Explorer (§10.1, P1), or the app's own folder drags released on the
+    /// 登録フォルダ section (<see cref="FinishDrag"/>). Files are ignored and counted.
+    /// </summary>
     public async Task RegisterDroppedAsync(IReadOnlyList<string> paths)
     {
         Message.ClearPersistent();
