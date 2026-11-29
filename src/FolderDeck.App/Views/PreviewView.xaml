@@ -75,8 +75,9 @@
                                         <ColumnDefinition Width="Auto" />
                                     </Grid.ColumnDefinitions>
                                     <Border x:Name="SearchSlot" />
+                                    <!-- the current match's place ("3/12", PreviewSearch) in the text colour, then what the search says, muted -->
                                     <TextBlock x:Name="SearchStatusText" Grid.Column="1" FontSize="11" Foreground="{StaticResource Overlay.Muted}"
-                                               VerticalAlignment="Center" Margin="6,0,0,0" MaxWidth="120" TextTrimming="CharacterEllipsis" />
+                                               VerticalAlignment="Center" Margin="6,0,0,0" MaxWidth="184" TextTrimming="CharacterEllipsis"><Run x:Name="SearchCountRun" Foreground="{StaticResource Overlay.Text}" /><Run x:Name="SearchMessageRun" /></TextBlock>
                                 </Grid>
                                 <local:PreviewLinesList x:Name="LinesList" ItemsSource="{Binding Lines}" Focusable="False"
                                                         ScrollViewer.HorizontalScrollBarVisibility="Disabled"

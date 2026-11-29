@@ -40,4 +40,36 @@ public class TextFindTests
         Assert.Null(Find("readmefirst"));
         Assert.Null(Find(""));
     }
+
+    [Fact]
+    public void Count_GivesTheTotalAndTheCurrentPlace_FoldedAndCapped()
+    {
+        string[] lines = ["see README first", "", "ｒｅａｄｍｅ and readme", "aaa"];
+
+        // the place of each forward match among all of them, folded as Next folds
+        var first = TextFind.Next(lines, "readme", null, false, 0, lines.Length);
+        var third = TextFind.Next(lines, "readme", null, true, 0, lines.Length);
+        Assert.Equal(new TextMatchCount(3, 1, false), TextFind.Count(lines, "readme", first));
+        Assert.Equal(new TextMatchCount(3, 3, false), TextFind.Count(lines, "READMe", third));
+        Assert.Equal(new TextMatchCount(3, 0, false), TextFind.Count(lines, "readme", null));
+
+        // "aa" in "aaa": forward takes 0..2 only; the backward match at 1 counts with it
+        var back = TextFind.Next(lines, "aa", null, true, 0, lines.Length);
+        Assert.Equal(new TextMatch(3, 1, 2), back);
+        Assert.Equal(new TextMatchCount(1, 1, false), TextFind.Count(lines, "aa", back));
+
+        // nothing to count
+        Assert.Equal(new TextMatchCount(0, 0, false), TextFind.Count(lines, "", first));
+        Assert.Equal(new TextMatchCount(0, 0, false), TextFind.Count(lines, "missing", null));
+
+        // more than the cap: stops there, and a match past it gets the cap's place
+        string[] many = [new string('a', TextFind.MaxCount + 5)];
+        var last = TextFind.Next(many, "a", null, true, 0, 1);
+        Assert.Equal(new TextMatchCount(TextFind.MaxCount, TextFind.MaxCount, true), TextFind.Count(many, "a", last));
+
+        // a count that is no longer wanted stops
+        using var cancelled = new CancellationTokenSource();
+        cancelled.Cancel();
+        Assert.Throws<OperationCanceledException>(() => TextFind.All(lines, "readme", cancelled.Token));
+    }
 }

@@ -40,8 +40,16 @@ public partial class PreviewView : UserControl
             Picture.MaxHeight = BodyMaxHeight;
             Document.MaxHeight = BodyMaxHeight;
             LinesClip.MaxHeight = BodyMaxHeight;
+            SearchStatusText.MaxWidth = SearchStatusMaxWidth;
         }
     }
+
+    /// <summary>
+    /// Most width of the count and message beside the search box: the card width less 136 (card
+    /// padding, the frame, and the box's least width), up to 220. Medium: 184, room for
+    /// "99999/99999+ 末尾から検索しました"; small: 104, where a long message ends in "…".
+    /// </summary>
+    private double SearchStatusMaxWidth => Math.Min(220, CardWidth - 136);
 
     /// <summary>Visible card width (DIP, without <see cref="ShadowMargin"/>).</summary>
     public double CardWidth => PreviewSizes.CardWidth(_size);
@@ -66,6 +74,9 @@ public partial class PreviewView : UserControl
 
     /// <summary>The frame grew by the search row once (<see cref="BeginHold"/>); it keeps that height after.</summary>
     private bool _searchRoom;
+
+    /// <summary>The message beside the search box without the count (<see cref="SetSearchStatus"/>).</summary>
+    private string _searchMessage = string.Empty;
 
     /// <summary>The search box, only while it is open (<see cref="OpenSearch"/>): in the tree only then (overview §7).</summary>
     private TextBox? _searchBox;
@@ -191,11 +202,29 @@ public partial class PreviewView : UserControl
     /// <summary>The search box is open (<see cref="OpenSearch"/>).</summary>
     public bool IsSearchOpen => _searchBox is not null;
 
-    /// <summary>What the search says beside its box: wrapped around, not found, reading on.</summary>
+    /// <summary>What the search says beside its box (wrapped around, not found, reading on); the count before it stays.</summary>
     public string SearchStatus
     {
-        set => SearchStatusText.Text = value;
+        set => SetSearchStatus(SearchCountRun.Text, value);
     }
+
+    /// <summary>
+    /// Beside the search box: <paramref name="count"/> ("3/12", empty for none) and then
+    /// <paramref name="message"/>, a space between them when both are there. The two runs stay in
+    /// the text block: setting its Text would replace them.
+    /// </summary>
+    public void SetSearchStatus(string count, string message)
+    {
+        _searchMessage = message;
+        SearchCountRun.Text = count;
+        SearchMessageRun.Text = count.Length > 0 && message.Length > 0 ? " " + message : message;
+    }
+
+    /// <summary>The count beside the search box ("3/12"; empty for none).</summary>
+    public string SearchCount => SearchCountRun.Text;
+
+    /// <summary>Puts <paramref name="count"/> beside the search box; the message after it stays.</summary>
+    public void SetSearchCount(string count) => SetSearchStatus(count, _searchMessage);
 
     /// <summary>
     /// F3 held the preview (after <see cref="BeginReading"/>, which fixed the frame's height): the
@@ -284,7 +313,7 @@ public partial class PreviewView : UserControl
         _searchBox = null;
         SearchSlot.Child = null;
         SearchRow.Visibility = Visibility.Collapsed;
-        SearchStatusText.Text = string.Empty;
+        SetSearchStatus(string.Empty, string.Empty);
     }
 
     /// <summary>Scrolls the lines so that line <paramref name="index"/> shows (the current match's).</summary>
