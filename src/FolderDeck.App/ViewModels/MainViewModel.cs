@@ -4272,6 +4272,16 @@ public sealed partial class MainViewModel : ObservableObject
     }
 
     /// <summary>
+    /// 常駐モード, long hidden: the thumbnail cache and the folder listings go (a listing past its
+    /// time would otherwise stay until the next one completes). The next show reads them again.
+    /// </summary>
+    public void ReleaseCaches()
+    {
+        _services.Thumbnails.Clear();
+        _services.Listings.Clear();
+    }
+
+    /// <summary>
     /// 常駐モード: the hidden window is shown again. The auto refresh resumes and the shown tab is
     /// brought up to date at once (a folder: compared with a fresh listing, the cards stay where they
     /// are; a list of 最近の履歴 / よく使う項目: read again). The other tabs read again when shown.

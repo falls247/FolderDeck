@@ -357,6 +357,7 @@ public partial class MainWindow : Window, IMainView, ICardHost
             {
                 Hide();
                 EndPrewarm();
+                ArmResidentRelease(); // the first tab's caches go too if it is never shown
             }
         });
     }
@@ -425,11 +426,30 @@ public partial class MainWindow : Window, IMainView, ICardHost
         Hide();
         _resumeOnShow = true;
         _vm.OnWindowHidden(placement);
+        ArmResidentRelease();
         AppLog.Info("resident: window hidden to the notification area");
+    }
+
+    /// <summary>Starts (again) the wait of <see cref="ResidentReleaseAfter"/> before <see cref="ReleaseWhileResident"/>.</summary>
+    private void ArmResidentRelease()
+    {
+        if (_residentReleaseTimer is null)
+        {
+            _residentReleaseTimer = new DispatcherTimer(DispatcherPriority.Background, Dispatcher) { Interval = ResidentReleaseAfter };
+            _residentReleaseTimer.Tick += (_, _) => ReleaseWhileResident();
+        }
+
+        _residentReleaseTimer.Stop();
+        _residentReleaseTimer.Start();
     }
 
     private void OnVisibleChanged(object sender, DependencyPropertyChangedEventArgs e)
     {
+        if (e.NewValue is true)
+        {
+            _residentReleaseTimer?.Stop(); // shown within the wait: nothing is let go
+        }
+
         if (e.NewValue is true && _resumeOnShow && !_prewarming)
         {
             _resumeOnShow = false;
@@ -2913,12 +2933,40 @@ public partial class MainWindow : Window, IMainView, ICardHost
 
         /// <summary>The split each of its splitters drags.</summary>
         public Dictionary<GridSplitter, PaneSplit<PaneViewModel>> Splits { get; } = [];
+
+        /// <summary>When it was hidden (<see cref="Environment.TickCount64"/>): its cards are let go <see cref="KeptCardsFor"/> later.</summary>
+        public long HiddenAt { get; set; }
+
+        /// <summary>
+        /// Set while its views have let go of their items (<see cref="ReleaseCards"/>): the scroll
+        /// position each had, given back when the screen is shown again.
+        /// </summary>
+        public Dictionary<PaneView, double>? ReleasedOffsets { get; set; }
     }
 
     /// <summary>
+    /// A kept screen hidden longer keeps its views but lets go of its items: the rows leave the
+    /// tree (CardView.Unloaded → Unrealize: its thumbnails and subfolder listings go). Shown again
+    /// it makes its rows anew, the thumbnails from the caches. Sooner, it comes back as it was left.
+    /// </summary>
+    private static readonly TimeSpan KeptCardsFor = TimeSpan.FromSeconds(60);
+
+    /// <summary>
+    /// 常駐モード: hidden to the notification area this long, the window lets go of the caches
+    /// (thumbnails, folder listings) and of the kept screens (the one shown stays). Shown sooner, nothing goes.
+    /// </summary>
+    private static readonly TimeSpan ResidentReleaseAfter = TimeSpan.FromMinutes(5);
+
+    /// <summary>Lets go of the cards of the kept screens hidden longer than <see cref="KeptCardsFor"/>; runs only while one is due.</summary>
+    private DispatcherTimer? _keptCardsTimer;
+
+    /// <summary>Fires once, <see cref="ResidentReleaseAfter"/> after the window is hidden to the notification area; stopped when it is shown.</summary>
+    private DispatcherTimer? _residentReleaseTimer;
+
+    /// <summary>
     /// The pane views kept hidden at most: past it, the screens left longest ago are taken apart
-    /// (their tabs are built again when shown). A view holds the cards of about two screenfuls and
-    /// their thumbnails.
+    /// (their tabs are built again when shown). A view holds the cards of about two screenfuls and,
+    /// for <see cref="KeptCardsFor"/> after hiding, their thumbnails.
     /// </summary>
     private const int KeptViewBudget = 12;
 
@@ -2976,6 +3024,14 @@ public partial class MainWindow : Window, IMainView, ICardHost
             _shownViews = back.Views;
             _splitOf = back.Splits;
             back.Host.Visibility = Visibility.Visible;
+            if (GiveCardsBack(back) is { } released)
+            {
+                foreach (var (view, offset) in released)
+                {
+                    view.ScrollWhenReady(offset); // its rows are made anew: the position comes back after the layout
+                }
+            }
+
             MarkActivePane();
             TrimKeptScreens();
             return;
@@ -3074,10 +3130,12 @@ public partial class MainWindow : Window, IMainView, ICardHost
 
         _cascade.CloseCardCascade(); // it hangs on an item of a view that leaves the screen (the item stays, unlike before)
         screen.Host.Visibility = Visibility.Collapsed;
+        screen.HiddenAt = Environment.TickCount64;
         _keptScreens.Add(screen);
         _screen = null;
         _shownViews = [];
         _splitOf = [];
+        ScheduleCardRelease();
     }
 
     /// <summary>A screen that will not be shown again: its views are emptied and free for other panes.</summary>
@@ -3090,7 +3148,121 @@ public partial class MainWindow : Window, IMainView, ICardHost
             view.DataContext = null; // its cards go with its pane
         }
 
+        // A free view must show the next pane's items. After the DataContext is gone the styles'
+        // bindings yield null, so no rows are built for the pane let go.
+        GiveCardsBack(screen);
         screen.Host.Child = null;
+    }
+
+    /// <summary>
+    /// A kept screen lets go of its cards (<see cref="KeptCardsFor"/>): its lists get no items (a
+    /// local value over the styles' bindings, as the hidden list of a pane has none). The rows leave
+    /// the tree, which stays loaded while collapsed, so each card's Unloaded unrealizes it.
+    /// </summary>
+    private static void ReleaseCards(PaneScreen screen)
+    {
+        if (screen.ReleasedOffsets is not null)
+        {
+            return;
+        }
+
+        var offsets = new Dictionary<PaneView, double>();
+        foreach (var view in screen.Views.Values)
+        {
+            offsets[view] = view.ActiveList.VerticalOffset;
+            view.CardGrid.Items = null;
+            view.DetailsList.Items = null;
+        }
+
+        screen.ReleasedOffsets = offsets;
+    }
+
+    /// <summary>
+    /// Undoes <see cref="ReleaseCards"/>: the lists take their items from the styles again. Returns
+    /// the scroll positions to give back, or null when the screen had kept its cards.
+    /// </summary>
+    private static Dictionary<PaneView, double>? GiveCardsBack(PaneScreen screen)
+    {
+        if (screen.ReleasedOffsets is not { } offsets)
+        {
+            return null;
+        }
+
+        screen.ReleasedOffsets = null;
+        foreach (var view in screen.Views.Values)
+        {
+            view.CardGrid.ClearValue(CardGrid.ItemsProperty);
+            view.DetailsList.ClearValue(DetailsListView.ItemsProperty);
+        }
+
+        return offsets;
+    }
+
+    /// <summary>The kept screens hidden longer than <see cref="KeptCardsFor"/> let go of their cards; the timer waits for the next one due.</summary>
+    private void ReleaseStaleCards()
+    {
+        long now = Environment.TickCount64;
+        foreach (var kept in _keptScreens)
+        {
+            if (kept.ReleasedOffsets is null && now - kept.HiddenAt >= (long)KeptCardsFor.TotalMilliseconds)
+            {
+                ReleaseCards(kept);
+            }
+        }
+
+        ScheduleCardRelease();
+    }
+
+    /// <summary>Sets <see cref="_keptCardsTimer"/> for the kept screen next due, or stops it when none holds its cards.</summary>
+    private void ScheduleCardRelease()
+    {
+        long? due = null;
+        foreach (var kept in _keptScreens)
+        {
+            if (kept.ReleasedOffsets is null)
+            {
+                long at = kept.HiddenAt + (long)KeptCardsFor.TotalMilliseconds;
+                due = due is { } d ? Math.Min(d, at) : at;
+            }
+        }
+
+        _keptCardsTimer?.Stop();
+        if (due is not { } next)
+        {
+            return;
+        }
+
+        if (_keptCardsTimer is null)
+        {
+            _keptCardsTimer = new DispatcherTimer(DispatcherPriority.Background, Dispatcher);
+            _keptCardsTimer.Tick += (_, _) => ReleaseStaleCards();
+        }
+
+        _keptCardsTimer.Interval = TimeSpan.FromMilliseconds(Math.Max(1000, next - Environment.TickCount64));
+        _keptCardsTimer.Start();
+    }
+
+    /// <summary>
+    /// 常駐モード, <see cref="ResidentReleaseAfter"/> after hiding: the caches go (the next show reads
+    /// again through the usual paths) and so do the kept screens; the screen shown keeps its cards.
+    /// </summary>
+    private void ReleaseWhileResident()
+    {
+        _residentReleaseTimer?.Stop();
+        if (IsVisible)
+        {
+            return; // shown meanwhile (the stop came too late)
+        }
+
+        foreach (var kept in _keptScreens)
+        {
+            TakeApart(kept);
+        }
+
+        _keptScreens.Clear();
+        ScheduleCardRelease();
+        _vm.ReleaseCaches();
+        AppLog.Info($"resident: hidden {ResidentReleaseAfter.TotalMinutes:0} min, caches and kept screens let go");
     }
 
     /// <summary>
@@ -3111,6 +3283,8 @@ public partial class MainWindow : Window, IMainView, ICardHost
             _keptScreens.RemoveAt(0);
             TakeApart(oldest);
         }
+
+        ReleaseStaleCards();
     }
 
     private UIElement Build(PaneNode<PaneViewModel> node)
