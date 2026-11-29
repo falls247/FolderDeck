@@ -144,6 +144,10 @@ public sealed partial class SettingsViewModel : ObservableObject
     [ObservableProperty]
     private bool _cropCardThumbnails;
 
+    /// <summary>表示: カード内にプレビューを表示する (<see cref="AppSettings.ShowCardPreviews"/>).</summary>
+    [ObservableProperty]
+    private bool _showCardPreviews;
+
     /// <summary>The name typed for 「現在のペインを登録する」 (not a setting: the button acts at once).</summary>
     [ObservableProperty]
     [NotifyCanExecuteChangedFor(nameof(RegisterPanesCommand))]
@@ -196,6 +200,7 @@ public sealed partial class SettingsViewModel : ObservableObject
         _paneCloseClosesTab = settings.PaneCloseClosesTab;
         _detailsCascadeOnNameColumn = settings.DetailsCascadeOnNameColumn;
         _cropCardThumbnails = settings.CropCardThumbnails;
+        _showCardPreviews = settings.ShowCardPreviews;
     }
 
     // One switch per theme (RadioButtons). Only "checked" counts: the one that gets unchecked
@@ -495,6 +500,7 @@ public sealed partial class SettingsViewModel : ObservableObject
         settings.PaneCloseClosesTab = PaneCloseClosesTab;
         settings.DetailsCascadeOnNameColumn = DetailsCascadeOnNameColumn;
         settings.CropCardThumbnails = CropCardThumbnails;
+        settings.ShowCardPreviews = ShowCardPreviews;
     }
 
     [RelayCommand]

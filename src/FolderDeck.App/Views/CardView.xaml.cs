@@ -112,6 +112,15 @@ public partial class CardView : UserControl
         _hoverShadow.Freeze();
         _pointer = new ItemPointerTracker(this, () => _vm, IsOnOverlay);
 
+        // The hint (クリックで開く / ダブルクリックで開く) follows the setting as it is when the tip opens.
+        ToolTipOpening += (_, _) =>
+        {
+            if (_vm is { } vm)
+            {
+                SetCurrentValue(ToolTipProperty, vm.ToolTipText);
+            }
+        };
+
         // Tunnelling, handled or not: a right press anywhere on the card (also on an overlay row,
         // which handles it) starts afresh.
         AddHandler(PreviewMouseRightButtonDownEvent, new MouseButtonEventHandler((_, _) => _pointer.RightDown()), handledEventsToo: true);
@@ -133,6 +142,20 @@ public partial class CardView : UserControl
     protected override void OnMouseEnter(MouseEventArgs e)
     {
         base.OnMouseEnter(e);
+        if (!ScrollHover.Defer(this, EnterNow))
+        {
+            EnterNow();
+        }
+    }
+
+    /// <summary>The hover look and the cascade's hover; while the grid scrolls, only once it stops (<see cref="ScrollHover"/>).</summary>
+    private void EnterNow()
+    {
+        if (!IsMouseOver)
+        {
+            return; // scrolled away from under the pointer meanwhile
+        }
+
         UpdateHot();
         Host?.CardMouseEnter(this);
     }
@@ -140,6 +163,7 @@ public partial class CardView : UserControl
     protected override void OnMouseLeave(MouseEventArgs e)
     {
         base.OnMouseLeave(e);
+        ScrollHover.Cancel(this);
         _pointer.Leave(e); // left the card with the button held: that is a drag too
         UpdateHot();
         Host?.CardMouseLeave(this);
@@ -284,8 +308,11 @@ public partial class CardView : UserControl
         Unrealize();
         _grid ??= FindAncestor<CardGrid>(this);
         _realized = _vm;
-        _vm.Realize(_grid?.ThumbPixels ?? 256, _grid?.IconPixels ?? 96);
+        _vm.Realize(_grid?.ThumbPixels ?? 256, _grid?.IconPixels ?? 96, _grid?.ShowTextPreviews ?? true);
     }
+
+    /// <summary>カード内にプレビューを表示する changed (<see cref="CardGrid.ShowTextPreviews"/>).</summary>
+    public void SetTextPreview(bool on) => _realized?.SetTextPreview(on);
 
     private void Unrealize()
     {
@@ -307,6 +334,7 @@ public partial class CardView : UserControl
         {
             case nameof(CardViewModel.Thumbnail):
             case nameof(CardViewModel.ThumbMode):
+            case nameof(CardViewModel.ThumbText):
                 UpdateThumb();
                 break;
             case nameof(CardViewModel.Kind):
@@ -348,7 +376,10 @@ public partial class CardView : UserControl
 
         ThumbImage.Visibility = mode == ThumbMode.Image ? Visibility.Visible : Visibility.Collapsed;
         ShellImage.Visibility = mode == ThumbMode.Shell ? Visibility.Visible : Visibility.Collapsed;
-        IconImage.Visibility = mode == ThumbMode.Icon ? Visibility.Visible : Visibility.Collapsed;
+        string? text = mode is ThumbMode.Image or ThumbMode.Shell ? null : vm?.ThumbText;
+        IconImage.Visibility = mode == ThumbMode.Icon && text is null ? Visibility.Visible : Visibility.Collapsed;
+        TextThumbText.Text = text ?? string.Empty; // set here, not bound: the view follows its VM only while loaded
+        TextThumb.Visibility = text is null ? Visibility.Collapsed : Visibility.Visible;
         WarnGlyph.Visibility = vm?.IsDisabled == true ? Visibility.Visible : Visibility.Collapsed;
     }
 

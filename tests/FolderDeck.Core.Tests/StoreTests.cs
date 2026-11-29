@@ -799,7 +799,7 @@ public class SettingsStoreTests
         using var tmp = new TempDir();
         string file = tmp.Combine("settings.json");
         File.WriteAllText(file, """
-            {"version":2,"card_shape":"details","sort_modes":{"recent":"name_asc","folder":"modified_desc"},
+            {"version":2,"card_shape":"details","card_size":260,"sort_modes":{"recent":"name_asc","folder":"modified_desc"},
              "open_tabs":[{"kind":"recent","root":"","path":""},{"kind":"folder","root":"E:\\仕事","path":""}],
              "selected_tab":1}
             """);
@@ -808,6 +808,7 @@ public class SettingsStoreTests
         var s = store.Current;
         Assert.Equal(["details", "details"], s.OpenTabs!.Select(t => t.CardShape));
         Assert.Equal(["name_asc", "modified_desc"], s.OpenTabs!.Select(t => t.SortMode));
+        Assert.Equal([260, 260], s.OpenTabs!.Select(t => t.CardSize)); // card_size of the tab used last
         Assert.Equal("modified_desc", s.LastSortMode); // the selected tab's
     }
 
@@ -823,8 +824,8 @@ public class SettingsStoreTests
             s.CardShape = "square";
             s.OpenTabs =
             [
-                new OpenTabSetting { Kind = AppSettings.TabRecent, CardShape = "DETAILS", SortMode = "size_desc" },
-                new OpenTabSetting { Kind = AppSettings.TabFolder, Root = @"E:\写真", CardShape = "bogus", SortMode = "bogus" },
+                new OpenTabSetting { Kind = AppSettings.TabRecent, CardShape = "DETAILS", SortMode = "size_desc", CardSize = 335 },
+                new OpenTabSetting { Kind = AppSettings.TabFolder, Root = @"E:\写真", CardShape = "bogus", SortMode = "bogus", CardSize = 9999 },
                 new OpenTabSetting { Kind = AppSettings.TabFolder, Root = @"E:\仕事", CardShape = " " },
             ];
         });
@@ -835,6 +836,7 @@ public class SettingsStoreTests
         var tabs = reloaded.Current.Clone().OpenTabs!; // Clone keeps them too
         Assert.Equal(["details", "portrait", "square"], tabs.Select(t => t.CardShape));
         Assert.Equal(["size_desc", "manual", "manual"], tabs.Select(t => t.SortMode));
+        Assert.Equal([340, AppSettings.CardSizeMax, AppSettings.CardSizeDefault], tabs.Select(t => t.CardSize)); // snapped, clamped, the shared one
     }
 
     [Fact]
@@ -1043,7 +1045,7 @@ public class SettingsStoreTests
         Assert.Equal(["empty"], groups[1]!["layout"]!["first"]!.AsObject().Select(kv => kv.Key));
         // Every entry is a plain tab, as version 2 wrote it.
         Assert.All(json["open_tabs"]!.AsArray(), e => Assert.Equal(
-            ["kind", "root", "path", "card_shape", "sort_mode"],
+            ["kind", "root", "path", "card_shape", "sort_mode", "card_size"], // card_size: an older exe ignores it
             e!.AsObject().Select(kv => kv.Key).Where(k => k != "file_id")));
 
         var reloaded = new SettingsStore(file, FakeClock.Fixed());
@@ -1472,6 +1474,25 @@ public class SettingsStoreTests
         var reloaded = new SettingsStore(file, FakeClock.Fixed());
         reloaded.Load();
         Assert.True(reloaded.Current.CropCardThumbnails);
+    }
+
+    [Fact]
+    public void ShowCardPreviews_IsOnInAFileWithoutIt_AndOffRoundTrips()
+    {
+        using var tmp = new TempDir();
+        string file = tmp.Combine("settings.json");
+        File.WriteAllText(file, """{"version":3,"crop_card_thumbnails":true}""");
+        var store = new SettingsStore(file, FakeClock.Fixed());
+        store.Load();
+        Assert.True(store.Current.ShowCardPreviews); // a file written before the setting existed keeps the previews
+
+        store.Update(s => s.ShowCardPreviews = false);
+        store.Flush();
+        Assert.Contains("\"show_card_previews\": false", File.ReadAllText(file));
+
+        var reloaded = new SettingsStore(file, FakeClock.Fixed());
+        reloaded.Load();
+        Assert.False(reloaded.Current.ShowCardPreviews);
     }
 
     [Fact]

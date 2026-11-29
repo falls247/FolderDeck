@@ -58,6 +58,13 @@ public sealed class OpenTabSetting
     /// </summary>
     public string? SortMode { get; set; }
 
+    /// <summary>
+    /// The tab's card size (<see cref="AppSettings.CardSizeMin"/>〜<see cref="AppSettings.CardSizeMax"/>). Null in files
+    /// written before it was kept per tab: <see cref="AppSettings.Normalize"/> fills it from <see cref="AppSettings.CardSize"/>.
+    /// </summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public int? CardSize { get; set; }
+
     /// <summary>A copy of every member (what <see cref="AppSettings.Clone"/> and <see cref="PaneNodeSetting.Clone"/> hand out).</summary>
     public OpenTabSetting Clone() => new()
     {
@@ -67,6 +74,7 @@ public sealed class OpenTabSetting
         FileId = FileId,
         CardShape = CardShape,
         SortMode = SortMode,
+        CardSize = CardSize,
     };
 }
 
@@ -301,6 +309,10 @@ public sealed class AppSettings
     /// </summary>
     public List<string>? SidebarCollapsedSections { get; set; }
 
+    /// <summary>
+    /// Card size of the tab used last. Each tab keeps its own (<see cref="OpenTabSetting.CardSize"/>); a tab
+    /// that is opened (not restored) starts with this one, and open_tabs entries without one take it.
+    /// </summary>
     public int CardSize { get; set; } = CardSizeDefault;
 
     /// <summary>
@@ -516,6 +528,12 @@ public sealed class AppSettings
     /// square card loses nothing).
     /// </summary>
     public bool CropCardThumbnails { get; set; }
+
+    /// <summary>
+    /// カード内にプレビューを表示する: a text file's card shows its first lines in its thumbnail area
+    /// (on, the default), or only its icon (off: nothing of the file is read for its card).
+    /// </summary>
+    public bool ShowCardPreviews { get; set; } = true;
 
     public static int ClampCardSize(int value) => Snap(value, CardSizeMin, CardSizeMax, CardSizeStep);
 
@@ -845,6 +863,7 @@ public sealed class AppSettings
         {
             tab.CardShape = CardShapes.ToSetting(CardShapes.FromSetting(string.IsNullOrWhiteSpace(tab.CardShape) ? CardShape : tab.CardShape));
             tab.SortMode = CardSortModes.ToSetting(tab.SortMode is null ? SortModeOf(tab.Kind!) : CardSortModes.FromSetting(tab.SortMode));
+            tab.CardSize = ClampCardSize(tab.CardSize ?? CardSize);
         }
 
         LastSortMode ??= SelectedTab >= 0 && SelectedTab < OpenTabs.Count ? OpenTabs[SelectedTab].SortMode : SortModes![TabFolder];

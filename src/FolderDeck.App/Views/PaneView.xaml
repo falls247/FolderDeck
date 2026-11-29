@@ -83,7 +83,8 @@
         <Grid x:Name="Host" Grid.Row="2" Background="Transparent">
             <views:CardGrid x:Name="Grid" CardShape="{Binding CardShape}"
                             CropThumbnails="{Binding DataContext.CropCardThumbnails, RelativeSource={RelativeSource AncestorType={x:Type Window}}}"
-                            CardSize="{Binding DataContext.CardSize, RelativeSource={RelativeSource AncestorType={x:Type Window}}}">
+                            ShowTextPreviews="{Binding DataContext.ShowCardPreviews, RelativeSource={RelativeSource AncestorType={x:Type Window}}}"
+                            CardSize="{Binding CardSize}">
                 <views:CardGrid.Style>
                     <Style TargetType="{x:Type views:CardGrid}">
                         <Setter Property="Items" Value="{Binding Cards}" />

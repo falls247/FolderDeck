@@ -483,10 +483,11 @@ public sealed class CascadeController
                 _overlayTimer.Stop();
             }
         }
-        else if (_anchor is not null && IsOpen)
+        else if (IsOpen && (_anchor is not null || (_card is not null && IsHeadingForAnyChild())))
         {
             // Another anchor while a list is open: sidebar rows are stacked, so the pointer crosses
-            // the neighbours on its way to the list. Switch only when it rests here.
+            // the neighbours on its way to the list. Switch only when it rests here. A file card
+            // crossed on the way to a folder card's open child waits the same way (menu aim, as CardMouseEnter).
             _pendingAnchor = hover;
             _pendingAnchorPlacement = placement;
             _pendingAnchorItem = item;

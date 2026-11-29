@@ -328,13 +328,22 @@ public sealed partial class PaneViewModel : ObservableObject
     private CardShape _cardShape = CardShape.Portrait;
 
     /// <summary>
+    /// This tab's card size (Ctrl + wheel, the toolbar's slider); kept per tab and saved in its open_tabs
+    /// entry. <see cref="MainViewModel.CardSize"/> mirrors the shown tab's.
+    /// </summary>
+    /// <remarks>Observable: each pane's card grid (<c>PaneView</c>) is sized by it, so split panes keep their own.</remarks>
+    [ObservableProperty]
+    private int _cardSize = AppSettings.CardSizeDefault;
+
+    /// <summary>
     /// The view a tab starts with (saved, or inherited from the tab used last). Only for a tab without cards
     /// (new, restored, or a fixed tab reset by <see cref="ResetToTop"/> when closed), so nothing needs re-ordering.
     /// </summary>
-    public void SetViewState(CardShape shape, CardSortMode sort)
+    public void SetViewState(CardShape shape, CardSortMode sort, int cardSize)
     {
         CardShape = shape;
         SortMode = sort;
+        CardSize = AppSettings.ClampCardSize(cardSize);
     }
 
     /// <summary>

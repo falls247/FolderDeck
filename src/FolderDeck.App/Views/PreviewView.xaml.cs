@@ -87,6 +87,12 @@ public partial class PreviewView : UserControl
     public PreviewView()
     {
         InitializeComponent();
+        PictureFrame.PreviewMouseWheel += OnPictureWheel;
+        PictureFrame.MouseLeftButtonDown += OnPicturePress; // before Card's: a press on a zoomed picture moves it
+        PictureFrame.MouseMove += OnPictureMove;
+        PictureFrame.MouseLeftButtonUp += OnPictureRelease;
+        PictureFrame.LostMouseCapture += (_, _) => _panning = false;
+        Picture.SizeChanged += (_, _) => ResetZoom(); // another picture (a larger one arrived): back to the whole of it
         AddHandler(MouseWheelEvent, new MouseWheelEventHandler((_, e) => e.Handled = true), handledEventsToo: true);
         Card.MouseLeftButtonDown += (_, e) =>
         {
@@ -459,6 +465,131 @@ public partial class PreviewView : UserControl
     {
         get => (bool)GetValue(IsOverflowingProperty);
         private set => SetValue(IsOverflowingProperty, value);
+    }
+
+    // ---- zooming the picture ------------------------------------------------------------------
+
+    /// <summary>The picture is drawn at most this many times its fitted size (it is a thumbnail: more is only blur).</summary>
+    private const double MaxZoom = 8;
+
+    /// <summary>One wheel notch zooms by this factor.</summary>
+    private const double ZoomStep = 1.25;
+
+    private bool _panning;
+    private bool _panMoved;
+    private Point _panFrom;
+    private Matrix _panStart;
+
+    /// <summary>The picture is zoomed in: a press moves it instead of opening or dragging the file.</summary>
+    private bool IsZoomed => PictureZoom.Matrix.M11 > 1.001;
+
+    /// <summary>
+    /// The wheel over the picture (not a text file: the lines have no picture) zooms it in or out around the
+    /// pointer, between its fitted size and <see cref="MaxZoom"/> times that.
+    /// </summary>
+    private void OnPictureWheel(object sender, MouseWheelEventArgs e)
+    {
+        if (Picture.Source is null || Picture.ActualWidth < 1 || Picture.ActualHeight < 1)
+        {
+            return;
+        }
+
+        e.Handled = true;
+        var m = PictureZoom.Matrix;
+        double from = m.M11;
+        double to = Math.Clamp(from * Math.Pow(ZoomStep, e.Delta / 120.0), 1, MaxZoom);
+        if (Math.Abs(to - from) < 0.0001)
+        {
+            return;
+        }
+
+        if (to <= 1.001)
+        {
+            ResetZoom();
+            return;
+        }
+
+        var at = e.GetPosition(Picture); // the picture's own (untransformed) coordinates
+        m.ScaleAt(to / from, to / from, at.X, at.Y);
+        SetZoom(m);
+    }
+
+    private void OnPicturePress(object sender, MouseButtonEventArgs e)
+    {
+        if (!IsZoomed || _held)
+        {
+            return; // fitted: the card's press opens or drags the file as before
+        }
+
+        e.Handled = true;
+        _pressed = false;
+        _panning = PictureFrame.CaptureMouse();
+        _panMoved = false;
+        _panFrom = e.GetPosition(PictureFrame);
+        _panStart = PictureZoom.Matrix;
+    }
+
+    private void OnPictureMove(object sender, MouseEventArgs e)
+    {
+        if (!_panning)
+        {
+            return;
+        }
+
+        e.Handled = true; // not the card's drag gesture
+        Vector moved = e.GetPosition(PictureFrame) - _panFrom;
+        if (!_panMoved && FileDrag.IsDragGesture(moved.X, moved.Y, SystemParameters.MinimumHorizontalDragDistance, SystemParameters.MinimumVerticalDragDistance))
+        {
+            _panMoved = true;
+        }
+
+        var m = _panStart;
+        m.OffsetX += moved.X;
+        m.OffsetY += moved.Y;
+        SetZoom(m);
+    }
+
+    private void OnPictureRelease(object sender, MouseButtonEventArgs e)
+    {
+        if (!_panning)
+        {
+            return;
+        }
+
+        e.Handled = true;
+        bool click = !_panMoved;
+        _panning = false;
+        PictureFrame.ReleaseMouseCapture();
+        if (click)
+        {
+            Clicked?.Invoke(this); // a press and release without moving still opens the file
+        }
+    }
+
+    /// <summary>Applies a zoom, keeping the picture over the whole frame (no empty band at an edge).</summary>
+    private void SetZoom(Matrix m)
+    {
+        double scale = m.M11;
+        double w = Picture.ActualWidth;
+        double h = Picture.ActualHeight;
+        m.OffsetX = Math.Clamp(m.OffsetX, w - (w * scale), 0);
+        m.OffsetY = Math.Clamp(m.OffsetY, h - (h * scale), 0);
+        PictureZoom.Matrix = m;
+        bool zoomed = scale > 1.001;
+        PictureFrame.Cursor = zoomed ? Cursors.SizeAll : null;
+        ZoomBadge.Visibility = zoomed ? Visibility.Visible : Visibility.Collapsed;
+        ZoomText.Text = $"{scale * 100:0}%";
+    }
+
+    private void ResetZoom()
+    {
+        if (_panning)
+        {
+            _panning = false;
+            PictureFrame.ReleaseMouseCapture();
+        }
+
+        SetZoom(Matrix.Identity);
     }
 
     private void TryStartDrag(MouseEventArgs e)

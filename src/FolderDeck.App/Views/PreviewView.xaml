@@ -53,9 +53,25 @@
                 </TextBlock>
 
                 <Grid>
-                    <Image x:Name="Picture" Source="{Binding Image}" Stretch="Uniform" StretchDirection="DownOnly"
-                           MaxHeight="420" HorizontalAlignment="Center" VerticalAlignment="Top"
-                           RenderOptions.BitmapScalingMode="HighQuality" />
+                    <!--
+                      picture (image, slide, PDF page…): the wheel zooms it around the pointer and, zoomed, a drag moves it
+                      (PreviewView.OnPictureWheel / OnPicturePress). PictureFrame keeps the picture's laid-out size and clips
+                      the zoomed picture to it; the zoom is a render transform, so the preview's size never changes.
+                    -->
+                    <Grid x:Name="PictureFrame" ClipToBounds="True" HorizontalAlignment="Center" VerticalAlignment="Top">
+                        <Image x:Name="Picture" Source="{Binding Image}" Stretch="Uniform" StretchDirection="DownOnly"
+                               MaxHeight="420" HorizontalAlignment="Center" VerticalAlignment="Top"
+                               RenderOptions.BitmapScalingMode="HighQuality">
+                            <Image.RenderTransform>
+                                <MatrixTransform x:Name="PictureZoom" />
+                            </Image.RenderTransform>
+                        </Image>
+                        <Border x:Name="ZoomBadge" Visibility="Collapsed" IsHitTestVisible="False" CornerRadius="4" Padding="6,1"
+                                Margin="0,0,6,6" HorizontalAlignment="Right" VerticalAlignment="Bottom"
+                                Background="{DynamicResource Brush.Surface}" BorderBrush="{DynamicResource Brush.Border}" BorderThickness="1">
+                            <TextBlock x:Name="ZoomText" FontSize="11" Foreground="{DynamicResource Brush.Text}" />
+                        </Border>
+                    </Grid>
 
                     <!--
                       text file: monospace, one line each. Clipped to the card like Document below until

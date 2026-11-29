@@ -50,6 +50,9 @@ public sealed partial class CardViewModel : ObservableObject
     private int _realized;
     private int _thumbPx;
     private int _iconPx;
+
+    /// <summary>カード内にプレビューを表示する, as the card grid said at <see cref="Realize"/> (<see cref="SetTextPreview"/> follows changes).</summary>
+    private bool _textPreview = true;
     private string? _coverPath;
     private bool _coverSearched;
     private ImageSource? _icon;
@@ -69,6 +72,13 @@ public sealed partial class CardViewModel : ObservableObject
 
     [ObservableProperty]
     private ThumbMode _thumbMode;
+
+    /// <summary>
+    /// The first lines of a text file (<see cref="PreviewKind.Text"/>) whose thumbnail is only its icon:
+    /// the card draws them in place of the icon. Null for every other card, and while not realized.
+    /// </summary>
+    [ObservableProperty]
+    private string? _thumbText;
 
     /// <summary>Pinned (📌 badge on every tab, kept in sync with pins.json).</summary>
     [ObservableProperty]
@@ -277,10 +287,17 @@ public sealed partial class CardViewModel : ObservableObject
     /// <summary>サイズ column: whole kilobytes as in Explorer; empty for a folder and while the size is not known.</summary>
     public string SizeColumnText => IsFile && Length is { } l ? DetailsText.FileSizeKb(l) : string.Empty;
 
+    /// <summary>
+    /// ダブルクリックで開く (<see cref="AppSettings.OpenOnDoubleClick"/>), for the click the hint names: set by
+    /// <see cref="MainViewModel"/> at startup and after the settings' OK. The views build the tool tip when it
+    /// opens (<c>ToolTipOpening</c>), so a change shows on the next tip without touching every card.
+    /// </summary>
+    public static bool OpensOnDoubleClick { get; set; } = true;
+
     public string ActionText => Kind switch
     {
-        CardKind.Folder => "クリックでこのフォルダに移動",
-        CardKind.File => "クリックで開く",
+        CardKind.Folder => OpensOnDoubleClick ? "ダブルクリックでこのフォルダに移動" : "クリックでこのフォルダに移動",
+        CardKind.File => OpensOnDoubleClick ? "ダブルクリックで開く" : "クリックで開く",
         CardKind.Missing => "フォルダが見つかりません",
         _ => "応答がありません",
     };
@@ -311,10 +328,11 @@ public sealed partial class CardViewModel : ObservableObject
     public ItemRef ToItemRef() => new(Path, IsFolderLike, Target, Context, this) { NewTab = IsTopLevel };
 
     /// <summary>The card became visible (or its container was recycled onto it).</summary>
-    public void Realize(int thumbPx, int iconPx)
+    public void Realize(int thumbPx, int iconPx, bool textPreview = true)
     {
         _thumbPx = thumbPx;
         _iconPx = iconPx;
+        _textPreview = textPreview;
         if (++_realized != 1)
         {
             return;
@@ -336,6 +354,7 @@ public sealed partial class CardViewModel : ObservableObject
         _cts = null;
         Thumbnail = null;
         ThumbMode = ThumbMode.None;
+        ThumbText = null;
         Listing = null;
     }
 
@@ -481,6 +500,76 @@ public sealed partial class CardViewModel : ObservableObject
         ct.ThrowIfCancellationRequested();
         Thumbnail = result.Image;
         ThumbMode = result.Mode;
+        if (WantsText(result.Mode))
+        {
+            ThumbText = await ReadCardTextAsync(ct);
+        }
+    }
+
+    /// <summary>A text file whose thumbnail is only its icon, while カード内にプレビューを表示する is on.</summary>
+    private bool WantsText(ThumbMode mode) =>
+        _textPreview && mode != ThumbMode.Image && mode != ThumbMode.Shell && IsFile && PreviewKinds.KindOf(Name) == PreviewKind.Text;
+
+    /// <summary>
+    /// カード内にプレビューを表示する was switched (the settings' OK) while the card is realized: off drops
+    /// the lines at once, on reads them for a card that already has its thumbnail.
+    /// </summary>
+    public async void SetTextPreview(bool on)
+    {
+        if (_textPreview == on)
+        {
+            return;
+        }
+
+        _textPreview = on;
+        if (!on)
+        {
+            ThumbText = null;
+            return;
+        }
+
+        if (_realized == 0 || _cts is not { } cts || Thumbnail is null || ThumbText is not null || !WantsText(ThumbMode))
+        {
+            return; // not shown, or still loading: LoadFileAsync reads them at its end
+        }
+
+        try
+        {
+            string? text = await ReadCardTextAsync(cts.Token);
+            if (!cts.IsCancellationRequested)
+            {
+                ThumbText = text;
+            }
+        }
+        catch (OperationCanceledException)
+        {
+        }
+        catch (ObjectDisposedException)
+        {
+        }
+    }
+
+    /// <summary>Lines the thumbnail area of a portrait card at the largest size can hold.</summary>
+    private const int CardTextLines = 40;
+
+    /// <summary>
+    /// The start of this text file for its card (<see cref="ThumbText"/>): a few KB only, on the thread pool,
+    /// given up after 5 s like a shell thumbnail (a stalled drive). An online-only file is not opened
+    /// (<see cref="TextPreview.Read"/> gives null), so the card keeps its icon and nothing is downloaded.
+    /// </summary>
+    private async Task<string?> ReadCardTextAsync(CancellationToken ct)
+    {
+        try
+        {
+            var excerpt = await Task.Run(() => TextPreview.Read(Path, CardTextLines, 8 * 1024, ct), ct)
+                .WaitAsync(TimeSpan.FromSeconds(5), ct);
+            ct.ThrowIfCancellationRequested();
+            return excerpt?.CardText(CardTextLines);
+        }
+        catch (TimeoutException)
+        {
+            return null;
+        }
     }
 
     private async Task<string?> FindCoverAsync(FolderListing listing, CancellationToken ct)
