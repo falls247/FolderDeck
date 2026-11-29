@@ -75,6 +75,9 @@ internal sealed class OpenXmlPackage : IDisposable
 
     public bool Contains(string part) => _entries.ContainsKey(part);
 
+    /// <summary>Names of every part of the package (forward slashes, no leading slash).</summary>
+    public IEnumerable<string> Parts => _entries.Keys;
+
     /// <summary>An XML reader over a part (null when the part is missing). Dispose it.</summary>
     public XmlReader? OpenXml(string part)
     {

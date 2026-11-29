@@ -20,7 +20,25 @@ public static class WindowsSearchIndex
 
     private static long s_unavailableUntil;
 
-    public static IReadOnlyList<string> Find(string root, IReadOnlyList<string> terms, CancellationToken cancellationToken)
+    public static IReadOnlyList<string> Find(string root, IReadOnlyList<string> terms, CancellationToken cancellationToken) =>
+        Query(DeepSearch.IndexQuery(root, terms, DeepSearch.MaxResults), fields => fields.Item(0).Value is string path && path.Length > 0 ? path : null, cancellationToken)
+            .OfType<string>().ToList();
+
+    /// <summary>
+    /// Documents directly in (or below, <paramref name="recursive"/>) <paramref name="root"/> whose indexed text holds the
+    /// words, for <see cref="ContentSearch"/>, with the last write time indexed (UTC: the index answers in UTC).
+    /// </summary>
+    public static IReadOnlyList<IndexedFile> FindContents(string root, IReadOnlyList<string> terms, bool recursive, CancellationToken cancellationToken) =>
+        Query(
+            ContentSearch.IndexQuery(root, terms, recursive, DeepSearch.MaxResults),
+            fields => ContentSearch.PathOfItemUrl(fields.Item(0).Value as string) is { } path
+                ? new IndexedFile(path, fields.Item(1).Value is DateTime modified ? DateTime.SpecifyKind(modified, DateTimeKind.Utc) : null)
+                : null,
+            cancellationToken)
+            .OfType<IndexedFile>().ToList();
+
+    /// <summary>The value <paramref name="row"/> makes of each row (null for a row to leave out); empty when the index cannot be asked.</summary>
+    private static List<object?> Query(string sql, Func<dynamic, object?> row, CancellationToken cancellationToken)
     {
         if (Environment.TickCount64 < Interlocked.Read(ref s_unavailableUntil)
             || Type.GetTypeFromProgID("ADODB.Connection") is not { } connectionType)
@@ -30,20 +48,17 @@ public static class WindowsSearchIndex
 
         dynamic? connection = null;
         dynamic? records = null;
-        var found = new List<string>();
+        var found = new List<object?>();
         try
         {
             connection = Activator.CreateInstance(connectionType)!;
             connection.CommandTimeout = 10;
             connection.Open(ConnectionString);
-            records = connection.Execute(DeepSearch.IndexQuery(root, terms, DeepSearch.MaxResults));
+            records = connection.Execute(sql);
             while (!(bool)records.EOF)
             {
                 cancellationToken.ThrowIfCancellationRequested();
-                if (records.Fields.Item(0).Value is string path && path.Length > 0)
-                {
-                    found.Add(path);
-                }
+                found.Add(row(records.Fields));
 
                 records.MoveNext();
             }

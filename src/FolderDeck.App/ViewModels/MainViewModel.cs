@@ -1470,6 +1470,29 @@ public sealed partial class MainViewModel : ObservableObject
         _services.Stores.Settings.Update(s => s.SidebarWidth = clamped);
     }
 
+    /// <summary>
+    /// The 本文 switch of the search box (setting <c>search_contents</c>): the search also reads the
+    /// text of Office documents and PDFs. Every tab's search under way follows at once.
+    /// </summary>
+    public bool SearchContents
+    {
+        get => _services.Stores.Settings.Current.SearchContents;
+        set
+        {
+            if (value == SearchContents)
+            {
+                return;
+            }
+
+            _services.Stores.Settings.Update(s => s.SearchContents = value);
+            OnPropertyChanged();
+            foreach (var tab in AllTabs)
+            {
+                tab.UpdateContentSearch(now: true);
+            }
+        }
+    }
+
     // ---- sidebar: sections and the whole column -----------------------------------------------
 
     private SidebarSectionViewModel NewSection(string id, string title, AppSettings settings) =>
@@ -4258,6 +4281,7 @@ public sealed partial class MainViewModel : ObservableObject
             foreach (var tab in AllTabs)
             {
                 tab.UpdateDeepSearch(); // a search under way follows the new scope
+                tab.UpdateContentSearch(restart: true, now: true);
             }
         }
 
