@@ -450,9 +450,14 @@
                         <Grid>
                             <ScrollViewer x:Name="PART_ContentHost" Margin="{TemplateBinding Padding}" VerticalAlignment="Center"
                                           Focusable="False" HorizontalScrollBarVisibility="Hidden" VerticalScrollBarVisibility="Hidden" />
-                            <TextBlock x:Name="Hint" Text="{TemplateBinding Tag}" Foreground="{DynamicResource Brush.Muted}"
-                                       Margin="{TemplateBinding Padding}" Padding="2,0,0,0" VerticalAlignment="Center"
-                                       IsHitTestVisible="False" Visibility="Collapsed" TextTrimming="CharacterEllipsis" />
+                            <!-- the typed text sits at Padding twice (the host's Margin, and TextBoxView applies the
+                                 TextBox's Padding again inside it) + 2 DIP: the hint takes the same offset so that it
+                                 starts at the caret -->
+                            <Border Margin="{TemplateBinding Padding}" Padding="{TemplateBinding Padding}" IsHitTestVisible="False">
+                                <TextBlock x:Name="Hint" Text="{TemplateBinding Tag}" Foreground="{DynamicResource Brush.Muted}"
+                                           Padding="2,0,0,0" VerticalAlignment="Center"
+                                           Visibility="Collapsed" TextTrimming="CharacterEllipsis" />
+                            </Border>
                         </Grid>
                     </Border>
                     <ControlTemplate.Triggers>
