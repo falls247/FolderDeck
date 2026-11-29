@@ -1,3 +1,4 @@
+using System.Collections.ObjectModel;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Documents;
@@ -17,6 +18,25 @@ namespace FolderDeck.Views;
 public sealed class CardRow(CardViewModel[] cards)
 {
     public CardViewModel[] Cards { get; } = cards;
+
+    /// <summary>The row holds exactly <paramref name="count"/> cards of <paramref name="items"/> from <paramref name="start"/>, the same instances in the same places.</summary>
+    public bool Holds(IReadOnlyList<CardViewModel> items, int start, int count)
+    {
+        if (Cards.Length != count)
+        {
+            return false;
+        }
+
+        for (int i = 0; i < count; i++)
+        {
+            if (!ReferenceEquals(Cards[i], items[start + i]))
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
 }
 
 /// <summary>Sizes shared by every card of the grid.</summary>
@@ -52,6 +72,12 @@ public partial class CardGrid : UserControl, IItemsView
     private const double AutoScrollMaxStep = 24;
     private const double MarkerWidth = 3;
 
+    /// <summary>
+    /// More changed rows than this (a card added at the top shifts every row) and the rows are
+    /// built anew in one go: one Reset instead of a change notification per row.
+    /// </summary>
+    private const int MaxReplacedRows = 64;
+
     public static readonly DependencyProperty ItemsProperty = DependencyProperty.Register(
         nameof(Items), typeof(IReadOnlyList<CardViewModel>), typeof(CardGrid),
         new PropertyMetadata(null, (d, _) => ((CardGrid)d).Rebuild(force: true)));
@@ -70,6 +96,9 @@ public partial class CardGrid : UserControl, IItemsView
     private double? _pendingOffset;
     private ReorderDrag? _drag;
     private VirtualizingStackPanel? _rowsPanel;
+
+    /// <summary>The rows on screen (the rows host's items source), built with <see cref="_columns"/> cards each.</summary>
+    private ObservableCollection<CardRow> _rows = [];
 
     public CardGrid()
     {
@@ -286,30 +315,88 @@ public partial class CardGrid : UserControl, IItemsView
             return;
         }
 
-        _marquee?.End(); // the rows are laid out anew: the box's content coordinates mean nothing any more
+        // A row that holds the same cards in the same places stays, and so do its views (thumbnails,
+        // counts and covers): an auto refresh, a batch of the subfolders' matches or a pin redraws
+        // only the rows that changed. Other columns change every row: they are built anew.
+        bool sameColumns = columns == _columns && ReferenceEquals(RowsHost.ItemsSource, _rows);
         _columns = columns;
-        var items = Items;
-        if (items is null || items.Count == 0)
+        var items = Items ?? [];
+        int rowCount = (items.Count + columns - 1) / columns;
+        int changed = sameColumns ? ChangedRows(items, columns, rowCount) : int.MaxValue;
+        if (changed == 0)
         {
-            RowsHost.ItemsSource = Array.Empty<CardRow>();
+            return; // the same rows: the views, the scroll position and a running marquee stay
+        }
+
+        // The rows move or change: the box's content coordinates mean nothing any more. (With no row
+        // changed the marquee's list holds the same cards in the same order, so it keeps going.)
+        _marquee?.End();
+        if (changed > MaxReplacedRows)
+        {
+            var rows = new List<CardRow>(rowCount);
+            for (int r = 0; r < rowCount; r++)
+            {
+                rows.Add(NewRow(items, columns, r));
+            }
+
+            _rows = new ObservableCollection<CardRow>(rows);
+            RowsHost.ItemsSource = _rows;
             return;
         }
 
-        var rows = new CardRow[(items.Count + columns - 1) / columns];
-        for (int r = 0; r < rows.Length; r++)
+        // Only the changed rows get new containers (the panel recreates a replaced row's container alone).
+        for (int r = 0; r < rowCount; r++)
         {
             int start = r * columns;
-            int count = Math.Min(columns, items.Count - start);
-            var cards = new CardViewModel[count];
-            for (int i = 0; i < count; i++)
+            if (r < _rows.Count && _rows[r].Holds(items, start, Math.Min(columns, items.Count - start)))
             {
-                cards[i] = items[start + i];
+                continue;
             }
 
-            rows[r] = new CardRow(cards);
+            var row = NewRow(items, columns, r);
+            if (r < _rows.Count)
+            {
+                _rows[r] = row;
+            }
+            else
+            {
+                _rows.Add(row);
+            }
         }
 
-        RowsHost.ItemsSource = rows;
+        while (_rows.Count > rowCount)
+        {
+            _rows.RemoveAt(_rows.Count - 1);
+        }
+    }
+
+    /// <summary>How many rows of <see cref="_rows"/> differ from the rows <paramref name="items"/> makes (added and removed ones included).</summary>
+    private int ChangedRows(IReadOnlyList<CardViewModel> items, int columns, int rowCount)
+    {
+        int changed = Math.Abs(rowCount - _rows.Count);
+        int common = Math.Min(rowCount, _rows.Count);
+        for (int r = 0; r < common && changed <= MaxReplacedRows; r++)
+        {
+            int start = r * columns;
+            if (!_rows[r].Holds(items, start, Math.Min(columns, items.Count - start)))
+            {
+                changed++;
+            }
+        }
+
+        return changed;
+    }
+
+    private static CardRow NewRow(IReadOnlyList<CardViewModel> items, int columns, int r)
+    {
+        int start = r * columns;
+        var cards = new CardViewModel[Math.Min(columns, items.Count - start)];
+        for (int i = 0; i < cards.Length; i++)
+        {
+            cards[i] = items[start + i];
+        }
+
+        return new CardRow(cards);
     }
 
     // ---- marquee (rubber-band) selection -------------------------------------------------------

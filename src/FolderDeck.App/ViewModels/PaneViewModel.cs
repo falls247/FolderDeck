@@ -923,8 +923,7 @@ public sealed partial class PaneViewModel : ObservableObject
             return;
         }
 
-        var added = new List<CardViewModel>(_deepCards.Count + batch.Count);
-        added.AddRange(_deepCards);
+        var added = new List<CardViewModel>(batch.Count);
         foreach (var e in batch)
         {
             string rel = Path.GetRelativePath(root, e.FullPath);
@@ -944,18 +943,53 @@ public sealed partial class PaneViewModel : ObservableObject
             added.Add(card);
         }
 
-        _deepCards = added
+        // Only the batch is sorted; the matches so far are sorted already and the two are merged (a
+        // stable sort of the whole list would give the same order: on a tie the earlier match first).
+        _deepCards = MergeDeep(_deepCards, added
             .OrderBy(c => c.SubText ?? string.Empty, NaturalComparer.Instance)
             .ThenBy(c => c.Name, NaturalComparer.Instance)
-            .ToList();
+            .ToList());
+
+        // The folder's own matches are those of the last Show: the batch does not change them.
         if (AroundDeepBatch is { } around)
         {
-            around(() => Show(_orderedCards));
+            around(() => Show(_orderedCards, reuseDirect: true));
         }
         else
         {
-            Show(_orderedCards);
+            Show(_orderedCards, reuseDirect: true);
         }
+    }
+
+    /// <summary>Merges two lists sorted by <see cref="CompareDeep"/>; on a tie the card of <paramref name="sorted"/> comes first.</summary>
+    private static List<CardViewModel> MergeDeep(IReadOnlyList<CardViewModel> sorted, IReadOnlyList<CardViewModel> batch)
+    {
+        var merged = new List<CardViewModel>(sorted.Count + batch.Count);
+        int i = 0;
+        int j = 0;
+        while (i < sorted.Count && j < batch.Count)
+        {
+            merged.Add(CompareDeep(sorted[i], batch[j]) <= 0 ? sorted[i++] : batch[j++]);
+        }
+
+        for (; i < sorted.Count; i++)
+        {
+            merged.Add(sorted[i]);
+        }
+
+        for (; j < batch.Count; j++)
+        {
+            merged.Add(batch[j]);
+        }
+
+        return merged;
+    }
+
+    /// <summary>The order of <see cref="_deepCards"/>: by the folder they are in, then by name.</summary>
+    private static int CompareDeep(CardViewModel a, CardViewModel b)
+    {
+        int byFolder = NaturalComparer.Instance.Compare(a.SubText ?? string.Empty, b.SubText ?? string.Empty);
+        return byFolder != 0 ? byFolder : NaturalComparer.Instance.Compare(a.Name, b.Name);
     }
 
     /// <summary>
@@ -1059,6 +1093,7 @@ public sealed partial class PaneViewModel : ObservableObject
         _shownListing = null;
         _baseCards = [];
         _orderedCards = [];
+        (_direct, _directSource) = (null, null); // the old cards are let go
         Cards = [];
         Selection.Clear();
     }
@@ -1077,19 +1112,47 @@ public sealed partial class PaneViewModel : ObservableObject
     /// <summary>The filter applies to what is loaded: the top level of 最近の履歴 / よく使う項目.</summary>
     private bool FilterApplies => IsFixedTab && _baseIsTop && Filter != ItemFilter.All;
 
-    /// <summary>Shows <paramref name="ordered"/> (every card, sorted) through the filter.</summary>
-    private void Show(IReadOnlyList<CardViewModel> ordered)
+    /// <summary>The folder's own matches of the last <see cref="Show"/>, and what they were taken from (the list, the words, the filter).</summary>
+    private IReadOnlyList<CardViewModel>? _direct;
+    private IReadOnlyList<CardViewModel>? _directSource;
+    private string? _directQuery;
+    private ItemFilter? _directFilter;
+
+    /// <summary>
+    /// Shows <paramref name="ordered"/> (every card, sorted) through the filter.
+    /// <paramref name="reuseDirect"/>: only the subfolders' matches changed (a batch of the search),
+    /// so the folder's own matches of the last call are taken again while the list, the words and
+    /// the filter are the same (names never change on a card).
+    /// </summary>
+    private void Show(IReadOnlyList<CardViewModel> ordered, bool reuseDirect = false)
     {
         _orderedCards = ordered;
-        var filtered = FilterApplies ? ItemFilters.Apply(ordered, Filter, c => c.IsFolderLike) : ordered;
-        var direct = NameSearch.Apply(filtered, SearchText, c => c.Name);
+        ItemFilter? filter = FilterApplies ? Filter : null;
+        IReadOnlyList<CardViewModel> direct;
+        if (reuseDirect && _direct is { } last && ReferenceEquals(ordered, _directSource)
+            && SearchText == _directQuery && filter == _directFilter)
+        {
+            direct = last;
+        }
+        else
+        {
+            var filtered = filter is { } f ? ItemFilters.Apply(ordered, f, c => c.IsFolderLike) : ordered;
+            direct = NameSearch.Apply(filtered, SearchText, c => c.Name);
+            (_direct, _directSource, _directQuery, _directFilter) = (direct, ordered, SearchText, filter);
+        }
+
         Cards = _deepCards.Count == 0 ? direct : [.. direct, .. _deepCards]; // the subfolders' matches after the folder's own
 
         // The selection keeps the items still shown (a reload, a re-sort, the filter); new card
         // instances get their flags here, since a prune that removes nothing raises nothing.
         // The cursor may rest on a missing / not responding card (it is never selected): it stays
-        // while that card is still shown.
-        Selection.Prune(SelectableKeys(), Cards.Select(c => c.Path).ToList());
+        // while that card is still shown. With nothing selected, no anchor and no cursor there is
+        // nothing to prune: the key lists are not built.
+        if (Selection.Count > 0 || Selection.Anchor is not null || Selection.Cursor is not null)
+        {
+            Selection.Prune(SelectableKeys(), Cards.Select(c => c.Path).ToList());
+        }
+
         ApplyItemFlags();
         UpdateTopSummary();
         OnPropertyChanged(nameof(ShownCountText));
