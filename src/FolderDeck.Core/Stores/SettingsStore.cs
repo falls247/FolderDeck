@@ -504,6 +504,13 @@ public sealed class AppSettings
     /// </summary>
     public bool DetailsCascadeOnNameColumn { get; set; }
 
+    /// <summary>
+    /// カード表示でクロップする: a picture fills the card's thumbnail area and the overflow is cut off
+    /// (on), or the whole picture shows inside the area (off, the default: a square picture on a
+    /// square card loses nothing).
+    /// </summary>
+    public bool CropCardThumbnails { get; set; }
+
     public static int ClampCardSize(int value) => Snap(value, CardSizeMin, CardSizeMax, CardSizeStep);
 
     public static int ClampTextScale(int value) => Snap(value, TextScaleMin, TextScaleMax, TextScaleStep);

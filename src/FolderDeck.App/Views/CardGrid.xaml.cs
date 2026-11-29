@@ -78,6 +78,10 @@ public partial class CardGrid : UserControl, IItemsView
         nameof(CardShape), typeof(CardShape), typeof(CardGrid),
         new PropertyMetadata(CardShape.Portrait, (d, _) => ((CardGrid)d).Rebuild(force: false)));
 
+    public static readonly DependencyProperty CropThumbnailsProperty = DependencyProperty.Register(
+        nameof(CropThumbnails), typeof(bool), typeof(CardGrid),
+        new PropertyMetadata(false, (d, _) => ((CardGrid)d).ApplyCrop()));
+
     private readonly ItemsViewScroll _scroller;
     private readonly ReorderDragController _reorder;
     private readonly MarqueeSlot _marquee = new();
@@ -148,7 +152,38 @@ public partial class CardGrid : UserControl, IItemsView
         set => SetValue(CardShapeProperty, value);
     }
 
+    /// <summary>
+    /// カード表示でクロップする: pictures fill the thumbnail area and are cut off (true), or fit inside it
+    /// (false). The cards read it when they show a picture (<see cref="CardView"/>).
+    /// </summary>
+    public bool CropThumbnails
+    {
+        get => (bool)GetValue(CropThumbnailsProperty);
+        set => SetValue(CropThumbnailsProperty, value);
+    }
+
     public GridMetrics Metrics { get; } = new();
+
+    /// <summary>The cards already realized take the new crop at once (the recycled ones on their next bind).</summary>
+    private void ApplyCrop()
+    {
+        var pending = new Stack<DependencyObject>();
+        pending.Push(this);
+        while (pending.Count > 0)
+        {
+            var node = pending.Pop();
+            if (node is CardView card)
+            {
+                card.ApplyCrop(CropThumbnails);
+                continue;
+            }
+
+            for (int i = 0, n = VisualTreeHelper.GetChildrenCount(node); i < n; i++)
+            {
+                pending.Push(VisualTreeHelper.GetChild(node, i));
+            }
+        }
+    }
 
     public double VerticalOffset => _scroller.VerticalOffset;
 

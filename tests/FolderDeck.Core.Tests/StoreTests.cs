@@ -1457,6 +1457,24 @@ public class SettingsStoreTests
     }
 
     [Fact]
+    public void CropCardThumbnails_DefaultsOff_RoundTrips()
+    {
+        using var tmp = new TempDir();
+        string file = tmp.Combine("settings.json");
+        var store = new SettingsStore(file, FakeClock.Fixed());
+        store.Load();
+        Assert.False(store.Current.CropCardThumbnails);
+
+        store.Update(s => s.CropCardThumbnails = true);
+        store.Flush();
+        Assert.Contains("\"crop_card_thumbnails\": true", File.ReadAllText(file));
+
+        var reloaded = new SettingsStore(file, FakeClock.Fixed());
+        reloaded.Load();
+        Assert.True(reloaded.Current.CropCardThumbnails);
+    }
+
+    [Fact]
     public void OpenExplorerInNewTab_DefaultsOff_RoundTrips_AndIsCloned()
     {
         using var tmp = new TempDir();

@@ -130,6 +130,13 @@ public sealed partial class MainViewModel : ObservableObject
     private int _cardSize = AppSettings.CardSizeDefault;
 
     /// <summary>
+    /// カード表示でクロップする (<see cref="AppSettings.CropCardThumbnails"/>): the cards' pictures fill the
+    /// thumbnail area (cut off) or fit inside it. Read at startup and after the settings' OK.
+    /// </summary>
+    [ObservableProperty]
+    private bool _cropCardThumbnails;
+
+    /// <summary>
     /// How the shown tab shows its items (toolbar, right of the sort button): cards of one of two
     /// shapes, or the details list. Mirrors <see cref="PaneViewModel.CardShape"/> of <see cref="ActivePane"/>
     /// (<see cref="OnSelectedTabChanged"/>); kept while no tab is open: what a new tab starts with.
@@ -367,6 +374,7 @@ public sealed partial class MainViewModel : ObservableObject
     {
         var settings = Settings;
         CardSize = settings.CardSize;
+        CropCardThumbnails = settings.CropCardThumbnails;
         SyncCardShape(CardShapes.FromSetting(settings.CardShape)); // the selected tab's follows below
         _lastSortMode = CardSortModes.FromSetting(settings.LastSortMode);
         SidebarWidth = settings.SidebarWidth;
@@ -3338,6 +3346,12 @@ public sealed partial class MainViewModel : ObservableObject
             return;
         }
 
+        if (drag.RegisterOnDrop)
+        {
+            _ = RegisterDroppedAsync(drag.Paths);
+            return;
+        }
+
         if (drag.Dropped is { } dropped)
         {
             _ = dropped.Link
@@ -3877,7 +3891,10 @@ public sealed partial class MainViewModel : ObservableObject
         ReportSummary(summary, extra: null);
     }
 
-    /// <summary>Folders dropped from Explorer (§10.1, P1). Files are ignored and counted.</summary>
+    /// <summary>
+    /// Folders dropped from Explorer (§10.1, P1), or the app's own folder drags released on the
+    /// 登録フォルダ section (<see cref="FinishDrag"/>). Files are ignored and counted.
+    /// </summary>
     public async Task RegisterDroppedAsync(IReadOnlyList<string> paths)
     {
         Message.ClearPersistent();
@@ -4190,6 +4207,7 @@ public sealed partial class MainViewModel : ObservableObject
 
         _services.Stores.Settings.Update(vm.ApplyTo);
         var after = Settings;
+        CropCardThumbnails = after.CropCardThumbnails;
         if (before.Theme != after.Theme)
         {
             View?.ApplyTheme(AppThemes.FromSetting(after.Theme));

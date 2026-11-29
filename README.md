@@ -84,11 +84,3 @@ dotnet run --project src/FolderDeck.App
 ## データの置き場所
 
 設定・登録フォルダ・利用記録・ピン留めなどは `%LOCALAPPDATA%\FolderDeck\` に保存します。ファイルの一覧と中身は [詳細仕様の「データの置き場所」](docs/specification.md#1-データの置き場所) にあります。
-
-## ドキュメント
-
-| 文書 | 内容 |
-|---|---|
-| [docs/development.md](docs/development.md) | 開発コマンド（BAT、dotnet、配布用の exe の作り方、検証用フォルダ）とエラー対応 |
-| [docs/specification.md](docs/specification.md) | 詳細仕様：操作、各機能の挙動、設定、`settings.json` などのデータファイル、実装メモ |
-| [dev/docs/codebase_overview.md](dev/docs/codebase_overview.md) | コードの地図。改修するときの入口 |

@@ -1566,7 +1566,7 @@ public partial class MainWindow : Window, IMainView, ICardHost
         }
 
         SetDropMark(null);
-        bool ok = CanDrop(e) && !IsInAddressBar(e.OriginalSource);
+        bool ok = (CanDrop(e) && !IsInAddressBar(e.OriginalSource)) || RegistersOwnDrag(e);
         e.Effects = ok ? DragDropEffects.Copy : DragDropEffects.None;
         ShowDropHint(ok ? "ドロップして登録" : null);
         e.Handled = true;
@@ -1634,6 +1634,14 @@ public partial class MainWindow : Window, IMainView, ICardHost
             return;
         }
 
+        if (RegistersOwnDrag(e) && FileDragOut.Current is { } registering)
+        {
+            e.Handled = true;
+            e.Effects = DragDropEffects.Copy; // nothing leaves its place: FinishDrag registers the folders
+            registering.RegisterOnDrop = true;
+            return;
+        }
+
         if (!CanDrop(e) || IsInAddressBar(e.OriginalSource) || e.Data.GetData(DataFormats.FileDrop) is not string[] dropped)
         {
             return;
@@ -1642,6 +1650,31 @@ public partial class MainWindow : Window, IMainView, ICardHost
         e.Handled = true;
         await _vm.RegisterDroppedAsync(dropped);
     }
+
+    /// <summary>
+    /// The element under the pointer is in the 登録フォルダ section of the sidebar (its header, or the room
+    /// below the rows; the rows are folder targets and take the drop first, <see cref="FolderDropOf"/>).
+    /// </summary>
+    private bool IsInRegisteredArea(object? originalSource)
+    {
+        for (var node = originalSource as DependencyObject; node is not null; node = ParentOf(node))
+        {
+            if (Sidebar.IsRegisteredArea(node))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /// <summary>
+    /// The app's own drag (cards, rows, previews; not a 登録フォルダ row, which only reorders) over the
+    /// 登録フォルダ section: released there its folders are registered once the drag has ended (files are
+    /// ignored and counted, as in a drop from Explorer).
+    /// </summary>
+    private bool RegistersOwnDrag(DragEventArgs e) =>
+        FileDragOut.Current is { IntoFolders: true } && IsInRegisteredArea(e.OriginalSource);
 
     /// <summary>
     /// The element under the pointer is in the address bar. Its folder names take drops

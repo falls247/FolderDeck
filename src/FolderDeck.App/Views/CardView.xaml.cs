@@ -340,10 +340,26 @@ public partial class CardView : UserControl
     {
         var vm = _vm;
         var mode = vm?.Thumbnail is null ? ThumbMode.None : vm.ThumbMode;
+        if (mode == ThumbMode.Image)
+        {
+            _grid ??= FindAncestor<CardGrid>(this);
+            ApplyCrop(_grid?.CropThumbnails ?? false);
+        }
+
         ThumbImage.Visibility = mode == ThumbMode.Image ? Visibility.Visible : Visibility.Collapsed;
         ShellImage.Visibility = mode == ThumbMode.Shell ? Visibility.Visible : Visibility.Collapsed;
         IconImage.Visibility = mode == ThumbMode.Icon ? Visibility.Visible : Visibility.Collapsed;
         WarnGlyph.Visibility = vm?.IsDisabled == true ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    /// <summary>
+    /// カード表示でクロップする (<see cref="CardGrid.CropThumbnails"/>): on, the picture fills the area from its top
+    /// and the rest is cut off; off, the whole picture shows, centred.
+    /// </summary>
+    internal void ApplyCrop(bool crop)
+    {
+        ThumbImage.Stretch = crop ? Stretch.UniformToFill : Stretch.Uniform;
+        ThumbImage.VerticalAlignment = crop ? VerticalAlignment.Top : VerticalAlignment.Center;
     }
 
     private void UpdateBadges()
