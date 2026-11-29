@@ -97,6 +97,7 @@ public partial class SettingsWindow : Window
         // The invalid field may be on another tab: show it, with its text selected.
         (int page, TextBox box)? field = _vm.ErrorField switch
         {
+            nameof(SettingsViewModel.CascadeNameLinesText) => (0, NameLinesBox),
             nameof(SettingsViewModel.AutoRefreshSecondsText) => (2, IntervalBox),
             nameof(SettingsViewModel.RecentLimitText) => (4, RecentBox),
             nameof(SettingsViewModel.FrequentLimitText) => (4, FrequentBox),

@@ -18,6 +18,10 @@ public sealed partial class SettingsViewModel : ObservableObject
     [ObservableProperty]
     private int _textScale;
 
+    /// <summary>中身の一覧の名前の行数 as typed (<see cref="AppSettings.CascadeNameLines"/>); checked by <see cref="Validate"/>.</summary>
+    [ObservableProperty]
+    private string _cascadeNameLinesText;
+
     [ObservableProperty]
     private bool _showHidden;
 
@@ -155,6 +159,7 @@ public sealed partial class SettingsViewModel : ObservableObject
         TextScaleChoices = Enumerable.Range(0, ((AppSettings.TextScaleMax - AppSettings.TextScaleMin) / AppSettings.TextScaleStep) + 1)
             .Select(i => new TextScaleChoice(this, AppSettings.TextScaleMin + (i * AppSettings.TextScaleStep)))
             .ToList();
+        _cascadeNameLinesText = settings.CascadeNameLines.ToString(CultureInfo.InvariantCulture);
         _showHidden = settings.ShowHidden;
         _showDotItems = settings.ShowDotItems;
         _confirmExecutables = settings.ConfirmExecutables;
@@ -300,6 +305,8 @@ public sealed partial class SettingsViewModel : ObservableObject
         ? "OK を押すと、この実行ファイルを Windows のスタートアップ（HKCU の Run）に登録・解除します。管理者の権限は要りません。"
         : "--data-dir で起動しているため、Windows のスタートアップには登録・解除しません（設定ファイルにだけ保存します）。";
 
+    public int CascadeNameLines { get; private set; }
+
     public int RecentLimit { get; private set; }
 
     public int FrequentLimit { get; private set; }
@@ -318,6 +325,14 @@ public sealed partial class SettingsViewModel : ObservableObject
     /// <summary>Checks the numeric fields; sets <see cref="Error"/> and <see cref="ErrorField"/> when they are out of range.</summary>
     public bool Validate()
     {
+        if (!int.TryParse(CascadeNameLinesText.Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out int nameLines)
+            || nameLines is < AppSettings.CascadeNameLinesMin or > AppSettings.CascadeNameLinesMax)
+        {
+            Error = $"中身の一覧の名前の行数は {AppSettings.CascadeNameLinesMin}〜{AppSettings.CascadeNameLinesMax} の整数で入力してください。";
+            ErrorField = nameof(CascadeNameLinesText);
+            return false;
+        }
+
         // The interval counts only while 一定の間隔で更新 is chosen; off, an invalid field keeps the old value.
         bool secondsOk = int.TryParse(AutoRefreshSecondsText.Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out int seconds)
             && seconds is >= AppSettings.AutoRefreshSecondsMin and <= AppSettings.AutoRefreshSecondsMax;
@@ -363,6 +378,7 @@ public sealed partial class SettingsViewModel : ObservableObject
             return false;
         }
 
+        CascadeNameLines = nameLines;
         RecentLimit = recent;
         FrequentLimit = frequent;
         ThumbCacheMb = cacheMb;
@@ -414,6 +430,7 @@ public sealed partial class SettingsViewModel : ObservableObject
     {
         settings.Theme = AppThemes.ToSetting(Theme);
         settings.TextScale = TextScale;
+        settings.CascadeNameLines = CascadeNameLines;
         settings.ShowHidden = ShowHidden;
         settings.ShowDotItems = ShowDotItems;
         settings.ConfirmExecutables = ConfirmExecutables;

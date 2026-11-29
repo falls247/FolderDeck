@@ -77,9 +77,11 @@ public partial class App : Application
         _session.DescribeMemory = _services.DescribeMemory;
         AppLog.Info($"startup: data loaded at {Since()}");
 
-        // The theme chosen in the settings (until now: Windows' mode) and 文字の大きさ, before any window exists.
-        Theme.Apply(AppThemes.FromSetting(stores.Settings.Current.Theme));
-        TextScale.Apply(stores.Settings.Current.TextScale);
+        // The theme chosen in the settings (until now: Windows' mode), 文字の大きさ and the cascade lists'
+        // name lines, before any window exists. Current clones: read it once.
+        var shownSettings = stores.Settings.Current;
+        Theme.Apply(AppThemes.FromSetting(shownSettings.Theme));
+        TextScale.Apply(shownSettings.TextScale, shownSettings.CascadeNameLines);
 
         var vm = new MainViewModel(_services);
         var window = new MainWindow(vm, Theme);

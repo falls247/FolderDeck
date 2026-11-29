@@ -3776,9 +3776,9 @@ public partial class MainWindow : Window, IMainView, ICardHost
         _theme.Apply(theme); // swaps the colour dictionary and the title bars
     }
 
-    public void ApplyTextScale(int percent)
+    public void ApplyTextScale(int percent, int nameLines)
     {
         _cascade.CloseAll(); // its lists are placed by the rows, which change height
-        TextScale.Apply(percent);
+        TextScale.Apply(percent, nameLines);
     }
 }

@@ -720,6 +720,7 @@ public class SettingsStoreTests
         var s = store.Current;
         Assert.Equal(200, s.CardSize);
         Assert.Equal(100, s.TextScale);
+        Assert.Equal(1, s.CascadeNameLines);
         Assert.True(s.ConfirmExecutables);
         Assert.True(s.IncludeWindowsRecent);
         Assert.False(s.ShowHidden);
@@ -1349,6 +1350,41 @@ public class SettingsStoreTests
         reloaded.Load();
         Assert.Equal(120, reloaded.Current.TextScale);
         Assert.Equal(120, reloaded.Current.Clone().TextScale);
+    }
+
+    [Theory]
+    [InlineData(int.MinValue, 1)]
+    [InlineData(0, 1)]
+    [InlineData(1, 1)]
+    [InlineData(7, 7)]
+    [InlineData(15, 15)]
+    [InlineData(16, 15)]
+    [InlineData(int.MaxValue, 15)]
+    public void ClampCascadeNameLines(int input, int expected)
+    {
+        Assert.Equal(expected, AppSettings.ClampCascadeNameLines(input));
+    }
+
+    [Fact]
+    public void CascadeNameLines_DefaultsOne_ClampedOnLoad_RoundTrips()
+    {
+        Assert.Equal(1, new AppSettings().CascadeNameLines);
+
+        using var tmp = new TempDir();
+        string file = tmp.Combine("settings.json");
+        File.WriteAllText(file, """{"version":3,"cascade_name_lines":40}""");
+        var store = new SettingsStore(file, FakeClock.Fixed());
+        store.Load();
+        Assert.Equal(15, store.Current.CascadeNameLines);
+
+        store.Update(s => s.CascadeNameLines = 4);
+        store.Flush();
+        Assert.Contains("\"cascade_name_lines\": 4", File.ReadAllText(file));
+
+        var reloaded = new SettingsStore(file, FakeClock.Fixed());
+        reloaded.Load();
+        Assert.Equal(4, reloaded.Current.CascadeNameLines);
+        Assert.Equal(4, reloaded.Current.Clone().CascadeNameLines);
     }
 
     [Fact]

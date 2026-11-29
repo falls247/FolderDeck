@@ -51,8 +51,12 @@ public interface IMainView
     /// <summary>Switches the colours to the theme chosen in the settings (system / light / dark).</summary>
     void ApplyTheme(AppTheme theme);
 
-    /// <summary>Resizes the text of the content areas to 文字の大きさ (<see cref="AppSettings.TextScale"/>, percent).</summary>
-    void ApplyTextScale(int percent);
+    /// <summary>
+    /// Resizes the text of the content areas to 文字の大きさ (<see cref="AppSettings.TextScale"/>, percent)
+    /// and lets the cascade lists' names take up to <paramref name="nameLines"/> lines
+    /// (<see cref="AppSettings.CascadeNameLines"/>).
+    /// </summary>
+    void ApplyTextScale(int percent, int nameLines);
 
     /// <summary>
     /// The limit of what the cards of hidden tabs hold beyond the thumbnail cache
@@ -4095,9 +4099,9 @@ public sealed partial class MainViewModel : ObservableObject
             View?.ApplyTheme(AppThemes.FromSetting(after.Theme));
         }
 
-        if (before.TextScale != after.TextScale)
+        if (before.TextScale != after.TextScale || before.CascadeNameLines != after.CascadeNameLines)
         {
-            View?.ApplyTextScale(after.TextScale);
+            View?.ApplyTextScale(after.TextScale, after.CascadeNameLines);
         }
 
         if (before.ThumbMemoryMb != after.ThumbMemoryMb)

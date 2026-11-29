@@ -41,6 +41,14 @@
     <sys:Double x:Key="Size.Details.Row">28</sys:Double>
     <sys:Double x:Key="Size.List.Font">12</sys:Double>
     <sys:Double x:Key="Size.List.Row">24</sys:Double>
+    <!-- the cascade lists' row at 1 name line (CascadeNameLines = 1): a fixed row and a one-line name -->
+    <sys:Double x:Key="Size.List.RowFixed">24</sys:Double>
+    <Thickness x:Key="Size.List.RowPadding">4,0,2,0</Thickness>
+    <sys:Double x:Key="Size.List.NameLine">NaN</sys:Double>
+    <sys:Double x:Key="Size.List.NameBox">Infinity</sys:Double>
+    <TextWrapping x:Key="List.NameWrapping">NoWrap</TextWrapping>
+    <LineStackingStrategy x:Key="List.NameStacking">MaxHeight</LineStackingStrategy>
+    <VerticalAlignment x:Key="List.NameSlotAlign">Center</VerticalAlignment>
     <sys:Double x:Key="Size.Overlay.HeaderFont">11</sys:Double>
     <sys:Double x:Key="Size.Flyout.TitleFont">12.5</sys:Double>
     <sys:Double x:Key="Size.Flyout.TitleLine">17</sys:Double>

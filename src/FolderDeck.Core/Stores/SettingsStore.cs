@@ -179,6 +179,16 @@ public sealed class AppSettings
     public const int TextScaleStep = 10;
     public const int TextScaleDefault = 100;
 
+    /// <summary>
+    /// Range of <see cref="CascadeNameLines"/>. The maximum lets a 255-character (NTFS per-name limit)
+    /// full-width name show whole in a flyout at 100 %: the name column is about
+    /// 280 − 2×(10+1) − 6 row padding − 8 scroll bar − 22 icon − ~17 chevron ≈ 205 DIP, a full-width
+    /// character of the 12 DIP font is about 12 DIP wide → ~17 characters a line → 255 / 17 = 15.
+    /// </summary>
+    public const int CascadeNameLinesMin = 1;
+    public const int CascadeNameLinesMax = 15;
+    public const int CascadeNameLinesDefault = 1;
+
     public const int ThumbCacheMbDefault = 512;
     public const int ThumbCacheMbMax = 8192;
 
@@ -321,6 +331,13 @@ public sealed class AppSettings
     /// and the cascade lists, and the rows that hold it. Applied at startup and on OK in the settings.
     /// </summary>
     public int TextScale { get; set; } = TextScaleDefault;
+
+    /// <summary>
+    /// Most lines a name takes in the cascade lists (the card overlay and every flyout),
+    /// <see cref="CascadeNameLinesMin"/>–<see cref="CascadeNameLinesMax"/>. 1 keeps one line with 「…」;
+    /// more wraps a long name up to that many lines. Applied at startup and on OK in the settings.
+    /// </summary>
+    public int CascadeNameLines { get; set; } = CascadeNameLinesDefault;
 
     /// <summary>
     /// Sort mode per kind of tab, as earlier versions kept it: <see cref="TabRecent"/> / <see cref="TabFrequent"/> /
@@ -484,6 +501,8 @@ public sealed class AppSettings
     public static int ClampCardSize(int value) => Snap(value, CardSizeMin, CardSizeMax, CardSizeStep);
 
     public static int ClampTextScale(int value) => Snap(value, TextScaleMin, TextScaleMax, TextScaleStep);
+
+    public static int ClampCascadeNameLines(int value) => Math.Clamp(value, CascadeNameLinesMin, CascadeNameLinesMax);
 
     /// <summary>Pulls <paramref name="value"/> into min…max, onto the nearest step from min.</summary>
     private static int Snap(int value, int min, int max, int step)
@@ -783,6 +802,7 @@ public sealed class AppSettings
         DetailsExtraColumns = Layout.DetailsPropertyColumns.NormalizeShown(DetailsExtraColumns);
         Theme = AppThemes.ToSetting(AppThemes.FromSetting(Theme));
         TextScale = ClampTextScale(TextScale);
+        CascadeNameLines = ClampCascadeNameLines(CascadeNameLines);
         ItemMenu = ItemMenuStyles.ToSetting(ItemMenuStyles.FromSetting(ItemMenu));
         MessagePosition = MessagePlacements.ToSetting(MessagePlacements.FromSetting(MessagePosition));
         RecentLimit = Math.Clamp(RecentLimit, 10, 500);

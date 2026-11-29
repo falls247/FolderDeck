@@ -123,6 +123,19 @@
                     <TextBlock Text="サイドバー・カード・詳細表示・中身の一覧（オーバーレイ・フライアウト）の文字を大きくします（タブ・ツールバー・メニュー・プレビューは変わりません）。OK を押すと切り替わります。"
                                Style="{StaticResource Help}" Margin="0,6,0,0" />
 
+                    <TextBlock Text="中身の一覧" Style="{StaticResource Section}" />
+                    <Grid>
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="90" />
+                        </Grid.ColumnDefinitions>
+                        <TextBlock x:Name="NameLinesLabel" Text="名前の行数（1〜15）" VerticalAlignment="Center" />
+                        <TextBox x:Name="NameLinesBox" AutomationProperties.LabeledBy="{Binding ElementName=NameLinesLabel}" InputMethod.IsInputMethodEnabled="False" Grid.Column="1" Style="{StaticResource Input}" Text="{Binding CascadeNameLinesText, UpdateSourceTrigger=PropertyChanged}"
+                                 Margin="0,3" />
+                    </Grid>
+                    <TextBlock Text="オーバーレイ・フライアウトの長い名前を指定の行数まで折り返します（1 は 1 行で、入りきらない分は「…」）。OK を押すと切り替わります（開いていた一覧は閉じます）。"
+                               Style="{StaticResource Help}" Margin="0,6,0,0" />
+
                     <TextBlock Text="詳細表示" Style="{StaticResource Section}" />
                     <CheckBox Content="名前列に対してカスケードを表示する" IsChecked="{Binding DetailsCascadeOnNameColumn}" />
                     <TextBlock Text="オンにすると、フォルダの行の名前の列のどこに止まっても中身の一覧を出します（一覧は名前の列の右に出ます）。オフのときは、名前（アイコンと文字）の上に止まったときだけ、名前のすぐ右に出します。"
