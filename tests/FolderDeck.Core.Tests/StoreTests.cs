@@ -721,6 +721,7 @@ public class SettingsStoreTests
         Assert.Equal(200, s.CardSize);
         Assert.Equal(100, s.TextScale);
         Assert.Equal(1, s.CascadeNameLines);
+        Assert.Equal("medium", s.PreviewSize);
         Assert.True(s.ConfirmExecutables);
         Assert.True(s.IncludeWindowsRecent);
         Assert.False(s.ShowHidden);

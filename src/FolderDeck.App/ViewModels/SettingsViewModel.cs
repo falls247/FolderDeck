@@ -22,6 +22,11 @@ public sealed partial class SettingsViewModel : ObservableObject
     [ObservableProperty]
     private string _cascadeNameLinesText;
 
+    /// <summary>プレビューの大きさ (<see cref="AppSettings.PreviewSize"/>). The three switches below show and set it.</summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(IsPreviewSmall), nameof(IsPreviewMedium), nameof(IsPreviewLarge))]
+    private PreviewSize _previewSize;
+
     [ObservableProperty]
     private bool _showHidden;
 
@@ -160,6 +165,7 @@ public sealed partial class SettingsViewModel : ObservableObject
             .Select(i => new TextScaleChoice(this, AppSettings.TextScaleMin + (i * AppSettings.TextScaleStep)))
             .ToList();
         _cascadeNameLinesText = settings.CascadeNameLines.ToString(CultureInfo.InvariantCulture);
+        _previewSize = PreviewSizes.FromSetting(settings.PreviewSize);
         _showHidden = settings.ShowHidden;
         _showDotItems = settings.ShowDotItems;
         _confirmExecutables = settings.ConfirmExecutables;
@@ -205,6 +211,25 @@ public sealed partial class SettingsViewModel : ObservableObject
     {
         get => Theme == AppTheme.Dark;
         set => SelectTheme(value, AppTheme.Dark);
+    }
+
+    // Same as the theme: only "checked" counts.
+    public bool IsPreviewSmall
+    {
+        get => PreviewSize == PreviewSize.Small;
+        set => SelectPreviewSize(value, PreviewSize.Small);
+    }
+
+    public bool IsPreviewMedium
+    {
+        get => PreviewSize == PreviewSize.Medium;
+        set => SelectPreviewSize(value, PreviewSize.Medium);
+    }
+
+    public bool IsPreviewLarge
+    {
+        get => PreviewSize == PreviewSize.Large;
+        set => SelectPreviewSize(value, PreviewSize.Large);
     }
 
     // Same as the theme: only "checked" counts.
@@ -402,6 +427,14 @@ public sealed partial class SettingsViewModel : ObservableObject
         }
     }
 
+    private void SelectPreviewSize(bool selected, PreviewSize size)
+    {
+        if (selected)
+        {
+            PreviewSize = size;
+        }
+    }
+
     private void SelectItemMenu(bool selected, ItemMenuStyle style)
     {
         if (selected)
@@ -431,6 +464,7 @@ public sealed partial class SettingsViewModel : ObservableObject
         settings.Theme = AppThemes.ToSetting(Theme);
         settings.TextScale = TextScale;
         settings.CascadeNameLines = CascadeNameLines;
+        settings.PreviewSize = PreviewSizes.ToSetting(PreviewSize);
         settings.ShowHidden = ShowHidden;
         settings.ShowDotItems = ShowDotItems;
         settings.ConfirmExecutables = ConfirmExecutables;

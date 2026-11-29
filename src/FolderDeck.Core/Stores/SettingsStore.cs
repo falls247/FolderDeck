@@ -340,6 +340,12 @@ public sealed class AppSettings
     public int CascadeNameLines { get; set; } = CascadeNameLinesDefault;
 
     /// <summary>
+    /// プレビューの大きさ: <c>small</c>, <c>medium</c> (the size before the setting existed) or <c>large</c>
+    /// (<see cref="PreviewSizes"/>). Read when a preview opens, so a change applies from the next one.
+    /// </summary>
+    public string? PreviewSize { get; set; } = PreviewSizes.Medium;
+
+    /// <summary>
     /// Sort mode per kind of tab, as earlier versions kept it: <see cref="TabRecent"/> / <see cref="TabFrequent"/> /
     /// <see cref="TabFolder"/> → <c>manual</c>, <c>name_asc</c>, <c>name_desc</c>, <c>modified_asc</c>, <c>modified_desc</c>,
     /// <c>size_asc</c>, <c>size_desc</c>, <c>type_asc</c>, <c>type_desc</c>. Each tab keeps its own now
@@ -803,6 +809,7 @@ public sealed class AppSettings
         Theme = AppThemes.ToSetting(AppThemes.FromSetting(Theme));
         TextScale = ClampTextScale(TextScale);
         CascadeNameLines = ClampCascadeNameLines(CascadeNameLines);
+        PreviewSize = PreviewSizes.ToSetting(PreviewSizes.FromSetting(PreviewSize));
         ItemMenu = ItemMenuStyles.ToSetting(ItemMenuStyles.FromSetting(ItemMenu));
         MessagePosition = MessagePlacements.ToSetting(MessagePlacements.FromSetting(MessagePosition));
         RecentLimit = Math.Clamp(RecentLimit, 10, 500);

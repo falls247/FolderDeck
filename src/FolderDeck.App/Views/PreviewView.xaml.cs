@@ -4,6 +4,7 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Media;
+using FolderDeck.Core.Layout;
 using FolderDeck.Core.Listing;
 using FolderDeck.Core.Transfer;
 using FolderDeck.ViewModels;
@@ -16,13 +17,38 @@ public partial class PreviewView : UserControl
     /// <summary>Transparent margin around the visible card (room for the shadow), in DIP.</summary>
     public const double ShadowMargin = 16;
 
-    public const double CardWidth = 320;
-
-    /// <summary>Width available to the picture: card width − padding − border.</summary>
-    public const double ImageWidth = CardWidth - 20 - 2;
+    /// <summary>Card padding (10 each side) + border (1 each side), in DIP.</summary>
+    private const double CardChrome = 20 + 2;
 
     /// <summary>Sheet cells are cut (with "…") past this width.</summary>
     public const double CellMaxWidth = 90;
+
+    private PreviewSize _size = PreviewSize.Medium;
+
+    /// <summary>
+    /// The card's size (setting プレビューの大きさ), set once when the preview is made; the XAML holds the
+    /// Medium values. Sets the card width and the most height of the picture and the text / table area.
+    /// </summary>
+    public PreviewSize Size
+    {
+        get => _size;
+        set
+        {
+            _size = value;
+            Root.Width = CardWidth;
+            Picture.MaxHeight = BodyMaxHeight;
+            Document.MaxHeight = BodyMaxHeight;
+        }
+    }
+
+    /// <summary>Visible card width (DIP, without <see cref="ShadowMargin"/>).</summary>
+    public double CardWidth => PreviewSizes.CardWidth(_size);
+
+    /// <summary>Width available to the picture: card width − padding − border.</summary>
+    public double ImageWidth => CardWidth - CardChrome;
+
+    /// <summary>Most height of the picture / text / table area (DIP).</summary>
+    public double BodyMaxHeight => PreviewSizes.BodyMaxHeight(_size);
 
     public static readonly DependencyProperty IsOverflowingProperty =
         DependencyProperty.Register(nameof(IsOverflowing), typeof(bool), typeof(PreviewView), new PropertyMetadata(false));

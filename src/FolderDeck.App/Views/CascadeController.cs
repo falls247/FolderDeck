@@ -7,6 +7,7 @@ using System.Windows.Media.Animation;
 using System.Windows.Threading;
 using FolderDeck.Core.Infrastructure;
 using FolderDeck.Core.Input;
+using FolderDeck.Core.Layout;
 using FolderDeck.Core.Listing;
 using FolderDeck.Services;
 using FolderDeck.Shell;
@@ -1683,7 +1684,10 @@ public sealed class CascadeController
         var monitor = MonitorOf(rowRect);
 
         var model = new PreviewViewModel(row);
-        var view = new PreviewView { DataContext = model };
+
+        // プレビューの大きさ, read once per preview: a change applies from the next preview on.
+        var size = PreviewSizes.FromSetting(_services.Stores.Settings.Current.PreviewSize);
+        var view = new PreviewView { DataContext = model, Size = size };
         view.CardMaxHeight = Math.Max(120, (monitor.Work.Height / monitor.Scale) - WorkMargin);
         var popup = new Popup
         {
@@ -1755,7 +1759,7 @@ public sealed class CascadeController
 
         // Rough position first, exact position once the popup has a size (as in OpenFlyout).
         double scale = monitor.Scale;
-        double guessX = (preview.PreferLeft ? anchor.Left - ((PreviewView.CardWidth + PreviewView.ShadowMargin) * scale) : anchor.Right) / scale;
+        double guessX = (preview.PreferLeft ? anchor.Left - ((view.CardWidth + PreviewView.ShadowMargin) * scale) : anchor.Right) / scale;
         popup.HorizontalOffset = guessX;
         popup.VerticalOffset = (rowRect.Top / scale) - RowLead - PreviewView.ShadowMargin;
         OpenOn(popup, origin);
@@ -1775,7 +1779,7 @@ public sealed class CascadeController
             return;
         }
 
-        var placed = Place(preview.Popup, preview.View, preview.View.CardElement, PreviewView.CardWidth, PreviewView.ShadowMargin, preview.RowRect, preview.AnchorRect, preview.PreferLeft);
+        var placed = Place(preview.Popup, preview.View, preview.View.CardElement, preview.View.CardWidth, PreviewView.ShadowMargin, preview.RowRect, preview.AnchorRect, preview.PreferLeft);
         if (placed is not { } p)
         {
             return;
@@ -1801,7 +1805,8 @@ public sealed class CascadeController
     {
         var row = preview.Row;
         var kind = row.PreviewKind;
-        int pixels = ThumbnailService.Bucket(PreviewView.ImageWidth * dpiScale);
+        // Preview-only bucket: Small / Medium decode as the cards do (256 / 512), only Large goes past 512.
+        int pixels = PreviewSizes.PictureBucket(preview.View.Size, preview.View.ImageWidth * dpiScale);
         try
         {
             // Word / Excel / text: the text itself first. A document without text (or a "text"

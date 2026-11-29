@@ -136,6 +136,18 @@
                     <TextBlock Text="オーバーレイ・フライアウトの長い名前を指定の行数まで折り返します（1 は 1 行で、入りきらない分は「…」）。OK を押すと切り替わります（開いていた一覧は閉じます）。"
                                Style="{StaticResource Help}" Margin="0,6,0,0" />
 
+                    <TextBlock Text="プレビューの大きさ" Style="{StaticResource Section}" />
+                    <Border HorizontalAlignment="Left" CornerRadius="8" Padding="3" Background="{DynamicResource Brush.Surface2}"
+                            BorderBrush="{DynamicResource Brush.Border}" BorderThickness="1">
+                        <StackPanel Orientation="Horizontal">
+                            <RadioButton Style="{StaticResource Toggle.Choice}" GroupName="PreviewSize" Content="小" IsChecked="{Binding IsPreviewSmall}" MinWidth="56" />
+                            <RadioButton Style="{StaticResource Toggle.Choice}" GroupName="PreviewSize" Content="中（標準）" IsChecked="{Binding IsPreviewMedium}" Margin="3,0,0,0" />
+                            <RadioButton Style="{StaticResource Toggle.Choice}" GroupName="PreviewSize" Content="大" IsChecked="{Binding IsPreviewLarge}" MinWidth="56" Margin="3,0,0,0" />
+                        </StackPanel>
+                    </Border>
+                    <TextBlock Text="ファイルの行に止まると出るプレビューの幅と高さです（文字の大きさは変わりません）。次に出すプレビューから変わります。"
+                               Style="{StaticResource Help}" Margin="0,6,0,0" />
+
                     <TextBlock Text="詳細表示" Style="{StaticResource Section}" />
                     <CheckBox Content="名前列に対してカスケードを表示する" IsChecked="{Binding DetailsCascadeOnNameColumn}" />
                     <TextBlock Text="オンにすると、フォルダの行の名前の列のどこに止まっても中身の一覧を出します（一覧は名前の列の右に出ます）。オフのときは、名前（アイコンと文字）の上に止まったときだけ、名前のすぐ右に出します。"

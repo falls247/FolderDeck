@@ -8,8 +8,9 @@
       Preview of a file row, hosted in a Popup beside the list like a flyout: a picture (image,
       shell thumbnail, embedded cover), the first lines of a text file / Word document, or the
       first cells of a sheet. Same frame as FlyoutView; the outer margin is PreviewView.ShadowMargin.
+      Width 320 and MaxHeight 420 below are the Medium size; PreviewView.Size sets them per preview.
     -->
-    <Grid Margin="16" Width="320">
+    <Grid x:Name="Root" Margin="16" Width="320">
         <Border CornerRadius="10" Background="{StaticResource Flyout.Bg}">
             <Border.Effect>
                 <DropShadowEffect BlurRadius="22" ShadowDepth="6" Direction="270" Opacity="0.35" Color="Black" />
