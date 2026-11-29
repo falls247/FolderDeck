@@ -16,8 +16,6 @@ namespace FolderDeck.Shell;
 /// <summary>Thin wrappers over the CsWin32-generated shell, GDI and monitor APIs.</summary>
 internal static class ShellInterop
 {
-    private static readonly Guid IidShellItemImageFactory = typeof(IShellItemImageFactory).GUID;
-
     /// <summary>
     /// <c>IShellItemImageFactory::GetImage</c>. Returns null when the shell cannot produce an image
     /// (no thumbnail handler, path too long, missing file…). Must run on an STA thread.

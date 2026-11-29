@@ -102,8 +102,6 @@ public static class PreviewKinds
 
     public static bool IsSpreadsheet(string name) => SpreadsheetExtensions.Contains(Path.GetExtension(name));
 
-    public static bool IsText(string name) => TextExtensions.Contains(Path.GetExtension(name));
-
     /// <summary>A presentation, document or workbook: a zip package that may embed a thumbnail.</summary>
     public static bool IsOpenXml(string name) => IsPresentation(name) || IsWordDocument(name) || IsSpreadsheet(name);
 

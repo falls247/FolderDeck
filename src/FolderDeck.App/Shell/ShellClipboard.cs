@@ -53,7 +53,7 @@ public static class ShellClipboard
     /// <paramref name="owner"/> is the window that becomes the clipboard owner. The paths are shortened
     /// like a drag's (<see cref="FileDrag.DropList"/>). Waits at most 100 ms for another program to
     /// let go of the clipboard. On success <paramref name="sequence"/> is the clipboard's sequence
-    /// number after the write (see <see cref="ClearIfOwned"/>); on failure the clipboard holds either
+    /// number after the write; on failure the clipboard holds either
     /// its old content or nothing, never half of the new one.
     /// </summary>
     public static bool TryWrite(IReadOnlyList<string> paths, TransferKind kind, nint owner, out uint sequence)
@@ -188,44 +188,11 @@ public static class ShellClipboard
     }
 
     /// <summary>
-    /// Empties the clipboard if it still holds what <see cref="TryWrite"/> put there: the sequence
-    /// number is still <paramref name="sequence"/> and <paramref name="owner"/> is still the clipboard
-    /// owner. Used after the cut items were moved, so they cannot be pasted a second time. Does
-    /// nothing when another program (or the user) changed the clipboard in the meantime (UI thread).
-    /// </summary>
-    public static void ClearIfOwned(uint sequence, nint owner)
-    {
-        if (sequence == 0 || owner == 0 || PInvoke.GetClipboardSequenceNumber() != sequence)
-        {
-            return;
-        }
-
-        if (!Open(new HWND(owner), WriteOpenBudgetMs))
-        {
-            return;
-        }
-
-        try
-        {
-            // Checked again now that nobody else can change it. The owner check covers a change
-            // that slipped in between TryWrite's CloseClipboard and its reading of the number.
-            if (PInvoke.GetClipboardSequenceNumber() == sequence && (nint)PInvoke.GetClipboardOwner() == owner)
-            {
-                PInvoke.EmptyClipboard();
-            }
-        }
-        finally
-        {
-            PInvoke.CloseClipboard();
-        }
-    }
-
-    /// <summary>
     /// Empties the clipboard if its content has not changed since a read: the sequence number is
     /// still <paramref name="sequence"/> (from <see cref="ReadWithSequenceAsync"/>). For a cut made
     /// by another program (Explorer) whose items this app has moved: the list would otherwise stay
-    /// and a second paste, here or in Explorer, would try to move items that are gone. Unlike
-    /// <see cref="ClearIfOwned"/> the clipboard owner is not checked, since it is the other program.
+    /// and a second paste, here or in Explorer, would try to move items that are gone. The
+    /// clipboard owner is not checked, since it is the other program.
     /// <paramref name="owner"/> is the window that opens the clipboard (UI thread).
     /// </summary>
     public static void ClearIfUnchanged(uint sequence, nint owner)

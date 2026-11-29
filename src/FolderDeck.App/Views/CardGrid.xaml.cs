@@ -5,6 +5,7 @@ using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Threading;
 using CommunityToolkit.Mvvm.ComponentModel;
+using FolderDeck.Core.Input;
 using FolderDeck.Core.Layout;
 using FolderDeck.Core.Transfer;
 using FolderDeck.Shell;
@@ -623,22 +624,7 @@ public partial class CardGrid : UserControl, IItemsView
         double y = TranslatePoint(drag.Pointer, _scroll).Y;
         double height = _scroll.ActualHeight;
         double zone = Math.Min(AutoScrollZone, height / 4);
-        if (zone <= 0)
-        {
-            return 0;
-        }
-
-        if (y < zone)
-        {
-            return -AutoScrollMaxStep * Math.Clamp((zone - y) / zone, 0.15, 1);
-        }
-
-        if (y > height - zone)
-        {
-            return AutoScrollMaxStep * Math.Clamp((y - (height - zone)) / zone, 0.15, 1);
-        }
-
-        return 0;
+        return EdgeScroll.OutsideStep(y, height, inset: zone, ramp: zone, AutoScrollMaxStep);
     }
 
     private void AutoScrollStep()

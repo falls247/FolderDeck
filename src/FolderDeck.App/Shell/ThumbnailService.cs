@@ -125,8 +125,6 @@ public sealed class ThumbnailService : IDisposable
     /// <summary>Rounds a pixel width up to the 256 / 512 buckets (better cache hits).</summary>
     public static int Bucket(double pixels) => pixels <= 256 ? 256 : 512;
 
-    public bool TryGetCached(string key, out ThumbResult result) => _cache.TryGet(key, out result);
-
     /// <summary>Thumbnails in the memory cache (diagnostics).</summary>
     public int CachedCount => _cache.Count;
 

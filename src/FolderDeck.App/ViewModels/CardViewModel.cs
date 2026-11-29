@@ -163,8 +163,6 @@ public sealed partial class CardViewModel : ObservableObject
 
     public bool ShowWarning => IsDisabled;
 
-    public bool HasChildren => CountsLoaded && Listing is { IsOk: true } && (_folderCount + _fileCount) > 0;
-
     public bool CanRemove => IsTopLevel;
 
     public string RemoveToolTip => OwnerTab switch
@@ -368,8 +366,6 @@ public sealed partial class CardViewModel : ObservableObject
 
         return listing;
     }
-
-    public void SetKind(CardKind kind) => Kind = kind;
 
     private async Task LoadAsync(CancellationToken ct)
     {
