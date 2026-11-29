@@ -148,6 +148,11 @@
                     <TextBlock Text="ファイルの行に止まると出るプレビューの幅と高さです（文字の大きさは変わりません）。次に出すプレビューから変わります。"
                                Style="{StaticResource Help}" Margin="0,6,0,0" />
 
+                    <TextBlock Text="カード表示" Style="{StaticResource Section}" />
+                    <CheckBox Content="カード表示でクロップする" IsChecked="{Binding CropCardThumbnails}" />
+                    <TextBlock Text="オンにすると、画像のプレビューをカードの枠いっぱいに拡大し、はみ出した部分を切り取ります。オフのときは、画像の全体を枠の中に収めます（正方形のカードなら正方形の画像はどこも切り取られません）。OK を押すと切り替わります。"
+                               Style="{StaticResource Help}" Margin="20,0,0,0" />
+
                     <TextBlock Text="詳細表示" Style="{StaticResource Section}" />
                     <CheckBox Content="名前列に対してカスケードを表示する" IsChecked="{Binding DetailsCascadeOnNameColumn}" />
                     <TextBlock Text="オンにすると、フォルダの行の名前の列のどこに止まっても中身の一覧を出します（一覧は名前の列の右に出ます）。オフのときは、名前（アイコンと文字）の上に止まったときだけ、名前のすぐ右に出します。"

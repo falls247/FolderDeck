@@ -82,6 +82,7 @@
         <!-- transparent, not null: a press on the blank area clears the selection, a right click there offers 貼り付け -->
         <Grid x:Name="Host" Grid.Row="2" Background="Transparent">
             <views:CardGrid x:Name="Grid" CardShape="{Binding CardShape}"
+                            CropThumbnails="{Binding DataContext.CropCardThumbnails, RelativeSource={RelativeSource AncestorType={x:Type Window}}}"
                             CardSize="{Binding DataContext.CardSize, RelativeSource={RelativeSource AncestorType={x:Type Window}}}">
                 <views:CardGrid.Style>
                     <Style TargetType="{x:Type views:CardGrid}">

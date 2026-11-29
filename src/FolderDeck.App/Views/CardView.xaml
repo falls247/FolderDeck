@@ -65,10 +65,11 @@
                     <RowDefinition Height="Auto" />
                 </Grid.RowDefinitions>
 
-                <!-- Thumbnail: 3:4 (portrait) or 1:1 (square), height from CardGrid.Metrics.ThumbHeight -->
+                <!-- Thumbnail: 3:4 (portrait) or 1:1 (square), height from CardGrid.Metrics.ThumbHeight. ThumbImage fits
+                     inside or fills and is cut off by CardGrid.CropThumbnails (CardView.ApplyCrop). -->
                 <Grid x:Name="ThumbArea" Grid.Row="0" Background="{DynamicResource Brush.Surface3}" ClipToBounds="True">
-                    <Image x:Name="ThumbImage" Source="{Binding Thumbnail}" Stretch="UniformToFill"
-                           HorizontalAlignment="Center" VerticalAlignment="Top" Visibility="Collapsed"
+                    <Image x:Name="ThumbImage" Source="{Binding Thumbnail}" Stretch="Uniform"
+                           HorizontalAlignment="Center" VerticalAlignment="Center" Visibility="Collapsed"
                            RenderOptions.BitmapScalingMode="HighQuality" />
                     <Image x:Name="ShellImage" Source="{Binding Thumbnail}" Stretch="Uniform" Margin="18"
                            HorizontalAlignment="Center" VerticalAlignment="Center" Visibility="Collapsed"
