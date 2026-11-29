@@ -307,6 +307,7 @@ public partial class CardView : UserControl
         {
             case nameof(CardViewModel.Thumbnail):
             case nameof(CardViewModel.ThumbMode):
+            case nameof(CardViewModel.ThumbText):
                 UpdateThumb();
                 break;
             case nameof(CardViewModel.Kind):
@@ -348,7 +349,10 @@ public partial class CardView : UserControl
 
         ThumbImage.Visibility = mode == ThumbMode.Image ? Visibility.Visible : Visibility.Collapsed;
         ShellImage.Visibility = mode == ThumbMode.Shell ? Visibility.Visible : Visibility.Collapsed;
-        IconImage.Visibility = mode == ThumbMode.Icon ? Visibility.Visible : Visibility.Collapsed;
+        string? text = mode is ThumbMode.Image or ThumbMode.Shell ? null : vm?.ThumbText;
+        IconImage.Visibility = mode == ThumbMode.Icon && text is null ? Visibility.Visible : Visibility.Collapsed;
+        TextThumbText.Text = text ?? string.Empty; // set here, not bound: the view follows its VM only while loaded
+        TextThumb.Visibility = text is null ? Visibility.Collapsed : Visibility.Visible;
         WarnGlyph.Visibility = vm?.IsDisabled == true ? Visibility.Visible : Visibility.Collapsed;
     }
 

@@ -79,6 +79,13 @@
                            Height="{Binding Metrics.IconSize, RelativeSource={RelativeSource AncestorType={x:Type views:CardGrid}}}"
                            HorizontalAlignment="Center" VerticalAlignment="Center" Visibility="Collapsed"
                            RenderOptions.BitmapScalingMode="HighQuality" />
+                    <!-- A text file: its first lines (CardViewModel.ThumbText) instead of the icon, as on a sheet of paper. -->
+                    <Border x:Name="TextThumb" Background="{DynamicResource Brush.Surface}" BorderBrush="{DynamicResource Brush.Border}"
+                            BorderThickness="1" Margin="10,10,10,0" Padding="8,7,6,0" Visibility="Collapsed">
+                        <TextBlock x:Name="TextThumbText" FontFamily="{StaticResource Font.Mono}" FontSize="9"
+                                   Foreground="{DynamicResource Brush.Text}" TextWrapping="NoWrap" TextTrimming="None"
+                                   TextOptions.TextFormattingMode="Display" />
+                    </Border>
                     <TextBlock x:Name="WarnGlyph" Text="&#xE7BA;" FontFamily="{StaticResource Font.Icons}" FontSize="40"
                                Foreground="{DynamicResource Brush.Warn}" HorizontalAlignment="Center" VerticalAlignment="Center"
                                Visibility="Collapsed" />

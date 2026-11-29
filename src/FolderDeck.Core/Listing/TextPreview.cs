@@ -29,6 +29,22 @@ public sealed record TextExcerpt(IReadOnlyList<string> Lines, bool Truncated, st
     /// <see cref="Continuation"/> is that line's start, and the first line read from there replaces it.
     /// </summary>
     public bool LastLineContinues { get; init; }
+
+    /// <summary>
+    /// What a file card draws in its thumbnail area: up to <paramref name="maxLines"/> lines from the first
+    /// one with something on it (blank lines before it are skipped, those at the end dropped), joined by
+    /// line feeds. Null when the excerpt has nothing but blank lines: the card keeps its icon.
+    /// </summary>
+    public string? CardText(int maxLines)
+    {
+        var shown = Lines.SkipWhile(string.IsNullOrWhiteSpace).Take(Math.Max(0, maxLines)).ToList();
+        while (shown.Count > 0 && string.IsNullOrWhiteSpace(shown[^1]))
+        {
+            shown.RemoveAt(shown.Count - 1);
+        }
+
+        return shown.Count == 0 ? null : string.Join("\n", shown);
+    }
 }
 
 /// <summary>How the bytes of a text file are decoded (<see cref="TextPosition.Coding"/>).</summary>

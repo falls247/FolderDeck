@@ -1,5 +1,6 @@
 using System.IO;
 using FolderDeck.Core.Infrastructure;
+using FolderDeck.Core.Listing;
 using FolderDeck.Shell;
 using FolderDeck.ViewModels;
 
@@ -81,8 +82,8 @@ public sealed record AnchorFile(EntryRowViewModel Row, CardViewModel Card);
 
 /// <summary>
 /// A folder or previewable file of the shown tab as a cascade anchor: what the details list passes
-/// for a row, whose name is the element the list (or the preview) hangs beside. (A card needs none:
-/// its list is an overlay on the card itself.) Folders picked in the cascade navigate inside the
+/// for a row, whose name is the element the list (or the preview) hangs beside. A folder card needs none
+/// (its list is an overlay on the card itself); a file card is one for its preview (<see cref="ForCard"/>). Folders picked in the cascade navigate inside the
 /// tab, as from a card, except under a top-level card (<see cref="IsTopLevel"/>).
 /// </summary>
 public sealed class CardAnchor : ICascadeAnchor
@@ -142,6 +143,17 @@ public sealed class CardAnchor : ICascadeAnchor
             ? new CardAnchor(card, null, icons)
             : null;
     }
+
+    /// <summary>
+    /// The anchor of a file card (<see cref="MainWindow.CardMouseEnter"/>): only a file whose kind the app
+    /// previews itself (Office, text, PDF, zip), as its card shows an icon or a few lines at most. Pictures,
+    /// videos and files with a shell thumbnail show it on the card already, so resting on them opens nothing.
+    /// Null for folders (their overlay is on the card itself) and for anything else.
+    /// </summary>
+    public static CardAnchor? ForCard(CardViewModel card, IconCache icons) =>
+        card.IsFile && PreviewKinds.KindOf(card.Name) is not (PreviewKind.None or PreviewKind.Image)
+            ? For(card, icons)
+            : null;
 
     private EntryRowViewModel Row() =>
         // Files never navigate: ToItemRef gives them no target, so the location is a placeholder.

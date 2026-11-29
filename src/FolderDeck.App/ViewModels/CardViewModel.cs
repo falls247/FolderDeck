@@ -70,6 +70,13 @@ public sealed partial class CardViewModel : ObservableObject
     [ObservableProperty]
     private ThumbMode _thumbMode;
 
+    /// <summary>
+    /// The first lines of a text file (<see cref="PreviewKind.Text"/>) whose thumbnail is only its icon:
+    /// the card draws them in place of the icon. Null for every other card, and while not realized.
+    /// </summary>
+    [ObservableProperty]
+    private string? _thumbText;
+
     /// <summary>Pinned (📌 badge on every tab, kept in sync with pins.json).</summary>
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(RemoveToolTip))]
@@ -336,6 +343,7 @@ public sealed partial class CardViewModel : ObservableObject
         _cts = null;
         Thumbnail = null;
         ThumbMode = ThumbMode.None;
+        ThumbText = null;
         Listing = null;
     }
 
@@ -481,6 +489,33 @@ public sealed partial class CardViewModel : ObservableObject
         ct.ThrowIfCancellationRequested();
         Thumbnail = result.Image;
         ThumbMode = result.Mode;
+        if (result.Mode != ThumbMode.Image && result.Mode != ThumbMode.Shell && PreviewKinds.KindOf(Name) == PreviewKind.Text)
+        {
+            ThumbText = await ReadCardTextAsync(ct);
+        }
+    }
+
+    /// <summary>Lines the thumbnail area of a portrait card at the largest size can hold.</summary>
+    private const int CardTextLines = 40;
+
+    /// <summary>
+    /// The start of this text file for its card (<see cref="ThumbText"/>): a few KB only, on the thread pool,
+    /// given up after 5 s like a shell thumbnail (a stalled drive). An online-only file is not opened
+    /// (<see cref="TextPreview.Read"/> gives null), so the card keeps its icon and nothing is downloaded.
+    /// </summary>
+    private async Task<string?> ReadCardTextAsync(CancellationToken ct)
+    {
+        try
+        {
+            var excerpt = await Task.Run(() => TextPreview.Read(Path, CardTextLines, 8 * 1024, ct), ct)
+                .WaitAsync(TimeSpan.FromSeconds(5), ct);
+            ct.ThrowIfCancellationRequested();
+            return excerpt?.CardText(CardTextLines);
+        }
+        catch (TimeoutException)
+        {
+            return null;
+        }
     }
 
     private async Task<string?> FindCoverAsync(FolderListing listing, CancellationToken ct)

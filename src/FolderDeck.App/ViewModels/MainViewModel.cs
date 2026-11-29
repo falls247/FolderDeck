@@ -103,7 +103,7 @@ public sealed partial class MainViewModel : ObservableObject
     /// </summary>
     private bool _tabsRestored;
 
-    /// <summary>CardShape is being set to the shown tab's (tab switch, startup): not the user's choice, nothing is saved.</summary>
+    /// <summary>CardShape / CardSize is being set to the shown tab's (tab switch, startup): not the user's choice, nothing is saved.</summary>
     private bool _syncingView;
 
     /// <summary>
@@ -126,6 +126,10 @@ public sealed partial class MainViewModel : ObservableObject
     /// </summary>
     public PaneViewModel ActivePane => SelectedTab.ActivePane;
 
+    /// <summary>
+    /// The toolbar's slider: mirrors <see cref="PaneViewModel.CardSize"/> of <see cref="ActivePane"/>
+    /// (<see cref="MirrorPane"/>); kept while no tab is open: what a new tab starts with (card_size).
+    /// </summary>
     [ObservableProperty]
     private int _cardSize = AppSettings.CardSizeDefault;
 
@@ -336,6 +340,25 @@ public sealed partial class MainViewModel : ObservableObject
 
             SyncCardShape(pane.CardShape);
         }
+
+        if (CardSize != pane.CardSize)
+        {
+            SyncView(() => CardSize = pane.CardSize);
+        }
+    }
+
+    /// <summary>Runs <paramref name="set"/> (a copy of the shown tab's view) without saving it.</summary>
+    private void SyncView(Action set)
+    {
+        _syncingView = true;
+        try
+        {
+            set();
+        }
+        finally
+        {
+            _syncingView = false;
+        }
     }
 
     /// <summary>Sets <see cref="CardShape"/> to the shown tab's without saving it or dropping scroll positions.</summary>
@@ -353,8 +376,9 @@ public sealed partial class MainViewModel : ObservableObject
     }
 
     /// <summary>A tab restored from open_tabs comes back with its own view (Normalize filled older entries).</summary>
-    private static void RestoreViewState(PaneViewModel tab, OpenTabSetting entry) =>
-        tab.SetViewState(CardShapes.FromSetting(entry.CardShape), CardSortModes.FromSetting(entry.SortMode));
+    /// A registered pane saved before card sizes were kept per tab takes the size of the tab used last.
+    private void RestoreViewState(PaneViewModel tab, OpenTabSetting entry) =>
+        tab.SetViewState(CardShapes.FromSetting(entry.CardShape), CardSortModes.FromSetting(entry.SortMode), entry.CardSize ?? CardSize);
 
     /// <summary>
     /// A tab that joins the strip now (not restored) starts with the view of the tab used last: the shown
@@ -362,7 +386,7 @@ public sealed partial class MainViewModel : ObservableObject
     /// Call before the tab is shown. The three callers: OpenFolderTabAsync, OpenQuickTabAsync, NavigateAsync.
     /// </summary>
     private void InheritViewState(PaneViewModel tab) =>
-        tab.SetViewState(HasTab ? ActivePane.CardShape : CardShape, HasTab ? ActivePane.SortMode : _lastSortMode);
+        tab.SetViewState(HasTab ? ActivePane.CardShape : CardShape, HasTab ? ActivePane.SortMode : _lastSortMode, HasTab ? ActivePane.CardSize : CardSize);
 
     // ---- startup / shutdown -----------------------------------------------------------------
 
@@ -373,7 +397,7 @@ public sealed partial class MainViewModel : ObservableObject
     public async Task InitializeAsync()
     {
         var settings = Settings;
-        CardSize = settings.CardSize;
+        SyncView(() => CardSize = settings.CardSize); // the selected tab's follows below
         CropCardThumbnails = settings.CropCardThumbnails;
         SyncCardShape(CardShapes.FromSetting(settings.CardShape)); // the selected tab's follows below
         _lastSortMode = CardSortModes.FromSetting(settings.LastSortMode);
@@ -466,6 +490,7 @@ public sealed partial class MainViewModel : ObservableObject
             FileId = pane.Identity,
             CardShape = CardShapes.ToSetting(pane.CardShape),
             SortMode = CardSortModes.ToSetting(pane.SortMode),
+            CardSize = pane.CardSize,
         };
     }
 
@@ -483,6 +508,7 @@ public sealed partial class MainViewModel : ObservableObject
         RecordRegisteredPanes();
         string lastShape = CardShapes.ToSetting(HasTab ? ActivePane.CardShape : CardShape);
         string lastSort = CardSortModes.ToSetting(HasTab ? ActivePane.SortMode : _lastSortMode);
+        int lastSize = HasTab ? ActivePane.CardSize : CardSize;
         _services.Stores.Settings.Update(s =>
         {
             if (window is not null)
@@ -504,7 +530,7 @@ public sealed partial class MainViewModel : ObservableObject
             }
 
             s.SidebarWidth = SidebarWidth;
-            s.CardSize = CardSize;
+            s.CardSize = lastSize; // the tab used last: what a new tab starts with
         });
     }
 
@@ -789,7 +815,7 @@ public sealed partial class MainViewModel : ObservableObject
     /// history and scroll position. A class: a layout holds its panes by reference.
     /// </summary>
     private sealed record PaneSnapshot(
-        TabKind Kind, NavLocation Location, string? Identity, CardShape Shape, CardSortMode Sort,
+        TabKind Kind, NavLocation Location, string? Identity, CardShape Shape, CardSortMode Sort, int CardSize,
         IReadOnlyList<NavEntry> Back, IReadOnlyList<NavEntry> Forward, double ScrollOffset);
 
     private readonly ClosedTabStack<ClosedTab> _closedTabs = new();
@@ -813,7 +839,7 @@ public sealed partial class MainViewModel : ObservableObject
 
         double offset = IsVisible(tab) ? View?.GetScrollOffset(tab) ?? 0 : tab.SavedScrollOffset;
         _closedTabs.Push(
-            new ClosedTab(new PaneSnapshot(tab.Kind, tab.Location, tab.Identity, tab.CardShape, tab.SortMode, [.. tab.BackStack], [.. tab.ForwardStack], offset)),
+            new ClosedTab(new PaneSnapshot(tab.Kind, tab.Location, tab.Identity, tab.CardShape, tab.SortMode, tab.CardSize, [.. tab.BackStack], [.. tab.ForwardStack], offset)),
             index);
     }
 
@@ -876,7 +902,7 @@ public sealed partial class MainViewModel : ObservableObject
         var location = folderTab ? source.Location : new NavLocation(TabKind.Folder, source.Location.Root, source.Location.Rel);
         var tab = AddFolderTab(location, index + 1);
         var state = new PaneSnapshot(
-            TabKind.Folder, location, source.Identity, source.CardShape, source.SortMode,
+            TabKind.Folder, location, source.Identity, source.CardShape, source.SortMode, source.CardSize,
             folderTab ? [.. source.BackStack] : [], folderTab ? [.. source.ForwardStack] : [], offset);
         await ShowRestoredTabAsync(tab, [(tab.ActivePane, state)]);
     }
@@ -893,7 +919,7 @@ public sealed partial class MainViewModel : ObservableObject
         foreach (var (pane, state) in panes)
         {
             pane.SetIdentity(state.Location, state.Identity); // a folder renamed or moved meanwhile is followed on load
-            pane.SetViewState(state.Shape, state.Sort);
+            pane.SetViewState(state.Shape, state.Sort, state.CardSize);
             pane.BackStack.Clear();
             pane.BackStack.AddRange(state.Back);
             pane.ForwardStack.Clear();
@@ -1378,12 +1404,41 @@ public sealed partial class MainViewModel : ObservableObject
             return;
         }
 
+        if (_syncingView)
+        {
+            return; // the shown tab brought its own size: nothing to save
+        }
+
         View?.CloseCascade();
-        _services.Stores.Settings.Update(s => s.CardSize = clamped);
+        if (HasTab)
+        {
+            ActivePane.CardSize = clamped; // this tab only: the other tabs and panes keep theirs
+        }
+
+        SaveLocations(); // this tab's card_size in open_tabs, and card_size (the tab used last)
     }
 
-    public void StepCardSize(int direction) =>
-        CardSize = AppSettings.ClampCardSize(CardSize + (Math.Sign(direction) * AppSettings.CardSizeStep));
+    /// <summary>
+    /// Ctrl + wheel on the card grid of <paramref name="pane"/>: that pane's size, whether or not it is the
+    /// active one (the wheel does not make a pane active).
+    /// </summary>
+    public void StepCardSize(PaneViewModel? pane, int direction)
+    {
+        int step = Math.Sign(direction) * AppSettings.CardSizeStep;
+        if (pane is null || ReferenceEquals(pane, ActivePane) || pane.IsPlaceholder)
+        {
+            CardSize = AppSettings.ClampCardSize(CardSize + step);
+            return;
+        }
+
+        int size = AppSettings.ClampCardSize(pane.CardSize + step);
+        if (size != pane.CardSize)
+        {
+            View?.CloseCascade();
+            pane.CardSize = size;
+            SaveLocations();
+        }
+    }
 
     /// <summary>
     /// The user changed the view mode (toolbar, UI Automation): it is the shown tab's from now on, saved in

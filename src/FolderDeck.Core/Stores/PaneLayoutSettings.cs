@@ -333,6 +333,7 @@ public static class PaneLayoutSettings
                     FileId = blankRoot || string.IsNullOrWhiteSpace(tab.FileId) ? null : tab.FileId,
                     CardShape = tab.CardShape is null ? null : CardShapes.ToSetting(CardShapes.FromSetting(tab.CardShape)),
                     SortMode = tab.SortMode is null ? null : CardSortModes.ToSetting(CardSortModes.FromSetting(tab.SortMode)),
+                    CardSize = tab.CardSize is { } size ? AppSettings.ClampCardSize(size) : null,
                 },
             };
         });

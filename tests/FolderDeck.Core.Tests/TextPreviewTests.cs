@@ -27,6 +27,15 @@ public sealed class TextPreviewTests : IDisposable
     }
 
     [Fact]
+    public void CardText_skips_leading_and_trailing_blank_lines_and_keeps_at_most_the_limit()
+    {
+        var excerpt = new TextExcerpt(["", "  ", "@echo off", "", "set A=1", "echo %A%", "", ""], false, "UTF-8");
+        Assert.Equal("@echo off\n\nset A=1", excerpt.CardText(3));
+        Assert.Equal("@echo off\n\nset A=1\necho %A%", excerpt.CardText(40));
+        Assert.Null(new TextExcerpt(["", " \t"], false, "UTF-8").CardText(40)); // nothing to draw: the card keeps its icon
+    }
+
+    [Fact]
     public void Utf8_with_bom()
     {
         var excerpt = TextPreview.Read(Write("bom.txt", [0xEF, 0xBB, 0xBF, .. Encoding.UTF8.GetBytes("héllo\r\nworld\n")]));

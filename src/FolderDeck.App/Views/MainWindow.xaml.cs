@@ -1891,9 +1891,27 @@ public partial class MainWindow : Window, IMainView, ICardHost
     /// </summary>
     private IItemsView ActiveList => ActivePaneView.ActiveList;
 
-    public void CardMouseEnter(CardView card) => _cascade.CardMouseEnter(card);
+    /// <summary>
+    /// A folder card opens its overlay; a file card whose kind the app previews itself (Office, text, PDF, zip:
+    /// <see cref="CardAnchor.ForCard"/>) is an anchor like a file row of the details list, and resting on it
+    /// shows its preview beside the card. Pictures and the rest show what they are on the card already.
+    /// </summary>
+    public void CardMouseEnter(CardView card)
+    {
+        if (card.ViewModel is { } vm && CardAnchor.ForCard(vm, _vm.Services.Icons) is { } anchor)
+        {
+            _cascade.AnchorMouseEnter(card, card, anchor);
+            return;
+        }
 
-    public void CardMouseLeave(CardView card) => _cascade.CardMouseLeave(card);
+        _cascade.CardMouseEnter(card);
+    }
+
+    public void CardMouseLeave(CardView card)
+    {
+        _cascade.CardMouseLeave(card);
+        _cascade.AnchorMouseLeave(card); // a file card's preview (CardMouseEnter); nothing when it was not the anchor
+    }
 
     /// <summary>
     /// A row of the details list: the name cell (icon + name + 📌) is both what the pointer rests on
@@ -3593,7 +3611,7 @@ public partial class MainWindow : Window, IMainView, ICardHost
 
         // A list's scrolling only concerns what hangs on its own items.
         view.CardGrid.Scrolled += (_, _) => _cascade.CloseCardCascade();
-        view.CardGrid.CardSizeStepRequested += step => _vm.StepCardSize(step);
+        view.CardGrid.CardSizeStepRequested += step => _vm.StepCardSize(view.Pane, step); // the pane under the wheel, active or not
         view.DetailsList.Scrolled += (_, _) => _cascade.CloseCardCascade();
 
         // The press on a column title made the pane active (PaneView.ActivationRequested): its sort mode changes.
