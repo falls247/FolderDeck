@@ -50,6 +50,9 @@ public sealed partial class CardViewModel : ObservableObject
     private int _realized;
     private int _thumbPx;
     private int _iconPx;
+
+    /// <summary>カード内にプレビューを表示する, as the card grid said at <see cref="Realize"/> (<see cref="SetTextPreview"/> follows changes).</summary>
+    private bool _textPreview = true;
     private string? _coverPath;
     private bool _coverSearched;
     private ImageSource? _icon;
@@ -318,10 +321,11 @@ public sealed partial class CardViewModel : ObservableObject
     public ItemRef ToItemRef() => new(Path, IsFolderLike, Target, Context, this) { NewTab = IsTopLevel };
 
     /// <summary>The card became visible (or its container was recycled onto it).</summary>
-    public void Realize(int thumbPx, int iconPx)
+    public void Realize(int thumbPx, int iconPx, bool textPreview = true)
     {
         _thumbPx = thumbPx;
         _iconPx = iconPx;
+        _textPreview = textPreview;
         if (++_realized != 1)
         {
             return;
@@ -489,9 +493,52 @@ public sealed partial class CardViewModel : ObservableObject
         ct.ThrowIfCancellationRequested();
         Thumbnail = result.Image;
         ThumbMode = result.Mode;
-        if (result.Mode != ThumbMode.Image && result.Mode != ThumbMode.Shell && PreviewKinds.KindOf(Name) == PreviewKind.Text)
+        if (WantsText(result.Mode))
         {
             ThumbText = await ReadCardTextAsync(ct);
+        }
+    }
+
+    /// <summary>A text file whose thumbnail is only its icon, while カード内にプレビューを表示する is on.</summary>
+    private bool WantsText(ThumbMode mode) =>
+        _textPreview && mode != ThumbMode.Image && mode != ThumbMode.Shell && IsFile && PreviewKinds.KindOf(Name) == PreviewKind.Text;
+
+    /// <summary>
+    /// カード内にプレビューを表示する was switched (the settings' OK) while the card is realized: off drops
+    /// the lines at once, on reads them for a card that already has its thumbnail.
+    /// </summary>
+    public async void SetTextPreview(bool on)
+    {
+        if (_textPreview == on)
+        {
+            return;
+        }
+
+        _textPreview = on;
+        if (!on)
+        {
+            ThumbText = null;
+            return;
+        }
+
+        if (_realized == 0 || _cts is not { } cts || Thumbnail is null || ThumbText is not null || !WantsText(ThumbMode))
+        {
+            return; // not shown, or still loading: LoadFileAsync reads them at its end
+        }
+
+        try
+        {
+            string? text = await ReadCardTextAsync(cts.Token);
+            if (!cts.IsCancellationRequested)
+            {
+                ThumbText = text;
+            }
+        }
+        catch (OperationCanceledException)
+        {
+        }
+        catch (ObjectDisposedException)
+        {
         }
     }
 

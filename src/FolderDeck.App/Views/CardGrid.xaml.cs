@@ -78,6 +78,20 @@ public partial class CardGrid : UserControl, IItemsView
         nameof(CardShape), typeof(CardShape), typeof(CardGrid),
         new PropertyMetadata(CardShape.Portrait, (d, _) => ((CardGrid)d).Rebuild(force: false)));
 
+    public static readonly DependencyProperty ShowTextPreviewsProperty = DependencyProperty.Register(
+        nameof(ShowTextPreviews), typeof(bool), typeof(CardGrid),
+        new PropertyMetadata(true, (d, e) => ((CardGrid)d).ForEachCard(card => card.SetTextPreview((bool)e.NewValue))));
+
+    /// <summary>
+    /// カード内にプレビューを表示する: text files' cards show their first lines (true) or their icon. The cards
+    /// pass it to their VM when realized; a change reaches the realized ones at once.
+    /// </summary>
+    public bool ShowTextPreviews
+    {
+        get => (bool)GetValue(ShowTextPreviewsProperty);
+        set => SetValue(ShowTextPreviewsProperty, value);
+    }
+
     public static readonly DependencyProperty CropThumbnailsProperty = DependencyProperty.Register(
         nameof(CropThumbnails), typeof(bool), typeof(CardGrid),
         new PropertyMetadata(false, (d, _) => ((CardGrid)d).ApplyCrop()));
@@ -165,7 +179,10 @@ public partial class CardGrid : UserControl, IItemsView
     public GridMetrics Metrics { get; } = new();
 
     /// <summary>The cards already realized take the new crop at once (the recycled ones on their next bind).</summary>
-    private void ApplyCrop()
+    private void ApplyCrop() => ForEachCard(card => card.ApplyCrop(CropThumbnails));
+
+    /// <summary>Runs <paramref name="action"/> on every card view in the visual tree (the realized cards).</summary>
+    private void ForEachCard(Action<CardView> action)
     {
         var pending = new Stack<DependencyObject>();
         pending.Push(this);
@@ -174,7 +191,7 @@ public partial class CardGrid : UserControl, IItemsView
             var node = pending.Pop();
             if (node is CardView card)
             {
-                card.ApplyCrop(CropThumbnails);
+                action(card);
                 continue;
             }
 

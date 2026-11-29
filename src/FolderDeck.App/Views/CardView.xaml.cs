@@ -284,8 +284,11 @@ public partial class CardView : UserControl
         Unrealize();
         _grid ??= FindAncestor<CardGrid>(this);
         _realized = _vm;
-        _vm.Realize(_grid?.ThumbPixels ?? 256, _grid?.IconPixels ?? 96);
+        _vm.Realize(_grid?.ThumbPixels ?? 256, _grid?.IconPixels ?? 96, _grid?.ShowTextPreviews ?? true);
     }
+
+    /// <summary>カード内にプレビューを表示する changed (<see cref="CardGrid.ShowTextPreviews"/>).</summary>
+    public void SetTextPreview(bool on) => _realized?.SetTextPreview(on);
 
     private void Unrealize()
     {

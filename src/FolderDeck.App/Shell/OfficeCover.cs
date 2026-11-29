@@ -10,14 +10,18 @@ namespace FolderDeck.Shell;
 internal static class OfficeCover
 {
     /// <summary>The cover as a frozen 96-DPI bitmap, or null. Safe on any thread.</summary>
-    public static unsafe BitmapSource? Load(string path)
+    public static BitmapSource? Load(string path)
     {
         var bytes = OfficeThumbnail.ReadEmbedded(path);
-        if (bytes is null)
-        {
-            return null;
-        }
+        return bytes is null ? null : FromBytes(bytes);
+    }
 
+    /// <summary>
+    /// An encoded picture (JPEG, PNG, BMP…) as a frozen 96-DPI Bgr32 / Bgra32 bitmap, or null when it does not
+    /// decode. Also what <see cref="PdfThumbnail"/> turns its rendered page into. Safe on any thread.
+    /// </summary>
+    public static unsafe BitmapSource? FromBytes(byte[] bytes)
+    {
         try
         {
             using var stream = new MemoryStream(bytes, writable: false);

@@ -149,6 +149,9 @@
                                Style="{StaticResource Help}" Margin="0,6,0,0" />
 
                     <TextBlock Text="カード表示" Style="{StaticResource Section}" />
+                    <CheckBox Content="カード内にプレビューを表示する" IsChecked="{Binding ShowCardPreviews}" />
+                    <TextBlock Text="オンにすると、テキストのファイル（.txt・.bat・.json など）のカードに、アイコンの代わりに先頭の行を表示します。オフのときはアイコンだけを表示し、カードのためにファイルを読みません。OK を押すと切り替わります。"
+                               Style="{StaticResource Help}" Margin="20,0,0,8" />
                     <CheckBox Content="カード表示でクロップする" IsChecked="{Binding CropCardThumbnails}" />
                     <TextBlock Text="オンにすると、画像のプレビューをカードの枠いっぱいに拡大し、はみ出した部分を切り取ります。オフのときは、画像の全体を枠の中に収めます（正方形のカードなら正方形の画像はどこも切り取られません）。OK を押すと切り替わります。"
                                Style="{StaticResource Help}" Margin="20,0,0,0" />

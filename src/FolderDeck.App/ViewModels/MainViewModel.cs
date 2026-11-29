@@ -141,6 +141,13 @@ public sealed partial class MainViewModel : ObservableObject
     private bool _cropCardThumbnails;
 
     /// <summary>
+    /// カード内にプレビューを表示する (<see cref="AppSettings.ShowCardPreviews"/>): text files' cards show their
+    /// first lines. Read at startup and after the settings' OK.
+    /// </summary>
+    [ObservableProperty]
+    private bool _showCardPreviews = true;
+
+    /// <summary>
     /// How the shown tab shows its items (toolbar, right of the sort button): cards of one of two
     /// shapes, or the details list. Mirrors <see cref="PaneViewModel.CardShape"/> of <see cref="ActivePane"/>
     /// (<see cref="OnSelectedTabChanged"/>); kept while no tab is open: what a new tab starts with.
@@ -399,6 +406,7 @@ public sealed partial class MainViewModel : ObservableObject
         var settings = Settings;
         SyncView(() => CardSize = settings.CardSize); // the selected tab's follows below
         CropCardThumbnails = settings.CropCardThumbnails;
+        ShowCardPreviews = settings.ShowCardPreviews;
         SyncCardShape(CardShapes.FromSetting(settings.CardShape)); // the selected tab's follows below
         _lastSortMode = CardSortModes.FromSetting(settings.LastSortMode);
         SidebarWidth = settings.SidebarWidth;
@@ -4286,6 +4294,7 @@ public sealed partial class MainViewModel : ObservableObject
         _services.Stores.Settings.Update(vm.ApplyTo);
         var after = Settings;
         CropCardThumbnails = after.CropCardThumbnails;
+        ShowCardPreviews = after.ShowCardPreviews;
         if (before.Theme != after.Theme)
         {
             View?.ApplyTheme(AppThemes.FromSetting(after.Theme));

@@ -1477,6 +1477,25 @@ public class SettingsStoreTests
     }
 
     [Fact]
+    public void ShowCardPreviews_IsOnInAFileWithoutIt_AndOffRoundTrips()
+    {
+        using var tmp = new TempDir();
+        string file = tmp.Combine("settings.json");
+        File.WriteAllText(file, """{"version":3,"crop_card_thumbnails":true}""");
+        var store = new SettingsStore(file, FakeClock.Fixed());
+        store.Load();
+        Assert.True(store.Current.ShowCardPreviews); // a file written before the setting existed keeps the previews
+
+        store.Update(s => s.ShowCardPreviews = false);
+        store.Flush();
+        Assert.Contains("\"show_card_previews\": false", File.ReadAllText(file));
+
+        var reloaded = new SettingsStore(file, FakeClock.Fixed());
+        reloaded.Load();
+        Assert.False(reloaded.Current.ShowCardPreviews);
+    }
+
+    [Fact]
     public void OpenExplorerInNewTab_DefaultsOff_RoundTrips_AndIsCloned()
     {
         using var tmp = new TempDir();

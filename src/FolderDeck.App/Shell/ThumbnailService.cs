@@ -58,6 +58,9 @@ public sealed class ThumbnailService : IDisposable
 
     private static readonly TimeSpan CallTimeout = TimeSpan.FromSeconds(5);
 
+    /// <summary>A PDF page that is not drawn by then (a huge or stalled file) leaves the icon (<see cref="RenderPdfAsync"/>).</summary>
+    private static readonly TimeSpan PdfTimeout = TimeSpan.FromSeconds(15);
+
     /// <summary>
     /// Online-only pictures (OneDrive Files On-Demand…) larger than this are not downloaded for a
     /// thumbnail or a preview (<see cref="DownloadAsync"/>).
@@ -215,6 +218,13 @@ public sealed class ThumbnailService : IDisposable
 
         var (result, shellPending) = await ProduceAsync(path, source, sizePx, iconPx, downloaded: false, cancellationToken).ConfigureAwait(false);
         bool remember = false;
+        if (source == ThumbSource.File && result.Mode is not (ThumbMode.Image or ThumbMode.Shell)
+            && PreviewKinds.KindOf(path) == PreviewKind.Pdf
+            && await RenderPdfAsync(path, sizePx, cancellationToken).ConfigureAwait(false) is { } page)
+        {
+            result = new ThumbResult(page, ThumbMode.Image); // a portrait page: cropped from the top like a Word cover
+        }
+
         if (source == ThumbSource.File && result.Mode != ThumbMode.Image
             && PreviewKinds.KindOf(path) == PreviewKind.Image && FileContent.IsDownloadable(path))
         {
@@ -506,6 +516,57 @@ public sealed class ThumbnailService : IDisposable
         _pool.Dispose();
         _decoders.Dispose();
         _disk?.Dispose();
+    }
+
+    /// <summary>
+    /// The first page of a PDF the shell had no thumbnail for (<see cref="PdfThumbnail"/>), at the size of a picture
+    /// the card crops (shorter side <paramref name="sizePx"/> × 4/3, as <see cref="ShrinkPicture"/>), or null. Kept in
+    /// the disk cache: drawing a page takes far longer than decoding a photo. An online-only file is not opened
+    /// (it would download), but one drawn earlier still comes from the cache. Off the shell and decode workers:
+    /// the API is asynchronous and holds no STA.
+    /// </summary>
+    private async Task<BitmapSource?> RenderPdfAsync(string path, int sizePx, CancellationToken cancellationToken)
+    {
+        try
+        {
+            return await Task.Run(
+                async () =>
+                {
+                    var file = new FileInfo(path);
+                    if (!file.Exists)
+                    {
+                        return null;
+                    }
+
+                    string? key = _disk is null ? null : ThumbDiskCache.KeyOf(path, file.LastWriteTimeUtc, file.Length, sizePx);
+                    if (key is not null && _disk!.TryRead(key) is { } stored)
+                    {
+                        return stored;
+                    }
+
+                    if (FileContent.IsCloudOnly(path))
+                    {
+                        return null;
+                    }
+
+                    var page = await PdfThumbnail.RenderAsync(path, sizePx * 4 / 3, cancellationToken).ConfigureAwait(false);
+                    if (page is not null && key is not null)
+                    {
+                        _disk!.Save(key, page);
+                    }
+
+                    return page;
+                },
+                cancellationToken).WaitAsync(PdfTimeout, cancellationToken).ConfigureAwait(false);
+        }
+        catch (TimeoutException)
+        {
+            return null;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException or System.Security.SecurityException)
+        {
+            return null;
+        }
     }
 
     /// <summary>

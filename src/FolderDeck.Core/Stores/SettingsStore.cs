@@ -529,6 +529,12 @@ public sealed class AppSettings
     /// </summary>
     public bool CropCardThumbnails { get; set; }
 
+    /// <summary>
+    /// カード内にプレビューを表示する: a text file's card shows its first lines in its thumbnail area
+    /// (on, the default), or only its icon (off: nothing of the file is read for its card).
+    /// </summary>
+    public bool ShowCardPreviews { get; set; } = true;
+
     public static int ClampCardSize(int value) => Snap(value, CardSizeMin, CardSizeMax, CardSizeStep);
 
     public static int ClampTextScale(int value) => Snap(value, TextScaleMin, TextScaleMax, TextScaleStep);
