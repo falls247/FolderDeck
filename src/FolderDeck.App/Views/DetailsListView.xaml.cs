@@ -1,15 +1,11 @@
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
-using System.Windows.Documents;
 using System.Windows.Input;
 using System.Windows.Media;
-using System.Windows.Threading;
 using CommunityToolkit.Mvvm.ComponentModel;
-using FolderDeck.Core.Input;
 using FolderDeck.Core.Layout;
 using FolderDeck.Core.Ordering;
-using FolderDeck.Core.Transfer;
 using FolderDeck.ViewModels;
 
 namespace FolderDeck.Views;
@@ -73,17 +69,13 @@ public partial class DetailsListView : UserControl, IItemsView
     /// </summary>
     private const double HorizontalChrome = 12 + 2 + 10;
 
-    /// <summary>Height of the band at the top / bottom edge that scrolls while dragging, and the fastest step.</summary>
+    /// <summary>Height of the band at the top / bottom edge that scrolls while dragging, and the height of the drop line.</summary>
     private const double AutoScrollZone = 40;
-    private const double AutoScrollMaxStep = 24;
     private const double MarkerHeight = 3;
 
     // Segoe Fluent Icons: chevron up (ascending) and chevron down (descending).
     private const string AscendingGlyph = "\uE70E";
     private const string DescendingGlyph = "\uE70D";
-
-    /// <summary>Effect answered for a reorder drop: see <see cref="CardGrid"/>'s constant of the same name.</summary>
-    private const DragDropEffects ReorderEffect = DragDropEffects.Copy;
 
     public static readonly DependencyProperty ItemsProperty = DependencyProperty.Register(
         nameof(Items), typeof(IReadOnlyList<CardViewModel>), typeof(DetailsListView),
@@ -178,11 +170,10 @@ public partial class DetailsListView : UserControl, IItemsView
         HeaderMenuRequested?.Invoke(HeaderBar);
     }
 
-    private readonly DispatcherTimer _autoScrollTimer;
-    private ScrollViewer? _scroll;
-    private double? _pendingOffset;
+    private readonly ItemsViewScroll _scroller;
+    private readonly ReorderDragController _reorder;
+    private readonly MarqueeSlot _marquee = new();
     private VirtualizingStackPanel? _rowsPanel;
-    private ReorderDrag? _drag;
     private ColumnResize? _resize;
 
     public DetailsListView()
@@ -201,17 +192,15 @@ public partial class DetailsListView : UserControl, IItemsView
             }
             else
             {
-                _marquee?.End(); // switched to a card view
+                _marquee.End(); // switched to a card view
             }
         };
-        Loaded += (_, _) => AttachScroll();
-        _autoScrollTimer = new DispatcherTimer(DispatcherPriority.Normal) { Interval = TimeSpan.FromMilliseconds(30) };
-        _autoScrollTimer.Tick += (_, _) => AutoScrollStep();
-        DragEnter += OnReorderDragOver;
-        DragOver += OnReorderDragOver;
-        DragLeave += OnReorderDragLeave;
-        Drop += OnReorderDrop;
-        GiveFeedback += OnReorderGiveFeedback;
+        _scroller = new ItemsViewScroll(
+            RowsHost,
+            scrolled: () => Scrolled?.Invoke(this, EventArgs.Empty));
+        _reorder = new ReorderDragController(this, () => _scroller.Viewer, HitTestInsertion, MarkerHeight, AutoScrollZone);
+        _scroller.Changed += _reorder.Refresh; // rows moved under the pointer (auto-scroll)
+        Loaded += (_, _) => _scroller.Attach();
         UpdateSortMarks();
     }
 
@@ -251,9 +240,9 @@ public partial class DetailsListView : UserControl, IItemsView
 
     public DetailsMetrics Metrics { get; } = new();
 
-    public double VerticalOffset => _scroll?.VerticalOffset ?? 0;
+    public double VerticalOffset => _scroller.VerticalOffset;
 
-    public FrameworkElement? RealizedItemAt(MouseEventArgs e) => ItemsViewHitTest.Find(_scroll, RowsHost, e);
+    public FrameworkElement? RealizedItemAt(MouseEventArgs e) => ItemsViewHitTest.Find(_scroller.Viewer, RowsHost, e);
 
     /// <summary>One row per item: the item's index is the row the panel brings into view.</summary>
     public FrameworkElement? BringItemIntoView(CardViewModel item)
@@ -273,11 +262,11 @@ public partial class DetailsListView : UserControl, IItemsView
             }
         }
 
-        _rowsPanel ??= FindDescendant<VirtualizingStackPanel>(RowsHost);
+        _rowsPanel ??= VisualSearch.FindDescendant<VirtualizingStackPanel>(RowsHost);
         if (_rowsPanel is null && index >= 0)
         {
             RowsHost.UpdateLayout(); // the items panel exists after the first measure
-            _rowsPanel = FindDescendant<VirtualizingStackPanel>(RowsHost);
+            _rowsPanel = VisualSearch.FindDescendant<VirtualizingStackPanel>(RowsHost);
         }
 
         return ItemsViewReveal.Reveal(RowsHost, _rowsPanel, index, item);
@@ -290,107 +279,36 @@ public partial class DetailsListView : UserControl, IItemsView
     {
         get
         {
-            _rowsPanel ??= FindDescendant<VirtualizingStackPanel>(RowsHost);
-            return ItemsViewPaging.PageRows(_scroll, _rowsPanel, RowHeight);
+            _rowsPanel ??= VisualSearch.FindDescendant<VirtualizingStackPanel>(RowsHost);
+            return ItemsViewPaging.PageRows(_scroller.Viewer, _rowsPanel, RowHeight);
         }
     }
 
-    public void ScrollTo(double offset)
-    {
-        if (_scroll is null)
-        {
-            _pendingOffset = offset;
-            return;
-        }
-
-        if (offset <= 0)
-        {
-            _pendingOffset = null;
-            _scroll.ScrollToTop();
-            return;
-        }
-
-        // Rows may not be measured yet: apply after layout.
-        _pendingOffset = offset;
-        Dispatcher.BeginInvoke(DispatcherPriority.Loaded, () =>
-        {
-            if (_pendingOffset is { } o)
-            {
-                _pendingOffset = null;
-                _scroll?.ScrollToVerticalOffset(o);
-            }
-        });
-    }
-
-    private void AttachScroll()
-    {
-        if (_scroll is not null)
-        {
-            return;
-        }
-
-        RowsHost.ApplyTemplate();
-        _scroll = RowsHost.Template.FindName("PART_Scroll", RowsHost) as ScrollViewer;
-        if (_scroll is not null)
-        {
-            _scroll.ScrollChanged += (_, e) =>
-            {
-                if (ReferenceEquals(e.OriginalSource, _scroll) && e.VerticalChange != 0)
-                {
-                    Scrolled?.Invoke(this, EventArgs.Empty);
-                }
-
-                if (_drag is not null)
-                {
-                    UpdateDropTarget(); // rows moved under the pointer (auto-scroll)
-                }
-            };
-            if (_pendingOffset is { } o)
-            {
-                ScrollTo(o);
-            }
-        }
-    }
+    public void ScrollTo(double offset) => _scroller.ScrollTo(offset);
 
     private void OnItemsChanged()
     {
-        _marquee?.End(); // another list: the box's rows mean nothing any more
+        _marquee.End(); // another list: the box's rows mean nothing any more
         RowsHost.ItemsSource = Items;
         UpdateColumns(); // the × column is there only for removable rows
     }
 
     // ---- marquee (rubber-band) selection -------------------------------------------------------
 
-    private MarqueeSelector? _marquee;
-
-    public bool IsMarqueeRunning => _marquee is not null;
+    public bool IsMarqueeRunning => _marquee.IsRunning;
 
     public bool BeginMarquee(MouseButtonEventArgs e, MarqueeHandlers handlers)
     {
-        AttachScroll();
-        if (_marquee is not null || _drag is not null || _scroll is null || !IsVisible || Items is not { } items)
+        _scroller.Attach();
+        if (_reorder.IsRunning || _scroller.Viewer is not { } scroll || !IsVisible || Items is not { } items)
         {
             return false;
         }
 
-        var marquee = MarqueeSelector.TryStart(_scroll, RowsHost, items, MeasureMarquee, e, handlers);
-        if (marquee is null)
-        {
-            return false;
-        }
-
-        _marquee = marquee;
-        marquee.Finished += () =>
-        {
-            if (ReferenceEquals(_marquee, marquee))
-            {
-                _marquee = null;
-            }
-        };
-        return true;
+        return _marquee.Begin(scroll, RowsHost, items, MeasureMarquee, e, handlers);
     }
 
-    public void CancelMarquee() => _marquee?.Cancel();
+    public void CancelMarquee() => _marquee.Cancel();
 
     /// <summary>
     /// The rows now, from a realized row: one column whose cell is the whole row, the pitch is the
@@ -398,7 +316,7 @@ public partial class DetailsListView : UserControl, IItemsView
     /// </summary>
     private MarqueeLayout? MeasureMarquee()
     {
-        _rowsPanel ??= FindDescendant<VirtualizingStackPanel>(RowsHost);
+        _rowsPanel ??= VisualSearch.FindDescendant<VirtualizingStackPanel>(RowsHost);
         if (Items is not { Count: > 0 } items || _rowsPanel is not { } panel)
         {
             return null;
@@ -577,100 +495,8 @@ public partial class DetailsListView : UserControl, IItemsView
     /// between two rows shows where the row would land. The list is the drag source: the row's own
     /// container may be recycled while auto-scrolling.
     /// </summary>
-    public int? RunReorderDrag(CardViewModel card, Func<DependencyObject, DragDropEffects> doDragDrop)
-    {
-        if (_drag is not null || Items is not { Count: > 1 } items || !items.Contains(card))
-        {
-            return null;
-        }
-
-        var layer = AdornerLayer.GetAdornerLayer(this);
-        var marker = new DropLineAdorner(this, TryFindResource("Brush.Accent") as Brush ?? Brushes.DodgerBlue);
-        layer?.Add(marker);
-        var drag = new ReorderDrag(marker);
-        _drag = drag;
-        card.IsDragged = true;
-        try
-        {
-            doDragDrop(this);
-        }
-        finally
-        {
-            _drag = null;
-            _autoScrollTimer.Stop();
-            card.IsDragged = false;
-            layer?.Remove(marker);
-        }
-
-        return drag.DropIndex;
-    }
-
-    private void OnReorderDragOver(object sender, DragEventArgs e)
-    {
-        if (_drag is not { } drag || !e.Data.GetDataPresent(FileDrag.ReorderFormat))
-        {
-            return; // files from Explorer, or a row dragged inside a folder: the window handles them
-        }
-
-        e.Effects = ReorderEffect & e.AllowedEffects;
-        e.Handled = true;
-        drag.Pointer = e.GetPosition(this);
-        drag.Inside = true;
-        UpdateDropTarget();
-        UpdateAutoScroll();
-    }
-
-    private void OnReorderDragLeave(object sender, DragEventArgs e)
-    {
-        if (_drag is not { } drag || !e.Data.GetDataPresent(FileDrag.ReorderFormat))
-        {
-            return;
-        }
-
-        // Every leave counts as leaving; moving on to another element of the list raises DragEnter
-        // there right after, which marks the drag inside again (as in the card grid).
-        drag.Inside = false;
-        _autoScrollTimer.Stop();
-        UpdateDropTarget();
-    }
-
-    private void OnReorderDrop(object sender, DragEventArgs e)
-    {
-        if (_drag is not { } drag || !e.Data.GetDataPresent(FileDrag.ReorderFormat))
-        {
-            return;
-        }
-
-        e.Handled = true;
-        drag.Pointer = e.GetPosition(this);
-        drag.Inside = true;
-        UpdateDropTarget();
-        drag.DropIndex = drag.Target;
-        e.Effects = drag.DropIndex is null ? DragDropEffects.None : ReorderEffect & e.AllowedEffects;
-    }
-
-    /// <summary>Over the list a reorder drag shows a plain arrow (the line tells where the row lands), not the copy cursor.</summary>
-    private void OnReorderGiveFeedback(object sender, GiveFeedbackEventArgs e)
-    {
-        if (_drag is { Inside: true } && e.Effects != DragDropEffects.None)
-        {
-            e.UseDefaultCursors = false;
-            Mouse.SetCursor(Cursors.Arrow);
-            e.Handled = true;
-        }
-    }
-
-    private void UpdateDropTarget()
-    {
-        if (_drag is not { } drag)
-        {
-            return;
-        }
-
-        var hit = drag.Inside ? HitTestInsertion(drag.Pointer) : null;
-        drag.Target = hit?.Index;
-        drag.Marker.Show(hit?.Marker);
-    }
+    public int? RunReorderDrag(CardViewModel card, Func<DependencyObject, DragDropEffects> doDragDrop) =>
+        _reorder.Run(card, Items, doDragDrop);
 
     /// <summary>
     /// Where a drop at <paramref name="p"/> (list coordinates) inserts: at the row boundary nearest
@@ -681,7 +507,7 @@ public partial class DetailsListView : UserControl, IItemsView
     private (int Index, Rect Marker)? HitTestInsertion(Point p)
     {
         var items = Items;
-        _rowsPanel ??= FindDescendant<VirtualizingStackPanel>(RowsHost);
+        _rowsPanel ??= VisualSearch.FindDescendant<VirtualizingStackPanel>(RowsHost);
         if (items is null || items.Count == 0 || _rowsPanel is not { IsVisible: true } panel)
         {
             return null;
@@ -727,65 +553,6 @@ public partial class DetailsListView : UserControl, IItemsView
         return (index, new Rect(origin.X, lineY - (MarkerHeight / 2), panel.ActualWidth, MarkerHeight));
     }
 
-    private void UpdateAutoScroll()
-    {
-        if (AutoScrollStepSize() == 0)
-        {
-            _autoScrollTimer.Stop();
-        }
-        else if (!_autoScrollTimer.IsEnabled)
-        {
-            _autoScrollTimer.Start();
-        }
-    }
-
-    /// <summary>Pixels per tick near the top (negative) or bottom (positive) edge of the rows; faster closer to the edge.</summary>
-    private double AutoScrollStepSize()
-    {
-        if (_drag is not { Inside: true } drag || _scroll is null || _scroll.ScrollableHeight <= 0)
-        {
-            return 0;
-        }
-
-        double y = TranslatePoint(drag.Pointer, _scroll).Y;
-        double height = _scroll.ActualHeight;
-        double zone = Math.Min(AutoScrollZone, height / 4);
-        return EdgeScroll.OutsideStep(y, height, inset: zone, ramp: zone, AutoScrollMaxStep);
-    }
-
-    private void AutoScrollStep()
-    {
-        double step = AutoScrollStepSize();
-        if (step == 0 || _scroll is null)
-        {
-            _autoScrollTimer.Stop();
-            return;
-        }
-
-        _scroll.ScrollToVerticalOffset(Math.Clamp(_scroll.VerticalOffset + step, 0, _scroll.ScrollableHeight));
-    }
-
-    private static T? FindDescendant<T>(DependencyObject root)
-        where T : DependencyObject
-    {
-        int count = VisualTreeHelper.GetChildrenCount(root);
-        for (int i = 0; i < count; i++)
-        {
-            var child = VisualTreeHelper.GetChild(root, i);
-            if (child is T match)
-            {
-                return match;
-            }
-
-            if (FindDescendant<T>(child) is { } deeper)
-            {
-                return deeper;
-            }
-        }
-
-        return null;
-    }
-
     /// <summary>State of the running column resize.</summary>
     private sealed class ColumnResize(
         string key, double startWidth, double startX, double maxWidth, double storedWidth,
@@ -809,56 +576,5 @@ public partial class DetailsListView : UserControl, IItemsView
         /// through <see cref="DetailsColumns.Fit"/> like the stored ones, so the preview matches the result.
         /// </summary>
         public Dictionary<string, double> Widths { get; } = widths;
-    }
-
-    /// <summary>State of the running reorder drag.</summary>
-    private sealed class ReorderDrag(DropLineAdorner marker)
-    {
-        public DropLineAdorner Marker { get; } = marker;
-
-        /// <summary>Last pointer position in list coordinates.</summary>
-        public Point Pointer { get; set; }
-
-        public bool Inside { get; set; }
-
-        /// <summary>Insertion index under the pointer right now.</summary>
-        public int? Target { get; set; }
-
-        /// <summary>Set by the drop; null = cancelled.</summary>
-        public int? DropIndex { get; set; }
-    }
-
-    /// <summary>The accent line drawn between two rows where the dragged row would land.</summary>
-    private sealed class DropLineAdorner : Adorner
-    {
-        private readonly Brush _brush;
-        private Rect? _rect;
-
-        public DropLineAdorner(UIElement adorned, Brush brush)
-            : base(adorned)
-        {
-            _brush = brush;
-            IsHitTestVisible = false;
-            IsClipEnabled = true;
-        }
-
-        public void Show(Rect? rect)
-        {
-            if (rect == _rect)
-            {
-                return;
-            }
-
-            _rect = rect;
-            InvalidateVisual();
-        }
-
-        protected override void OnRender(DrawingContext drawingContext)
-        {
-            if (_rect is { } r)
-            {
-                drawingContext.DrawRoundedRectangle(_brush, null, r, MarkerHeight / 2, MarkerHeight / 2);
-            }
-        }
     }
 }

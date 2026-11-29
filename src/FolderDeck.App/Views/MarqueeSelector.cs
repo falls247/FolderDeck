@@ -61,7 +61,7 @@ internal sealed class MarqueeSelector
     {
         _scroll = scroll;
         _surface = surface;
-        _viewport = FindDescendant<ScrollContentPresenter>(scroll) ?? (FrameworkElement)scroll;
+        _viewport = VisualSearch.FindDescendant<ScrollContentPresenter>(scroll) ?? (FrameworkElement)scroll;
         _items = items;
         _measure = measure;
         _handlers = handlers;
@@ -293,27 +293,6 @@ internal sealed class MarqueeSelector
 
         Finished?.Invoke();
         _handlers.Ended(cancelled, _started);
-    }
-
-    private static T? FindDescendant<T>(DependencyObject node)
-        where T : DependencyObject
-    {
-        int count = VisualTreeHelper.GetChildrenCount(node);
-        for (int i = 0; i < count; i++)
-        {
-            var child = VisualTreeHelper.GetChild(node, i);
-            if (child is T found)
-            {
-                return found;
-            }
-
-            if (FindDescendant<T>(child) is { } deeper)
-            {
-                return deeper;
-            }
-        }
-
-        return null;
     }
 
     /// <summary>The box: a 1 px accent frame over a light tint of the accent, clipped to the viewport.</summary>
