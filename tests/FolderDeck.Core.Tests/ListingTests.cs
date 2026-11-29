@@ -645,14 +645,14 @@ public class ListingChangesTests
         FsEntry[] shown = [Dir("sub"), File("a.png"), File("b.txt")];
         var same = ListingChanges.Compare(shown, [Dir("sub"), File("a.png"), File("b.txt")]);
         Assert.True(same.IsEmpty);
-        Assert.Equal(3, same.Reusable.Count);
+        Assert.Empty(same.Reusable);
 
         // An online-only file downloaded for its thumbnail: only the cloud-state bits change.
         var hydrated = ListingChanges.Compare(
             shown,
             [Dir("sub"), File("a.png", attrs: FileAttributes.Offline | (FileAttributes)0x80000 | (FileAttributes)0x400000, reparse: true), File("b.txt")]);
         Assert.True(hydrated.IsEmpty);
-        Assert.Contains(@"E:\f\a.png", hydrated.Reusable);
+        Assert.Empty(hydrated.Reusable);
     }
 
     [Fact]

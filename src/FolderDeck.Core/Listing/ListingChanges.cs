@@ -4,7 +4,8 @@ namespace FolderDeck.Core.Listing;
 
 /// <summary>
 /// What changed between the listing a folder tab shows and a fresh one (auto refresh).
-/// <see cref="Reusable"/>: full paths whose entry is unchanged (their cards may be kept);
+/// <see cref="Reusable"/>: full paths whose entry is unchanged (their cards may be kept; empty
+/// when <see cref="IsEmpty"/>, since nothing is rebuilt then);
 /// <see cref="ChangedFolders"/>: subfolders whose own write time changed (their counts and cover
 /// are read again).
 /// </summary>
@@ -17,6 +18,9 @@ public sealed record ListingDelta(
 {
     /// <summary>Nothing was added, removed or changed: the list on screen stays as it is.</summary>
     public bool IsEmpty => Added == 0 && Removed == 0 && Changed == 0;
+
+    /// <summary>The two listings are the same: <see cref="Reusable"/> is not filled (nothing is rebuilt from it).</summary>
+    public static ListingDelta Unchanged { get; } = new(new HashSet<string>(), [], 0, 0, 0);
 }
 
 /// <summary>Compares two listings of one folder, from the entries only (no I/O).</summary>
@@ -58,13 +62,7 @@ public static class ListingChanges
 
             if (same)
             {
-                var all = new HashSet<string>(StringComparer.Ordinal);
-                foreach (var entry in fresh)
-                {
-                    all.Add(entry.FullPath);
-                }
-
-                return new ListingDelta(all, [], 0, 0, 0);
+                return ListingDelta.Unchanged; // nothing to rebuild: the caller keeps what it shows
             }
         }
 

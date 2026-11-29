@@ -112,6 +112,14 @@ public sealed class ThumbnailService : IDisposable
     private readonly ThumbDiskCache? _disk;
     private readonly LruCache<string, ThumbResult> _cache = new(512, 192L * 1024 * 1024, r => EstimateBytes(r.Image));
 
+    /// <summary>
+    /// Files shown with their extension's shared icon (<see cref="_extensionIcons"/>): kept apart so a
+    /// folder of hundreds of text files does not push the thumbnails out of <see cref="_cache"/>. The
+    /// entries only point at the shared images (no bytes counted); remembering them still spares the
+    /// shell's thumbnail attempt that comes before the extension lookup in <see cref="Produce"/>.
+    /// </summary>
+    private readonly LruCache<string, ThumbResult> _sharedIcons = new(4096, long.MaxValue, _ => 0);
+
     /// <param name="cacheDirectory">Folder of the picture thumbnail cache; null = no disk cache.</param>
     /// <param name="cacheMaxBytes">Upper limit of that folder; 0 or less = no disk cache.</param>
     public ThumbnailService(string? cacheDirectory = null, long cacheMaxBytes = 0)
@@ -159,7 +167,7 @@ public sealed class ThumbnailService : IDisposable
         bool urgent = false)
     {
         string key = KeyOf(path, modifiedUtc, length, sizePx, source);
-        if (_cache.TryGet(key, out var cached))
+        if (_cache.TryGet(key, out var cached) || _sharedIcons.TryGet(key, out cached))
         {
             return cached;
         }
@@ -174,7 +182,7 @@ public sealed class ThumbnailService : IDisposable
 
         if (result.Image is not null && (remember || !IsCloudOnlyIcon(path, source, result)))
         {
-            _cache.Set(key, result);
+            (IsSharedIcon(path, source, iconPx, result) ? _sharedIcons : _cache).Set(key, result);
         }
 
         return result;
@@ -410,6 +418,15 @@ public sealed class ThumbnailService : IDisposable
     }
 
     /// <summary>
+    /// A file's icon that is the very image held for its extension in <see cref="_extensionIcons"/>.
+    /// Other icons (a folder's, a file's own, or a timeout fallback's fresh copy) are counted in <see cref="_cache"/>.
+    /// </summary>
+    private bool IsSharedIcon(string path, ThumbSource source, int iconPx, ThumbResult result) =>
+        source == ThumbSource.File && result.Mode == ThumbMode.Icon
+        && _extensionIcons.TryGetValue(PathTools.ExtensionOf(path) + "|" + iconPx, out var shared)
+        && ReferenceEquals(shared, result.Image);
+
+    /// <summary>
     /// An icon for an online-only Office file or picture (OneDrive Files On-Demand): its picture was
     /// not read (an Office file's embedded cover on purpose; a picture too large, or its download
     /// failed or was stopped), so don't remember the icon — once the file is here (same time stamp and
@@ -439,6 +456,7 @@ public sealed class ThumbnailService : IDisposable
     public void Clear()
     {
         _cache.Clear();
+        _sharedIcons.Clear();
         _failedDownloads.Clear(); // F5 / settings: try the failed downloads again
     }
 
@@ -571,7 +589,8 @@ public sealed class ThumbnailService : IDisposable
 
                 if (perExtension)
                 {
-                    _extensionIcons.TryAdd(iconKey, icon);
+                    // A racing worker's copy loses: share the one already held.
+                    return new ThumbResult(_extensionIcons.GetOrAdd(iconKey, icon), ThumbMode.Icon);
                 }
 
                 return new ThumbResult(icon, ThumbMode.Icon);

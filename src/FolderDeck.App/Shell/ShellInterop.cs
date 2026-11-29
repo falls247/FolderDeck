@@ -1,3 +1,4 @@
+using System.Buffers;
 using System.Runtime.InteropServices;
 using System.Windows;
 using System.Windows.Interop;
@@ -83,36 +84,28 @@ internal static class ShellInterop
     {
         BITMAP bm = default;
         int got = PInvoke.GetObject(new HGDIOBJ(hbm.Value), sizeof(BITMAP), &bm);
-        if (got >= sizeof(BITMAP) && bm.bmBitsPixel == 32 && bm.bmWidth > 0 && bm.bmHeight != 0
-            && ReadTopDown32(hbm, bm.bmWidth, Math.Abs(bm.bmHeight)) is { } pixels)
+        if (got >= sizeof(BITMAP) && bm.bmBitsPixel == 32 && bm.bmWidth > 0 && bm.bmHeight != 0)
         {
             int width = bm.bmWidth;
             int height = Math.Abs(bm.bmHeight);
             int stride = width * 4;
+            int size = stride * height;
 
-            // All-zero alpha = a bitmap without alpha; all-255 = opaque. Shell bitmaps are usually
-            // premultiplied, but some (folder thumbnails) carry straight alpha: a color channel above
-            // its alpha gives that away, and those must be shown as Bgra32 or they turn white.
-            bool anyAlpha = false;
-            bool anyTransparent = false;
-            bool straight = false;
-            for (int i = 0; i + 3 < pixels.Length; i += 4)
+            // Pooled: a thumbnail is 2-4 MB and BitmapSource.Create copies the pixels, so the buffer
+            // goes back once the bitmap exists (as in ImageDecoder.ToMemory). The rented array may be
+            // longer than size: everything below reads only the first size bytes.
+            byte[] pixels = ArrayPool<byte>.Shared.Rent(size);
+            try
             {
-                byte a = pixels[i + 3];
-                anyAlpha |= a != 0;
-                anyTransparent |= a != 255;
-                if (!straight && (pixels[i] > a || pixels[i + 1] > a || pixels[i + 2] > a))
+                if (ReadTopDown32(hbm, width, height, pixels))
                 {
-                    straight = true;
+                    return FromTopDown32(pixels, width, height, stride, size);
                 }
             }
-
-            var format = !(anyAlpha && anyTransparent)
-                ? PixelFormats.Bgr32
-                : straight ? PixelFormats.Bgra32 : PixelFormats.Pbgra32;
-            var bitmap = BitmapSource.Create(width, height, 96, 96, format, null, pixels, stride);
-            bitmap.Freeze();
-            return bitmap;
+            finally
+            {
+                ArrayPool<byte>.Shared.Return(pixels);
+            }
         }
 
         try
@@ -127,8 +120,39 @@ internal static class ShellInterop
         }
     }
 
-    /// <summary>The bitmap's pixels as top-down 32-bpp BGRA rows (stride = width × 4), or null.</summary>
-    private static unsafe byte[]? ReadTopDown32(HBITMAP hbm, int width, int height)
+    /// <summary>A frozen bitmap from the first <paramref name="size"/> bytes of <paramref name="pixels"/> (top-down 32-bpp rows).</summary>
+    private static unsafe BitmapSource FromTopDown32(byte[] pixels, int width, int height, int stride, int size)
+    {
+        // All-zero alpha = a bitmap without alpha; all-255 = opaque. Shell bitmaps are usually
+        // premultiplied, but some (folder thumbnails) carry straight alpha: a color channel above
+        // its alpha gives that away, and those must be shown as Bgra32 or they turn white.
+        bool anyAlpha = false;
+        bool anyTransparent = false;
+        bool straight = false;
+        for (int i = 0; i + 3 < size; i += 4)
+        {
+            byte a = pixels[i + 3];
+            anyAlpha |= a != 0;
+            anyTransparent |= a != 255;
+            if (!straight && (pixels[i] > a || pixels[i + 1] > a || pixels[i + 2] > a))
+            {
+                straight = true;
+            }
+        }
+
+        var format = !(anyAlpha && anyTransparent)
+            ? PixelFormats.Bgr32
+            : straight ? PixelFormats.Bgra32 : PixelFormats.Pbgra32;
+        fixed (byte* data = pixels)
+        {
+            var bitmap = BitmapSource.Create(width, height, 96, 96, format, null, (IntPtr)data, size, stride);
+            bitmap.Freeze();
+            return bitmap;
+        }
+    }
+
+    /// <summary>Reads the bitmap's pixels into <paramref name="pixels"/> as top-down 32-bpp BGRA rows (stride = width × 4); false on failure.</summary>
+    private static unsafe bool ReadTopDown32(HBITMAP hbm, int width, int height, byte[] pixels)
     {
         var info = default(BITMAPINFO);
         info.bmiHeader.biSize = (uint)sizeof(BITMAPINFOHEADER);
@@ -138,11 +162,10 @@ internal static class ShellInterop
         info.bmiHeader.biBitCount = 32;
         info.bmiHeader.biCompression = 0; // BI_RGB
 
-        var pixels = new byte[width * 4 * height];
         var dc = PInvoke.CreateCompatibleDC(HDC.Null);
         if (dc.IsNull)
         {
-            return null;
+            return false;
         }
 
         try
@@ -150,7 +173,7 @@ internal static class ShellInterop
             fixed (byte* dst = pixels)
             {
                 int lines = PInvoke.GetDIBits(dc, hbm, 0, (uint)height, dst, &info, DIB_USAGE.DIB_RGB_COLORS);
-                return lines == height ? pixels : null;
+                return lines == height;
             }
         }
         finally

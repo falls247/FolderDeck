@@ -1,3 +1,5 @@
+using System.Buffers;
+using System.Windows;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using FolderDeck.Core.Listing;
@@ -8,7 +10,7 @@ namespace FolderDeck.Shell;
 internal static class OfficeCover
 {
     /// <summary>The cover as a frozen 96-DPI bitmap, or null. Safe on any thread.</summary>
-    public static BitmapSource? Load(string path)
+    public static unsafe BitmapSource? Load(string path)
     {
         var bytes = OfficeThumbnail.ReadEmbedded(path);
         if (bytes is null)
@@ -35,11 +37,25 @@ internal static class OfficeCover
             int width = frame.PixelWidth;
             int height = frame.PixelHeight;
             int stride = width * 4;
-            var pixels = new byte[stride * height];
-            frame.CopyPixels(pixels, stride, 0);
-            var bitmap = BitmapSource.Create(width, height, 96, 96, frame.Format, null, pixels, stride);
-            bitmap.Freeze();
-            return bitmap;
+            int size = stride * height;
+
+            // Pooled as in ImageDecoder.ToMemory: Create copies the pixels, and the rented array may
+            // be longer than size, so the length is passed explicitly.
+            byte[] pixels = ArrayPool<byte>.Shared.Rent(size);
+            try
+            {
+                frame.CopyPixels(new Int32Rect(0, 0, width, height), pixels, stride, 0);
+                fixed (byte* data = pixels)
+                {
+                    var bitmap = BitmapSource.Create(width, height, 96, 96, frame.Format, null, (IntPtr)data, size, stride);
+                    bitmap.Freeze();
+                    return bitmap;
+                }
+            }
+            finally
+            {
+                ArrayPool<byte>.Shared.Return(pixels);
+            }
         }
         catch (Exception ex) when (ex is NotSupportedException or FileFormatException or InvalidOperationException or ArgumentException or OverflowException or System.Runtime.InteropServices.COMException)
         {

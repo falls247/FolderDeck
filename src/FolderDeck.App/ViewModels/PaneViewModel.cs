@@ -578,8 +578,9 @@ public sealed partial class PaneViewModel : ObservableObject
     /// <summary>The card of one entry of the shown folder.</summary>
     private CardViewModel NewEntryCard(in FsEntry e, PathSet pins)
     {
-        var target = Location with { Rel = PathTools.JoinRel(Location.Rel, e.Name) };
-        var card = new CardViewModel(_services, e.FullPath, e.IsDirectory ? CardKind.Folder : CardKind.File, e.IsDirectory ? target : null, ItemContext.InnerCard)
+        // The target only for a folder; the name as listed (the same string the shown listing holds).
+        var target = e.IsDirectory ? Location with { Rel = PathTools.JoinRel(Location.Rel, e.Name) } : null;
+        var card = new CardViewModel(_services, e.FullPath, e.IsDirectory ? CardKind.Folder : CardKind.File, target, ItemContext.InnerCard, e.Name)
         {
             OwnerTab = Kind,
             IsPinned = pins.Contains(e.FullPath),
@@ -616,12 +617,15 @@ public sealed partial class PaneViewModel : ObservableObject
         }
 
         var delta = ListingChanges.Compare(shown.Entries, fresh.Entries);
-        _shownListing = fresh;
         LastListedAt = listedAt;
         if (delta.IsEmpty)
         {
+            // The shown listing stays: the cards hold its strings, and the fresh copy differs at
+            // most in attributes, which neither the next compare nor the path readers look at.
             return false;
         }
+
+        _shownListing = fresh;
 
         foreach (string folder in delta.ChangedFolders)
         {
@@ -925,7 +929,7 @@ public sealed partial class PaneViewModel : ObservableObject
         {
             string rel = Path.GetRelativePath(root, e.FullPath);
             var card = new CardViewModel(_services, e.FullPath, e.IsDirectory ? CardKind.Folder : CardKind.File,
-                e.IsDirectory ? location with { Rel = PathTools.JoinRel(location.Rel, rel) } : null, ItemContext.InnerCard)
+                e.IsDirectory ? location with { Rel = PathTools.JoinRel(location.Rel, rel) } : null, ItemContext.InnerCard, e.Name)
             {
                 OwnerTab = Kind,
                 IsPinned = pins.Contains(e.FullPath),
