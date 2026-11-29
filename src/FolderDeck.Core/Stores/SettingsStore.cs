@@ -329,6 +329,20 @@ public sealed class AppSettings
     public Dictionary<string, double>? DetailsColumns { get; set; }
 
     /// <summary>
+    /// The column of the details list the user widened last (a <see cref="Layout.DetailsColumns"/> key), or null:
+    /// when the list is too narrow for the stored widths, it keeps its width and the columns right of it give way
+    /// first (<see cref="Layout.DetailsColumns.Arrange"/>). An unknown key loads as null.
+    /// </summary>
+    public string? DetailsWidenedColumn { get; set; }
+
+    /// <summary>
+    /// The order of the columns of the details list after 名前 (keys of <see cref="Layout.DetailsColumns.DefaultOrder"/>,
+    /// hidden extra columns included), changed by dragging a title. Every movable key once after loading
+    /// (<see cref="Layout.DetailsColumns.NormalizeOrder"/>: a missing one goes to its default place at the end).
+    /// </summary>
+    public List<string>? DetailsColumnOrder { get; set; }
+
+    /// <summary>
     /// The extra columns shown in the details view (ids of <see cref="Layout.DetailsPropertyColumns"/>,
     /// chosen with the header's right-click menu). Empty by default: only the four base columns.
     /// </summary>
@@ -836,6 +850,8 @@ public sealed class AppSettings
         CardSize = ClampCardSize(CardSize);
         CardShape = CardShapes.ToSetting(CardShapes.FromSetting(CardShape));
         DetailsColumns = Layout.DetailsColumns.Normalize(DetailsColumns);
+        DetailsWidenedColumn = Layout.DetailsColumns.NormalizeKey(DetailsWidenedColumn);
+        DetailsColumnOrder = Layout.DetailsColumns.NormalizeOrder(DetailsColumnOrder);
         DetailsExtraColumns = Layout.DetailsPropertyColumns.NormalizeShown(DetailsExtraColumns);
         Theme = AppThemes.ToSetting(AppThemes.FromSetting(Theme));
         TextScale = ClampTextScale(TextScale);
@@ -889,6 +905,7 @@ public sealed class AppSettings
         copy.SidebarCollapsedSections = SidebarCollapsedSections?.ToList();
         copy.DetailsColumns = DetailsColumns is null ? null : new Dictionary<string, double>(DetailsColumns);
         copy.DetailsExtraColumns = DetailsExtraColumns?.ToList();
+        copy.DetailsColumnOrder = DetailsColumnOrder?.ToList();
         copy.SortModes = SortModes is null ? null : new Dictionary<string, string>(SortModes);
         copy.FilterModes = FilterModes is null ? null : new Dictionary<string, string>(FilterModes);
         return copy;

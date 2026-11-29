@@ -146,12 +146,13 @@ public sealed class CardAnchor : ICascadeAnchor
 
     /// <summary>
     /// The anchor of a file card (<see cref="MainWindow.CardMouseEnter"/>): only a file whose kind the app
-    /// previews itself (Office, text, PDF, zip), as its card shows an icon or a few lines at most. Pictures,
-    /// videos and files with a shell thumbnail show it on the card already, so resting on them opens nothing.
+    /// previews itself (Office, text, PDF, zip, pictures): the card shows an icon, a few lines or a small
+    /// thumbnail at most. Videos and other files that only have a shell thumbnail show it on the card already,
+    /// so resting on them opens nothing.
     /// Null for folders (their overlay is on the card itself) and for anything else.
     /// </summary>
     public static CardAnchor? ForCard(CardViewModel card, IconCache icons) =>
-        card.IsFile && PreviewKinds.KindOf(card.Name) is not (PreviewKind.None or PreviewKind.Image)
+        card.IsFile && PreviewKinds.KindOf(card.Name) is not PreviewKind.None
             ? For(card, icons)
             : null;
 

@@ -36,7 +36,12 @@ public interface IMainView
     /// <summary>Scrolls <paramref name="pane"/>'s view while it is on screen (once it is laid out); nothing otherwise.</summary>
     void ScrollTo(PaneViewModel pane, double offset);
 
-    bool Confirm(string title, string body, string? path, string primaryText, bool danger);
+    /// <summary>
+    /// Asks before an action: true when <paramref name="primaryText"/> was chosen. <paramref name="danger"/> draws it red and,
+    /// unless <paramref name="focusPrimary"/>, focuses キャンセル (Enter alone does not confirm); <paramref name="focusPrimary"/>
+    /// focuses the action instead (Enter confirms), for one that can be undone (ごみ箱に移動).
+    /// </summary>
+    bool Confirm(string title, string body, string? path, string primaryText, bool danger, bool focusPrimary = false);
 
     /// <summary>Asks for a name (a 登録ペイン's): the trimmed text, or null when cancelled.</summary>
     string? AskName(string title, string body, string initial);
@@ -163,6 +168,20 @@ public sealed partial class MainViewModel : ObservableObject
     private IReadOnlyDictionary<string, double> _detailsColumns = DetailsColumnRules.Defaults;
 
     /// <summary>
+    /// The column of the details list widened last (<c>details_widened_column</c>, a <c>DetailsColumns</c> key, or null):
+    /// it keeps its width in a narrow list, the columns right of it give way. Set by <see cref="SetDetailsColumnWidth"/>.
+    /// </summary>
+    [ObservableProperty]
+    private string? _detailsWidenedColumn;
+
+    /// <summary>
+    /// The order of the columns of the details list after 名前 (<c>details_column_order</c>: every movable key once).
+    /// Replaced, never changed in place, by <see cref="MoveDetailsColumn"/>.
+    /// </summary>
+    [ObservableProperty]
+    private IReadOnlyList<string> _detailsColumnOrder = DetailsColumnRules.DefaultOrder;
+
+    /// <summary>
     /// The extra columns shown in the details list (<c>details_extra_columns</c>, ids of
     /// <see cref="DetailsPropertyColumns"/>), chosen in the header's menu. Replaced by <see cref="SetDetailsColumnShown"/>.
     /// </summary>
@@ -188,6 +207,8 @@ public sealed partial class MainViewModel : ObservableObject
         _sidebarWidth = settings.SidebarWidth;
         _isSidebarCollapsed = settings.SidebarCollapsed;
         _detailsColumns = DetailsColumnRules.Normalize(settings.DetailsColumns);
+        _detailsWidenedColumn = DetailsColumnRules.NormalizeKey(settings.DetailsWidenedColumn);
+        _detailsColumnOrder = DetailsColumnRules.NormalizeOrder(settings.DetailsColumnOrder);
         _detailsExtraColumns = DetailsPropertyColumns.NormalizeShown(settings.DetailsExtraColumns);
         QuickSection = NewSection(SidebarSections.Quick, "クイック アクセス", settings);
         RegisteredSection = NewSection(SidebarSections.Registered, "登録フォルダ", settings);
@@ -1500,6 +1521,22 @@ public sealed partial class MainViewModel : ObservableObject
         _services.Stores.Settings.Update(s => s.DetailsExtraColumns = [.. normalized]);
     }
 
+    /// <summary>
+    /// A title of the details list was dragged: the column <paramref name="key"/> goes in front of
+    /// <paramref name="before"/> (null: after the last one). Saved at once; a move that changes nothing is ignored.
+    /// </summary>
+    public void MoveDetailsColumn(string key, string? before)
+    {
+        var order = DetailsColumnRules.Move(DetailsColumnOrder, key, before);
+        if (order.SequenceEqual(DetailsColumnOrder))
+        {
+            return;
+        }
+
+        DetailsColumnOrder = order;
+        _services.Stores.Settings.Update(s => s.DetailsColumnOrder = [.. order]);
+    }
+
     public void SetDetailsColumnWidth(string key, double width)
     {
         var widths = new Dictionary<string, double>(DetailsColumns, StringComparer.Ordinal);
@@ -1515,8 +1552,15 @@ public sealed partial class MainViewModel : ObservableObject
             return;
         }
 
+        // A column made wider becomes the one that keeps its width in a narrow list; narrowing one changes nothing there.
+        string? widened = normalized[key] > DetailsColumns[key] ? key : DetailsWidenedColumn;
         DetailsColumns = normalized;
-        _services.Stores.Settings.Update(s => s.DetailsColumns = new Dictionary<string, double>(normalized));
+        DetailsWidenedColumn = widened;
+        _services.Stores.Settings.Update(s =>
+        {
+            s.DetailsColumns = new Dictionary<string, double>(normalized);
+            s.DetailsWidenedColumn = widened;
+        });
     }
 
     [RelayCommand]
@@ -2128,7 +2172,7 @@ public sealed partial class MainViewModel : ObservableObject
         }
 
         var (body, paths) = DeleteConfirmText(items);
-        bool ok = View?.Confirm("ごみ箱に移動しますか？", body, paths, "ごみ箱に移動", danger: true) ?? false;
+        bool ok = View?.Confirm("ごみ箱に移動しますか？", body, paths, "ごみ箱に移動", danger: true, focusPrimary: true) ?? false;
         if (!ok)
         {
             return;

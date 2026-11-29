@@ -10,36 +10,50 @@ using FolderDeck.ViewModels;
 
 namespace FolderDeck.Views;
 
-/// <summary>Column widths shared by the header and every row of the details list (the rows bind to them).</summary>
+/// <summary>
+/// Column widths shared by the header and every row of the details list (the rows bind to them).
+/// 名前 is first; after it come positions (<see cref="Positions"/>), one per movable column
+/// (<see cref="DetailsColumns.DefaultOrder"/>), and each movable column sits at the position its order gives
+/// (<see cref="DetailsColumnSlot.Column"/>), so moving a column changes widths and places, never the grid's columns.
+/// </summary>
 public sealed partial class DetailsMetrics : ObservableObject
 {
     [ObservableProperty]
     private GridLength _nameWidth = new(DetailsColumns.Defaults[DetailsColumns.Name]);
 
-    [ObservableProperty]
-    private GridLength _modifiedWidth = new(DetailsColumns.Defaults[DetailsColumns.Modified]);
-
-    [ObservableProperty]
-    private GridLength _typeWidth = new(DetailsColumns.Defaults[DetailsColumns.Type]);
-
-    [ObservableProperty]
-    private GridLength _sizeWidth = new(DetailsColumns.Defaults[DetailsColumns.Size]);
-
     /// <summary>The last column: room for the × of a removable row, otherwise a little padding.</summary>
     [ObservableProperty]
     private GridLength _endWidth = new(DetailsListView.EndPadding);
 
-    /// <summary>One slot per extra column (<see cref="DetailsPropertyColumns.All"/>, in order): its width, 0 while hidden.</summary>
-    public IReadOnlyList<DetailsColumnSlot> Extras { get; } = DetailsPropertyColumns.All.Select(c => new DetailsColumnSlot(c.Id)).ToList();
+    /// <summary>The positions after 名前, left to right: each one's width (0 when the column at it is hidden).</summary>
+    public IReadOnlyList<DetailsColumnPosition> Positions { get; } = DetailsColumns.DefaultOrder.Select(_ => new DetailsColumnPosition()).ToList();
+
+    /// <summary>
+    /// One slot per movable column (<see cref="DetailsColumns.DefaultOrder"/> keys): where it is and whether it is shown.
+    /// A <see cref="Dictionary{TKey, TValue}"/>, so that the rows can bind <c>Slots[key]</c>.
+    /// </summary>
+    public Dictionary<string, DetailsColumnSlot> Slots { get; } = DetailsColumns.DefaultOrder
+        .Select((key, i) => new DetailsColumnSlot(key) { Column = DetailsRowView.FirstMovableColumn + i })
+        .ToDictionary(slot => slot.Id, StringComparer.Ordinal);
 }
 
-/// <summary>An extra column of the details view as drawn: its width (0 while hidden) and whether it is shown (the rows bind their values only then).</summary>
+/// <summary>A position after 名前 in the details view: its width (the width of the column at it, 0 while that one is hidden).</summary>
+public sealed partial class DetailsColumnPosition : ObservableObject
+{
+    [ObservableProperty]
+    private GridLength _width = new(0);
+}
+
+/// <summary>
+/// A movable column of the details view as drawn: the grid column of its position, and whether it is shown
+/// (the rows bind an extra column's values only then).
+/// </summary>
 public sealed partial class DetailsColumnSlot(string id) : ObservableObject
 {
     public string Id { get; } = id;
 
     [ObservableProperty]
-    private GridLength _width = new(0);
+    private int _column;
 
     [ObservableProperty]
     private bool _isShown;
@@ -93,7 +107,41 @@ public partial class DetailsListView : UserControl, IItemsView
         nameof(ExtraColumns), typeof(IReadOnlyList<string>), typeof(DetailsListView),
         new PropertyMetadata(null, (d, _) => ((DetailsListView)d).UpdateColumns()));
 
-    /// <summary>The extra columns shown (ids of <see cref="DetailsPropertyColumns"/>), after サイズ.</summary>
+    public static readonly DependencyProperty WidenedColumnProperty = DependencyProperty.Register(
+        nameof(WidenedColumn), typeof(string), typeof(DetailsListView),
+        new PropertyMetadata(null, (d, _) => ((DetailsListView)d).UpdateColumns()));
+
+    /// <summary>
+    /// The column the user widened last (<c>details_widened_column</c>), or null: when the list is too narrow,
+    /// it keeps its width and the columns right of it give way first (<see cref="DetailsColumns.Arrange"/>).
+    /// </summary>
+    public string? WidenedColumn
+    {
+        get => (string?)GetValue(WidenedColumnProperty);
+        set => SetValue(WidenedColumnProperty, value);
+    }
+
+    public static readonly DependencyProperty ColumnOrderProperty = DependencyProperty.Register(
+        nameof(ColumnOrder), typeof(IReadOnlyList<string>), typeof(DetailsListView),
+        new PropertyMetadata(null, (d, _) => ((DetailsListView)d).UpdateColumns()));
+
+    /// <summary>
+    /// The order of the columns after 名前 (<c>details_column_order</c>, keys of <see cref="DetailsColumns.DefaultOrder"/>),
+    /// or null for the default order. Changed by dragging a title (<see cref="ColumnMoved"/>).
+    /// </summary>
+    public IReadOnlyList<string>? ColumnOrder
+    {
+        get => (IReadOnlyList<string>?)GetValue(ColumnOrderProperty);
+        set => SetValue(ColumnOrderProperty, value);
+    }
+
+    /// <summary>
+    /// A title was dragged to another place: the column (a <see cref="DetailsColumns.DefaultOrder"/> key) and
+    /// the column it goes in front of (null: after the last one). Raised only when the order changes.
+    /// </summary>
+    public event Action<string, string?>? ColumnMoved;
+
+    /// <summary>The extra columns shown (ids of <see cref="DetailsPropertyColumns"/>), in <see cref="ColumnOrder"/>.</summary>
     public IReadOnlyList<string>? ExtraColumns
     {
         get => (IReadOnlyList<string>?)GetValue(ExtraColumnsProperty);
@@ -103,44 +151,84 @@ public partial class DetailsListView : UserControl, IItemsView
     /// <summary>The header was right-clicked: the column chooser (the element to open it at).</summary>
     public event Action<FrameworkElement>? HeaderMenuRequested;
 
-    /// <summary>The extra columns' titles and grips in the header (index = <see cref="DetailsPropertyColumns.All"/>).</summary>
-    private readonly List<(ColumnDefinition Column, Button Title, TextBlock Text, Thumb Grip)> _extraHeaders = [];
+    /// <summary>The extra columns' titles in the header (index = <see cref="DetailsPropertyColumns.All"/>).</summary>
+    private readonly List<(Button Title, TextBlock Text)> _extraHeaders = [];
+
+    /// <summary>The header's grid columns of the positions after 名前 (<see cref="DetailsMetrics.Positions"/>).</summary>
+    private readonly List<ColumnDefinition> _positionColumns = [];
+
+    /// <summary>Every movable column's title and grip in the header, by key; placed at the column's position by <see cref="UpdateColumns"/>.</summary>
+    private readonly Dictionary<string, (Button Title, Thumb Grip)> _headers = new(StringComparer.Ordinal);
 
     /// <summary>
-    /// The extra columns' header cells, after サイズ (before the empty * column): a title that does not
-    /// sort (the values arrive late) and a grip; collapsed and 0 wide while the column is hidden.
+    /// The header's positions after 名前 (before the empty * column) and the extra columns' cells: a title
+    /// that does not sort (the values arrive late) and a grip; collapsed while the column is hidden.
+    /// Every movable title can be dragged to move its column (<see cref="OnTitlePress"/>).
     /// </summary>
-    private void BuildExtraHeaders()
+    private void BuildHeaders()
     {
+        var movable = DetailsColumns.DefaultOrder;
+        foreach (UIElement child in HeaderGrid.Children)
+        {
+            if (Grid.GetColumn(child) >= DetailsRowView.FirstMovableColumn)
+            {
+                Grid.SetColumn(child, Grid.GetColumn(child) + movable.Count);
+            }
+        }
+
+        for (int p = 0; p < movable.Count; p++)
+        {
+            var definition = new ColumnDefinition { Width = new GridLength(0) };
+            HeaderGrid.ColumnDefinitions.Insert(DetailsRowView.FirstMovableColumn + p, definition);
+            _positionColumns.Add(definition);
+        }
+
+        _headers[DetailsColumns.Modified] = (ModifiedHeader, ModifiedGrip);
+        _headers[DetailsColumns.Type] = (TypeHeader, TypeGrip);
+        _headers[DetailsColumns.Size] = (SizeHeader, SizeGrip);
         var cellStyle = (Style)Resources["HeaderCell"];
         var gripStyle = (Style)Resources["HeaderGrip"];
-        var columns = DetailsPropertyColumns.All;
-        for (int i = 0; i < columns.Count; i++)
+        foreach (var column in DetailsPropertyColumns.All)
         {
-            var column = columns[i];
-            var definition = new ColumnDefinition { Width = new GridLength(0) };
-            HeaderGrid.ColumnDefinitions.Insert(DetailsRowView.FirstExtraColumn + i, definition);
             var text = new TextBlock { Text = column.Title };
             var title = new Button
             {
                 Style = cellStyle,
                 Content = text,
+                Tag = column.Id,
                 Cursor = Cursors.Arrow,
-                ToolTip = "右クリックで表示する列を選択（この列では並べ替えできません）",
+                ToolTip = "ドラッグで列を移動、右クリックで表示する列を選択（この列では並べ替えできません）",
                 HorizontalContentAlignment = column.AlignRight ? HorizontalAlignment.Right : HorizontalAlignment.Left,
                 Visibility = Visibility.Collapsed,
             };
             System.Windows.Automation.AutomationProperties.SetName(title, column.Title);
-            Grid.SetColumn(title, DetailsRowView.FirstExtraColumn + i);
             HeaderGrid.Children.Add(title);
             var grip = new Thumb { Style = gripStyle, Tag = column.Id, Visibility = Visibility.Collapsed };
             grip.DragStarted += OnGripDragStarted;
             grip.DragDelta += OnGripDragDelta;
             grip.DragCompleted += OnGripDragCompleted;
-            Grid.SetColumn(grip, DetailsRowView.FirstExtraColumn + i);
             HeaderGrid.Children.Add(grip);
-            _extraHeaders.Add((definition, title, text, grip));
+            _extraHeaders.Add((title, text));
+            _headers[column.Id] = (title, grip);
         }
+
+        foreach (var (title, _) in _headers.Values)
+        {
+            title.PreviewMouseLeftButtonDown += OnTitlePress;
+            title.PreviewMouseMove += OnTitleMove;
+        }
+
+        HeaderBar.MouseMove += OnColumnMoveDrag;
+        HeaderBar.MouseLeftButtonUp += OnColumnMoveDrop;
+        // LostMouseCapture bubbles: the title losing the capture to the header (OnTitleMove) must not end the move.
+        HeaderBar.LostMouseCapture += (_, e) =>
+        {
+            if (ReferenceEquals(e.OriginalSource, HeaderBar))
+            {
+                EndColumnMove();
+            }
+        };
+        Grid.SetColumnSpan(ColumnDropMarker, HeaderGrid.ColumnDefinitions.Count);
 
         // Every grip above every title: a grip reaches 4 px into the column on its right (its margin),
         // and the titles added here after the grips of the XAML would otherwise cover that half.
@@ -179,7 +267,7 @@ public partial class DetailsListView : UserControl, IItemsView
     public DetailsListView()
     {
         InitializeComponent();
-        BuildExtraHeaders();
+        BuildHeaders();
         SizeChanged += (_, _) => UpdateColumns();
 
         // While collapsed (card modes) the width reads 0, and the items arrive before the list is
@@ -239,7 +327,7 @@ public partial class DetailsListView : UserControl, IItemsView
 
     /// <summary>
     /// The stored widths of the columns, 名前 included (<see cref="DetailsColumns"/> keys). They are
-    /// drawn through <see cref="DetailsColumns.Fit"/>, so a narrow window shows them smaller
+    /// drawn through <see cref="DetailsColumns.Arrange"/>, so a narrow window shows them smaller
     /// without changing what is stored.
     /// </summary>
     public IReadOnlyDictionary<string, double>? Columns
@@ -363,35 +451,32 @@ public partial class DetailsListView : UserControl, IItemsView
         double end = Items is { Count: > 0 } items && items[0].CanRemove ? CloseColumn : EndPadding;
         var widths = _resize?.Widths ?? Columns ?? DetailsColumns.Defaults;
         var extras = ExtraColumns ?? [];
+        var order = DetailsColumns.NormalizeOrder(ColumnOrder);
         double available = ActualWidth - HorizontalChrome - end;
         var layout = available > 0
-            ? DetailsColumns.Arrange(available, widths, extras)
+            ? DetailsColumns.Arrange(available, widths, extras, priority: _resize?.Key ?? WidenedColumn, order: order)
             : new DetailsColumnLayout(DetailsColumns.Normalize(widths), new HashSet<string>()); // not laid out yet
         var shown = layout.Widths;
 
-        var columns = DetailsPropertyColumns.All;
-        for (int i = 0; i < columns.Count && i < _extraHeaders.Count; i++)
+        for (int p = 0; p < order.Count && p < _positionColumns.Count; p++)
         {
-            bool on = extras.Contains(columns[i].Id) && !layout.Hidden.Contains(columns[i].Id);
-            var width = new GridLength(on ? shown[columns[i].Id] : 0);
-            var slot = Metrics.Extras[i];
-            slot.Width = _extraHeaders[i].Column.Width = width;
+            string key = order[p];
+            bool on = (DetailsColumns.IsBase(key) || extras.Contains(key)) && !layout.Hidden.Contains(key);
+            var width = new GridLength(on ? shown[key] : 0);
+            Metrics.Positions[p].Width = _positionColumns[p].Width = width;
+            var slot = Metrics.Slots[key];
+            slot.Column = DetailsRowView.FirstMovableColumn + p;
             slot.IsShown = on;
-            _extraHeaders[i].Title.Visibility = _extraHeaders[i].Grip.Visibility = on ? Visibility.Visible : Visibility.Collapsed;
+
+            // A hidden column is 0 wide in the rows too (their cells are clipped away); its title and grip go.
+            var (title, grip) = _headers[key];
+            Grid.SetColumn(title, slot.Column);
+            Grid.SetColumn(grip, slot.Column);
+            title.Visibility = grip.Visibility = on ? Visibility.Visible : Visibility.Collapsed;
         }
 
         Metrics.NameWidth = HeaderName.Width = new GridLength(shown[DetailsColumns.Name]);
-        Metrics.ModifiedWidth = HeaderModified.Width = new GridLength(shown[DetailsColumns.Modified]);
-        Metrics.TypeWidth = HeaderType.Width = new GridLength(shown[DetailsColumns.Type]);
-        Metrics.SizeWidth = HeaderSize.Width = new GridLength(shown[DetailsColumns.Size]);
         Metrics.EndWidth = HeaderEnd.Width = new GridLength(end);
-        Show(ModifiedHeader, ModifiedGrip, DetailsColumns.Modified);
-        Show(TypeHeader, TypeGrip, DetailsColumns.Type);
-        Show(SizeHeader, SizeGrip, DetailsColumns.Size);
-
-        // A hidden base column is 0 wide in the rows too (their cells are clipped away); its title and grip go.
-        void Show(Button title, Thumb grip, string key) =>
-            title.Visibility = grip.Visibility = layout.Hidden.Contains(key) ? Visibility.Collapsed : Visibility.Visible;
     }
 
     /// <summary>Marks the title of the sorted column with its direction (none in the manual order).</summary>
@@ -416,6 +501,11 @@ public partial class DetailsListView : UserControl, IItemsView
 
     private void OnHeaderClick(object sender, RoutedEventArgs e)
     {
+        if (_move is { Started: true })
+        {
+            return; // the end of a column move, not a click
+        }
+
         SortColumn column =
             ReferenceEquals(sender, ModifiedHeader) ? SortColumn.Modified
             : ReferenceEquals(sender, TypeHeader) ? SortColumn.Type
@@ -427,12 +517,14 @@ public partial class DetailsListView : UserControl, IItemsView
     /// <summary>
     /// A grip is dragged. Each grip sits on the right edge of a column and resizes that column (the
     /// one on its left), as in Explorer: the columns to its left do not move, so the grip follows the
-    /// pointer. Only the dragged column and the empty space right of the last column change; the
-    /// column grows at most into that space (when there is none, another column such as 名前 has to
-    /// be narrowed first). The new width is measured from the width as shown and the pointer
-    /// against the list (which does not move), and is reported once at the end.
+    /// pointer. Only the dragged column's stored width changes. It can grow past the empty space right of
+    /// the last column, up to the right edge of the list: the dragged column is the priority of
+    /// <see cref="DetailsColumns.Arrange"/>, so the columns right of it are drawn narrower, then hidden
+    /// (their stored widths stay, and come back when the column is narrowed or the list grows). The new
+    /// width is measured from the width as shown and the pointer against the list (which does not move),
+    /// and is reported once at the end (and the column becomes <see cref="WidenedColumn"/> when it grew).
     /// While dragging, the list is drawn exactly as it will be once the width is stored: the stored
-    /// widths with only the dragged one replaced, through <see cref="DetailsColumns.Fit"/>. So when
+    /// widths with only the dragged one replaced, through <see cref="DetailsColumns.Arrange"/>. So when
     /// the window is too narrow for the stored widths (名前 shown narrower than stored), narrowing
     /// another column gives the space back to 名前 first and the grip stays put until 名前 is back to
     /// its stored width; the other stored widths are never changed by a drag.
@@ -444,25 +536,30 @@ public partial class DetailsListView : UserControl, IItemsView
             return;
         }
 
-        var shown = new Dictionary<string, double>(StringComparer.Ordinal)
+        // The width as shown, and what is left of the column (名前 and the positions before it).
+        double start, left;
+        if (key == DetailsColumns.Name)
         {
-            [DetailsColumns.Name] = Metrics.NameWidth.Value,
-            [DetailsColumns.Modified] = Metrics.ModifiedWidth.Value,
-            [DetailsColumns.Type] = Metrics.TypeWidth.Value,
-            [DetailsColumns.Size] = Metrics.SizeWidth.Value,
-        };
-        foreach (var slot in Metrics.Extras.Where(s => s.IsShown))
+            (start, left) = (Metrics.NameWidth.Value, 0);
+        }
+        else
         {
-            shown[slot.Id] = slot.Width.Value; // the shown extra columns take room too
+            int at = DetailsColumns.NormalizeOrder(ColumnOrder).IndexOf(key);
+            if (at < 0)
+            {
+                return;
+            }
+
+            start = Metrics.Positions[at].Width.Value;
+            left = Metrics.NameWidth.Value + Metrics.Positions.Take(at).Sum(p => p.Width.Value);
         }
 
-        if (shown.TryGetValue(key, out double start))
-        {
-            double filler = Math.Max(0, ActualWidth - HorizontalChrome - Metrics.EndWidth.Value - shown.Values.Sum());
-            double maxWidth = Math.Min(DetailsColumns.MaxOf(key), Math.Max(start, Math.Floor(start + filler)));
-            var stored = DetailsColumns.Normalize(Columns ?? DetailsColumns.Defaults);
-            _resize = new ColumnResize(key, start, Mouse.GetPosition(this).X, maxWidth, stored[key], stored);
-        }
+        // Up to the right edge of the list: the columns left of the dragged one stay as shown,
+        // the ones right of it give way (Arrange's priority).
+        double room = ActualWidth - HorizontalChrome - Metrics.EndWidth.Value - left;
+        double maxWidth = Math.Min(DetailsColumns.MaxOf(key), Math.Max(start, Math.Floor(room)));
+        var stored = DetailsColumns.Normalize(Columns ?? DetailsColumns.Defaults);
+        _resize = new ColumnResize(key, start, Mouse.GetPosition(this).X, maxWidth, stored[key], stored);
     }
 
     private void OnGripDragDelta(object sender, DragDeltaEventArgs e)
@@ -494,6 +591,141 @@ public partial class DetailsListView : UserControl, IItemsView
         }
 
         UpdateColumns(); // back to the stored widths (the new one included, once it is stored)
+    }
+
+    // ---- moving a column (drag a title) ---------------------------------------------------------
+
+    /// <summary>The title pressed (its column's key) and where (header coordinates); Started once it moved far enough.</summary>
+    private sealed class ColumnMove(string key, double startX)
+    {
+        public string Key { get; } = key;
+
+        public double StartX { get; } = startX;
+
+        public bool Started { get; set; }
+    }
+
+    private ColumnMove? _move;
+
+    /// <summary>
+    /// A movable column's title is pressed: it may become a drag (<see cref="OnTitleMove"/>). Not handled,
+    /// so that a press that does not move still clicks (sorts).
+    /// </summary>
+    private void OnTitlePress(object sender, MouseButtonEventArgs e)
+    {
+        _move = sender is Button { Tag: string key } && _resize is null ? new ColumnMove(key, e.GetPosition(HeaderGrid).X) : null;
+    }
+
+    /// <summary>
+    /// The pointer moved on a pressed title: past the drag distance, the header takes the mouse capture
+    /// (the button loses it, so no click follows) and the drag runs on the header (<see cref="OnColumnMoveDrag"/>).
+    /// </summary>
+    private void OnTitleMove(object sender, MouseEventArgs e)
+    {
+        if (_move is not { Started: false } move)
+        {
+            return;
+        }
+
+        if (e.LeftButton != MouseButtonState.Pressed)
+        {
+            _move = null;
+            return;
+        }
+
+        if (Math.Abs(e.GetPosition(HeaderGrid).X - move.StartX) < SystemParameters.MinimumHorizontalDragDistance)
+        {
+            return;
+        }
+
+        move.Started = true;
+        _headers[move.Key].Title.Opacity = 0.5;
+        if (!HeaderBar.CaptureMouse())
+        {
+            EndColumnMove();
+            return;
+        }
+
+        ShowDropMarker(e.GetPosition(HeaderGrid).X);
+        e.Handled = true;
+    }
+
+    private void OnColumnMoveDrag(object sender, MouseEventArgs e)
+    {
+        if (_move is { Started: true })
+        {
+            ShowDropMarker(e.GetPosition(HeaderGrid).X);
+        }
+    }
+
+    private void OnColumnMoveDrop(object sender, MouseButtonEventArgs e)
+    {
+        if (_move is not { Started: true } move)
+        {
+            return;
+        }
+
+        e.Handled = true;
+        var (before, _) = DropTarget(e.GetPosition(HeaderGrid).X);
+        var order = DetailsColumns.NormalizeOrder(ColumnOrder);
+        bool changed = !DetailsColumns.Move(order, move.Key, before).SequenceEqual(order);
+        EndColumnMove(); // releases the capture (LostMouseCapture comes back here and finds nothing)
+        if (changed)
+        {
+            ColumnMoved?.Invoke(move.Key, before);
+        }
+    }
+
+    /// <summary>Ends a column move (dropped, or the capture was lost): the title and the marker go back.</summary>
+    private void EndColumnMove()
+    {
+        if (_move is not { } move)
+        {
+            return;
+        }
+
+        _move = null;
+        _headers[move.Key].Title.Opacity = 1;
+        ColumnDropMarker.Visibility = Visibility.Collapsed;
+        if (HeaderBar.IsMouseCaptured)
+        {
+            HeaderBar.ReleaseMouseCapture();
+        }
+    }
+
+    private void ShowDropMarker(double x)
+    {
+        var (_, edge) = DropTarget(x);
+        ColumnDropMarker.Margin = new Thickness(Math.Max(0, edge - 1), 4, 0, 4);
+        ColumnDropMarker.Visibility = Visibility.Visible;
+    }
+
+    /// <summary>
+    /// Where a title dropped at <paramref name="x"/> (header coordinates) goes: in front of the shown column
+    /// whose middle is right of <paramref name="x"/>, or after the last one (null), and the boundary's x.
+    /// Never in front of 名前, which stays first.
+    /// </summary>
+    private (string? Before, double Edge) DropTarget(double x)
+    {
+        var order = DetailsColumns.NormalizeOrder(ColumnOrder);
+        double edge = Metrics.NameWidth.Value;
+        for (int p = 0; p < order.Count && p < Metrics.Positions.Count; p++)
+        {
+            double width = Metrics.Positions[p].Width.Value;
+            if (width <= 0)
+            {
+                continue; // a hidden column
+            }
+
+            if (x < edge + (width / 2))
+            {
+                return (order[p], edge);
+            }
+
+            edge += width;
+        }
+
+        return (null, edge);
     }
 
     // ---- drag & drop reordering (a fixed tab's top level, a folder tab's folder) ----------------
@@ -581,7 +813,7 @@ public partial class DetailsListView : UserControl, IItemsView
         /// <summary>Pointer position (list coordinates) when the grip was pressed.</summary>
         public double StartX { get; } = startX;
 
-        /// <summary>The widest the column may get: its start width plus the empty space right of the last column.</summary>
+        /// <summary>The widest the column may get: up to the right edge of the list (the columns right of it give way).</summary>
         public double MaxWidth { get; } = maxWidth;
 
         /// <summary>The stored width of the dragged column when the drag began (an unmoved grip reports nothing).</summary>
@@ -589,7 +821,7 @@ public partial class DetailsListView : UserControl, IItemsView
 
         /// <summary>
         /// The stored widths (normalized) when the drag began, with the dragged column's changing; drawn
-        /// through <see cref="DetailsColumns.Fit"/> like the stored ones, so the preview matches the result.
+        /// through <see cref="DetailsColumns.Arrange"/> like the stored ones, so the preview matches the result.
         /// </summary>
         public Dictionary<string, double> Widths { get; } = widths;
     }

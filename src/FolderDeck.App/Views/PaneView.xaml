@@ -104,6 +104,8 @@
 
             <views:DetailsListView x:Name="Details" SortMode="{Binding SortMode}"
                                    Columns="{Binding DataContext.DetailsColumns, RelativeSource={RelativeSource AncestorType={x:Type Window}}}"
+                                   WidenedColumn="{Binding DataContext.DetailsWidenedColumn, RelativeSource={RelativeSource AncestorType={x:Type Window}}}"
+                                   ColumnOrder="{Binding DataContext.DetailsColumnOrder, RelativeSource={RelativeSource AncestorType={x:Type Window}}}"
                                    ExtraColumns="{Binding DataContext.DetailsExtraColumns, RelativeSource={RelativeSource AncestorType={x:Type Window}}}">
                 <views:DetailsListView.Style>
                     <Style TargetType="{x:Type views:DetailsListView}">

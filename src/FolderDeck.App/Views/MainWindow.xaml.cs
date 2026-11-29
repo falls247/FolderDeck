@@ -3617,6 +3617,7 @@ public partial class MainWindow : Window, IMainView, ICardHost
         // The press on a column title made the pane active (PaneView.ActivationRequested): its sort mode changes.
         view.DetailsList.HeaderClicked += column => _vm.SetSortMode(CardSortModes.Next(_vm.ActivePane.SortMode, column));
         view.DetailsList.ColumnResized += (key, width) => _vm.SetDetailsColumnWidth(key, width);
+        view.DetailsList.ColumnMoved += (key, before) => _vm.MoveDetailsColumn(key, before);
 
         // The header's right click: Explorer's column chooser.
         view.DetailsList.HeaderMenuRequested += target =>
@@ -3788,10 +3789,10 @@ public partial class MainWindow : Window, IMainView, ICardHost
 
     public nint WindowHandle => new WindowInteropHelper(this).Handle;
 
-    public bool Confirm(string title, string body, string? path, string primaryText, bool danger)
+    public bool Confirm(string title, string body, string? path, string primaryText, bool danger, bool focusPrimary = false)
     {
         _cascade.CloseAll();
-        var dialog = new ConfirmDialog(title, body, path, primaryText, danger) { Owner = this };
+        var dialog = new ConfirmDialog(title, body, path, primaryText, danger, focusPrimary) { Owner = this };
         _modalDepth++;
         try
         {

@@ -60,6 +60,93 @@ public class DetailsColumnsTests
     }
 
     [Fact]
+    public void Arrange_WithAWidenedName_ShrinksAndHidesTheOtherColumnsBeforeName()
+    {
+        var stored = DetailsColumns.Normalize(new Dictionary<string, double> { [DetailsColumns.Name] = 600 });
+
+        // 600 + 150 + 170 + 96 does not fit in 700: without a priority 名前 gives way first.
+        Assert.True(DetailsColumns.Arrange(700, stored, []).Widths[DetailsColumns.Name] < 600);
+
+        // With 名前 as the priority it keeps 600; 種類 is hidden, 更新日時 and サイズ share the rest.
+        var widened = DetailsColumns.Arrange(700, stored, [], priority: DetailsColumns.Name);
+        Assert.Equal(600, widened.Widths[DetailsColumns.Name]);
+        Assert.Equal([DetailsColumns.Type], widened.Hidden);
+        Assert.True(widened.Widths[DetailsColumns.Modified] >= DetailsColumns.Min && widened.Widths[DetailsColumns.Size] >= DetailsColumns.Min);
+        Assert.True(widened.Widths[DetailsColumns.Name] + widened.Widths[DetailsColumns.Modified] + widened.Widths[DetailsColumns.Size] <= 700);
+
+        // Narrower than 名前 alone: every other column is hidden and 名前 takes the list.
+        var nameOnly = DetailsColumns.Arrange(500, stored, [], priority: DetailsColumns.Name);
+        Assert.Equal(3, nameOnly.Hidden.Count);
+        Assert.Equal(500, nameOnly.Widths[DetailsColumns.Name]);
+    }
+
+    [Fact]
+    public void Arrange_WithAWidenedMiddleColumn_LeavesTheColumnsLeftOfItAlone()
+    {
+        var stored = DetailsColumns.Normalize(new Dictionary<string, double> { [DetailsColumns.Type] = 300 });
+
+        // 360 + 150 + 300 + 96 = 906 in 900: only サイズ (right of 種類) gives way.
+        var layout = DetailsColumns.Arrange(900, stored, [], priority: DetailsColumns.Type);
+        Assert.Empty(layout.Hidden);
+        Assert.Equal(360, layout.Widths[DetailsColumns.Name]);
+        Assert.Equal(150, layout.Widths[DetailsColumns.Modified]);
+        Assert.Equal(300, layout.Widths[DetailsColumns.Type]);
+        Assert.Equal(90, layout.Widths[DetailsColumns.Size]);
+
+        // The setting keeps a known key only.
+        var settings = new FolderDeck.Core.Stores.AppSettings { DetailsWidenedColumn = " NAME " };
+        settings.Normalize();
+        Assert.Equal(DetailsColumns.Name, settings.DetailsWidenedColumn);
+        settings.DetailsWidenedColumn = "bogus";
+        settings.Normalize();
+        Assert.Null(settings.DetailsWidenedColumn);
+    }
+
+    [Fact]
+    public void NormalizeOrder_KeepsKnownKeysOnce_AndAppendsTheMissingOnesInTheDefaultOrder()
+    {
+        var order = DetailsColumns.NormalizeOrder([" SIZE ", "name", "bogus", null, "rating", "size"]);
+        Assert.Equal(DetailsColumns.DefaultOrder.Count, order.Count);
+        Assert.Equal([DetailsColumns.Size, "rating", DetailsColumns.Modified, DetailsColumns.Type], order.Take(4));
+        Assert.DoesNotContain(DetailsColumns.Name, order);
+        Assert.Equal(DetailsColumns.DefaultOrder, DetailsColumns.NormalizeOrder(null));
+
+        var settings = new FolderDeck.Core.Stores.AppSettings { DetailsColumnOrder = ["type"] };
+        settings.Normalize();
+        Assert.Equal(DetailsColumns.Type, settings.DetailsColumnOrder![0]);
+        var copy = settings.Clone();
+        copy.DetailsColumnOrder!.Clear();
+        Assert.Equal(DetailsColumns.DefaultOrder.Count, settings.DetailsColumnOrder.Count);
+    }
+
+    [Fact]
+    public void Move_PutsTheColumnInFrontOfAnother_OrAtTheEnd()
+    {
+        var order = DetailsColumns.DefaultOrder;
+        Assert.Equal([DetailsColumns.Size, DetailsColumns.Modified, DetailsColumns.Type], DetailsColumns.Move(order, DetailsColumns.Size, DetailsColumns.Modified).Take(3));
+        Assert.Equal(DetailsColumns.Modified, DetailsColumns.Move(order, DetailsColumns.Modified, null)[^1]);
+        Assert.Equal(order, DetailsColumns.Move(order, DetailsColumns.Name, DetailsColumns.Type)); // 名前 does not move
+        Assert.Equal(order, DetailsColumns.Move(order, DetailsColumns.Type, "bogus"));
+    }
+
+    [Fact]
+    public void Arrange_FollowsTheOrder_ForThePriorityAndTheExtraColumnsToHide()
+    {
+        // サイズ first: widening it squeezes 更新日時 and 種類, which are now right of it.
+        var order = DetailsColumns.Move(null, DetailsColumns.Size, DetailsColumns.Modified);
+        var stored = DetailsColumns.Normalize(new Dictionary<string, double> { [DetailsColumns.Size] = 400 });
+        var layout = DetailsColumns.Arrange(900, stored, [], priority: DetailsColumns.Size, order: order);
+        Assert.Equal(360, layout.Widths[DetailsColumns.Name]);
+        Assert.Equal(400, layout.Widths[DetailsColumns.Size]);
+        Assert.True(layout.Widths[DetailsColumns.Modified] + layout.Widths[DetailsColumns.Type] <= 140);
+
+        // The rightmost shown extra column as placed by the order is hidden first.
+        string[] extras = ["date_taken", "rating"];
+        var moved = DetailsColumns.Move(null, "rating", DetailsColumns.Modified);
+        Assert.Equal(["date_taken", "rating"], DetailsColumns.HideOrder(extras, moved).Take(2));
+    }
+
+    [Fact]
     public void Arrange_HidesTheShownExtraColumnsFirst_RightmostFirst()
     {
         var extras = DetailsPropertyColumns.All.Take(2).Select(c => c.Id).ToList();
