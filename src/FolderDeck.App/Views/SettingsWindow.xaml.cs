@@ -101,6 +101,8 @@ public partial class SettingsWindow : Window
             nameof(SettingsViewModel.RecentLimitText) => (4, RecentBox),
             nameof(SettingsViewModel.FrequentLimitText) => (4, FrequentBox),
             nameof(SettingsViewModel.ThumbCacheMbText) => (5, CacheBox),
+            nameof(SettingsViewModel.ThumbMemoryMbText) => (5, MemoryBox),
+            nameof(SettingsViewModel.HiddenTabsMemoryMbText) => (5, HiddenBox),
             _ => null,
         };
         if (field is { } f)

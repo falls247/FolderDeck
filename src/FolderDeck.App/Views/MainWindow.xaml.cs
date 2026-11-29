@@ -81,6 +81,8 @@ public partial class MainWindow : Window, IMainView, ICardHost
         _cascade = new CascadeController(this, vm, _menus);
         vm.View = this;
         CardView.Host = this;
+        _hiddenTabsMemoryBytes = vm.Services.Stores.Settings.Current.HiddenTabsMemoryMb * 1024L * 1024;
+        vm.Services.Thumbnails.Evicted += RequestHiddenBudgetCheck; // any thread
 
         // The edit box ends synchronously; the rename runs after the input that ended it (a press
         // elsewhere, a lost focus) has been dealt with, so its confirmation never opens inside a
@@ -2950,9 +2952,6 @@ public partial class MainWindow : Window, IMainView, ICardHost
         /// <summary>The split each of its splitters drags.</summary>
         public Dictionary<GridSplitter, PaneSplit<PaneViewModel>> Splits { get; } = [];
 
-        /// <summary>When it was hidden (<see cref="Environment.TickCount64"/>): its cards are let go <see cref="KeptCardsFor"/> later.</summary>
-        public long HiddenAt { get; set; }
-
         /// <summary>
         /// Set while its views have let go of their items (<see cref="ReleaseCards"/>): the scroll
         /// position each had, given back when the screen is shown again.
@@ -2961,11 +2960,17 @@ public partial class MainWindow : Window, IMainView, ICardHost
     }
 
     /// <summary>
-    /// A kept screen hidden longer keeps its views but lets go of its items: the rows leave the
-    /// tree (CardView.Unloaded → Unrealize: its thumbnails and subfolder listings go). Shown again
-    /// it makes its rows anew, the thumbnails from the caches. Sooner, it comes back as it was left.
+    /// The most the kept screens' cards may hold in thumbnails beyond the memory cache (設定
+    /// hidden_tabs_memory_mb). Over it, the screens hidden longest ago keep their views but let go
+    /// of their items (<see cref="CheckHiddenBudget"/>): the rows leave the tree (CardView.Unloaded →
+    /// Unrealize: the thumbnails and subfolder listings go), and shown again the screen makes its
+    /// rows anew, the thumbnails from the caches. Under it, a screen comes back as it was left,
+    /// however long it was hidden.
     /// </summary>
-    private static readonly TimeSpan KeptCardsFor = TimeSpan.FromSeconds(60);
+    private long _hiddenTabsMemoryBytes;
+
+    /// <summary>A <see cref="CheckHiddenBudget"/> is queued (1) or not (0): the cache's evictions come in bursts, from any thread.</summary>
+    private int _hiddenBudgetCheckQueued;
 
     /// <summary>
     /// 常駐モード: hidden to the notification area this long, the window lets go of the caches
@@ -2973,16 +2978,13 @@ public partial class MainWindow : Window, IMainView, ICardHost
     /// </summary>
     private static readonly TimeSpan ResidentReleaseAfter = TimeSpan.FromMinutes(5);
 
-    /// <summary>Lets go of the cards of the kept screens hidden longer than <see cref="KeptCardsFor"/>; runs only while one is due.</summary>
-    private DispatcherTimer? _keptCardsTimer;
-
     /// <summary>Fires once, <see cref="ResidentReleaseAfter"/> after the window is hidden to the notification area; stopped when it is shown.</summary>
     private DispatcherTimer? _residentReleaseTimer;
 
     /// <summary>
     /// The pane views kept hidden at most: past it, the screens left longest ago are taken apart
     /// (their tabs are built again when shown). A view holds the cards of about two screenfuls and,
-    /// for <see cref="KeptCardsFor"/> after hiding, their thumbnails.
+    /// within <see cref="_hiddenTabsMemoryBytes"/>, their thumbnails.
     /// </summary>
     private const int KeptViewBudget = 12;
 
@@ -3146,12 +3148,11 @@ public partial class MainWindow : Window, IMainView, ICardHost
 
         _cascade.CloseCardCascade(); // it hangs on an item of a view that leaves the screen (the item stays, unlike before)
         screen.Host.Visibility = Visibility.Collapsed;
-        screen.HiddenAt = Environment.TickCount64;
         _keptScreens.Add(screen);
         _screen = null;
         _shownViews = [];
         _splitOf = [];
-        ScheduleCardRelease();
+        RequestHiddenBudgetCheck(); // its images that the cache let go of now count
     }
 
     /// <summary>A screen that will not be shown again: its views are emptied and free for other panes.</summary>
@@ -3171,7 +3172,7 @@ public partial class MainWindow : Window, IMainView, ICardHost
     }
 
     /// <summary>
-    /// A kept screen lets go of its cards (<see cref="KeptCardsFor"/>): its lists get no items (a
+    /// A kept screen lets go of its cards (<see cref="CheckHiddenBudget"/>): its lists get no items (a
     /// local value over the styles' bindings, as the hidden list of a pane has none). The rows leave
     /// the tree, which stays loaded while collapsed, so each card's Unloaded unrealizes it.
     /// </summary>
@@ -3219,48 +3220,77 @@ public partial class MainWindow : Window, IMainView, ICardHost
         return offsets;
     }
 
-    /// <summary>The kept screens hidden longer than <see cref="KeptCardsFor"/> let go of their cards; the timer waits for the next one due.</summary>
-    private void ReleaseStaleCards()
+    /// <summary>
+    /// Queues one <see cref="CheckHiddenBudget"/> (callable from any thread): a screen was hidden,
+    /// the cache let go of thumbnails, or a limit changed. Runs after the layout and the input waiting.
+    /// </summary>
+    private void RequestHiddenBudgetCheck()
     {
-        long now = Environment.TickCount64;
-        foreach (var kept in _keptScreens)
+        if (Interlocked.Exchange(ref _hiddenBudgetCheckQueued, 1) == 0)
         {
-            if (kept.ReleasedOffsets is null && now - kept.HiddenAt >= (long)KeptCardsFor.TotalMilliseconds)
-            {
-                ReleaseCards(kept);
-            }
+            Dispatcher.BeginInvoke(DispatcherPriority.Background, CheckHiddenBudget);
         }
-
-        ScheduleCardRelease();
     }
 
-    /// <summary>Sets <see cref="_keptCardsTimer"/> for the kept screen next due, or stops it when none holds its cards.</summary>
-    private void ScheduleCardRelease()
+    /// <summary>
+    /// Counts what each kept screen's cards hold outside the thumbnail cache (images not among
+    /// <see cref="ThumbnailService.HeldImages"/>, weighed as the cache weighs them) and, over
+    /// <see cref="_hiddenTabsMemoryBytes"/>, lets the screens hidden longest ago go of their cards
+    /// (<see cref="HiddenScreenBudget.ToRelease"/>). A walk over the hidden screens' cards; only the
+    /// realized ones have an image. The subfolder listings are not counted (small next to the
+    /// images, and the listing cache bounds its own).
+    /// </summary>
+    private void CheckHiddenBudget()
     {
-        long? due = null;
-        foreach (var kept in _keptScreens)
-        {
-            if (kept.ReleasedOffsets is null)
-            {
-                long at = kept.HiddenAt + (long)KeptCardsFor.TotalMilliseconds;
-                due = due is { } d ? Math.Min(d, at) : at;
-            }
-        }
-
-        _keptCardsTimer?.Stop();
-        if (due is not { } next)
+        Interlocked.Exchange(ref _hiddenBudgetCheckQueued, 0);
+        if (!_keptScreens.Any(k => k.ReleasedOffsets is null))
         {
             return;
         }
 
-        if (_keptCardsTimer is null)
+        var held = _vm.Services.Thumbnails.HeldImages();
+        var outside = new List<long?>(_keptScreens.Count);
+        foreach (var kept in _keptScreens)
         {
-            _keptCardsTimer = new DispatcherTimer(DispatcherPriority.Background, Dispatcher);
-            _keptCardsTimer.Tick += (_, _) => ReleaseStaleCards();
+            outside.Add(kept.ReleasedOffsets is null ? OutsideCacheBytes(kept, held) : null);
         }
 
-        _keptCardsTimer.Interval = TimeSpan.FromMilliseconds(Math.Max(1000, next - Environment.TickCount64));
-        _keptCardsTimer.Start();
+        long total = outside.Sum(b => b ?? 0);
+        foreach (int i in HiddenScreenBudget.ToRelease(outside, _hiddenTabsMemoryBytes))
+        {
+            var kept = _keptScreens[i];
+            long bytes = outside[i] ?? 0;
+            total -= bytes;
+            ReleaseCards(kept);
+            AppLog.Info($"hidden tabs: released [{string.Join(" | ", kept.Views.Keys.Select(p => p.Title))}] holding {Mb(bytes)} MB outside the thumbnail cache; {Mb(total)} MB left, limit {Mb(_hiddenTabsMemoryBytes)} MB");
+        }
+
+        static string Mb(long bytes) => (bytes / (1024.0 * 1024)).ToString("0.0", System.Globalization.CultureInfo.InvariantCulture);
+    }
+
+    /// <summary>The bytes of the images the screen's cards hold that the caches do not (each image once).</summary>
+    private static long OutsideCacheBytes(PaneScreen screen, HashSet<ImageSource> held)
+    {
+        var counted = new HashSet<ImageSource>(ReferenceEqualityComparer.Instance);
+        long bytes = 0;
+        foreach (var pane in screen.Views.Keys)
+        {
+            foreach (var card in pane.Cards)
+            {
+                if (card.Thumbnail is { } image && !held.Contains(image) && counted.Add(image))
+                {
+                    bytes += ThumbnailService.EstimateBytes(image);
+                }
+            }
+        }
+
+        return bytes;
+    }
+
+    public void ApplyHiddenTabsMemory(int megabytes)
+    {
+        _hiddenTabsMemoryBytes = megabytes * 1024L * 1024;
+        RequestHiddenBudgetCheck();
     }
 
     /// <summary>
@@ -3281,7 +3311,6 @@ public partial class MainWindow : Window, IMainView, ICardHost
         }
 
         _keptScreens.Clear();
-        ScheduleCardRelease();
         _vm.ReleaseCaches();
         AppLog.Info($"resident: hidden {ResidentReleaseAfter.TotalMinutes:0} min, caches and kept screens let go");
     }
@@ -3305,7 +3334,7 @@ public partial class MainWindow : Window, IMainView, ICardHost
             TakeApart(oldest);
         }
 
-        ReleaseStaleCards();
+        RequestHiddenBudgetCheck();
     }
 
     private UIElement Build(PaneNode<PaneViewModel> node)

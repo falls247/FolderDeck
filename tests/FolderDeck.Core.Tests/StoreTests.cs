@@ -728,6 +728,8 @@ public class SettingsStoreTests
         Assert.Equal(100, s.RecentLimit);
         Assert.Equal(50, s.FrequentLimit);
         Assert.Equal(512, s.ThumbCacheMb);
+        Assert.Equal(192, s.ThumbMemoryMb); // the memory cache as it was before the setting
+        Assert.Equal(128, s.HiddenTabsMemoryMb);
         Assert.Null(s.RecentClearedAt);
         Assert.Equal(AppSettings.SidebarWidthDefault, s.SidebarWidth);
         Assert.True(s.AutoRefresh);
@@ -1279,7 +1281,7 @@ public class SettingsStoreTests
     {
         using var tmp = new TempDir();
         string file = tmp.Combine("settings.json");
-        File.WriteAllText(file, """{"version":1,"card_size":205,"recent_limit":5000,"frequent_limit":1,"thumb_cache_mb":999999,"auto_refresh_seconds":0,"last_tab":"bogus","recent_cleared_at":"garbage","details_columns":{" Type ":9999,"bogus":1}}""");
+        File.WriteAllText(file, """{"version":1,"card_size":205,"recent_limit":5000,"frequent_limit":1,"thumb_cache_mb":999999,"thumb_memory_mb":1,"hidden_tabs_memory_mb":-5,"auto_refresh_seconds":0,"last_tab":"bogus","recent_cleared_at":"garbage","details_columns":{" Type ":9999,"bogus":1}}""");
         var store = new SettingsStore(file, FakeClock.Fixed());
         store.Load();
         var s = store.Current;
@@ -1288,6 +1290,8 @@ public class SettingsStoreTests
         Assert.Equal(500, s.RecentLimit);
         Assert.Equal(10, s.FrequentLimit);
         Assert.Equal(AppSettings.ThumbCacheMbMax, s.ThumbCacheMb);
+        Assert.Equal(AppSettings.ThumbMemoryMbMin, s.ThumbMemoryMb);
+        Assert.Equal(0, s.HiddenTabsMemoryMb);
         Assert.Equal(AppSettings.AutoRefreshSecondsMin, s.AutoRefreshSeconds);
         Assert.Equal(0, s.SelectedTab); // an unknown last_tab: 最近の履歴
         Assert.Null(s.RecentClearedAt);

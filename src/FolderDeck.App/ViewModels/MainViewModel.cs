@@ -54,6 +54,12 @@ public interface IMainView
     /// <summary>Resizes the text of the content areas to 文字の大きさ (<see cref="AppSettings.TextScale"/>, percent).</summary>
     void ApplyTextScale(int percent);
 
+    /// <summary>
+    /// The limit of what the cards of hidden tabs hold beyond the thumbnail cache
+    /// (<see cref="AppSettings.HiddenTabsMemoryMb"/>) changed, or the cache's own did: checked again at once.
+    /// </summary>
+    void ApplyHiddenTabsMemory(int megabytes);
+
     /// <summary>The edit box of a name is open, or a new folder / a typed name is being processed: no reload meanwhile.</summary>
     bool IsNameBusy { get; }
 
@@ -4092,6 +4098,16 @@ public sealed partial class MainViewModel : ObservableObject
         if (before.TextScale != after.TextScale)
         {
             View?.ApplyTextScale(after.TextScale);
+        }
+
+        if (before.ThumbMemoryMb != after.ThumbMemoryMb)
+        {
+            _services.Thumbnails.SetMemoryLimit(after.ThumbMemoryMb);
+        }
+
+        if (before.ThumbMemoryMb != after.ThumbMemoryMb || before.HiddenTabsMemoryMb != after.HiddenTabsMemoryMb)
+        {
+            View?.ApplyHiddenTabsMemory(after.HiddenTabsMemoryMb); // a larger cache holds more of the hidden cards' images
         }
 
         Message.Placement = MessagePlacements.FromSetting(after.MessagePosition); // before 設定を保存しました below: it shows in the new place

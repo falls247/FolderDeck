@@ -103,6 +103,12 @@ public sealed partial class SettingsViewModel : ObservableObject
     [ObservableProperty]
     private string _thumbCacheMbText;
 
+    [ObservableProperty]
+    private string _thumbMemoryMbText;
+
+    [ObservableProperty]
+    private string _hiddenTabsMemoryMbText;
+
     /// <summary>表示: タブバーの重複を許可する (<see cref="AppSettings.AllowDuplicateTabs"/>).</summary>
     [ObservableProperty]
     private bool _allowDuplicateTabs;
@@ -167,6 +173,8 @@ public sealed partial class SettingsViewModel : ObservableObject
         _recentLimitText = settings.RecentLimit.ToString(CultureInfo.InvariantCulture);
         _frequentLimitText = settings.FrequentLimit.ToString(CultureInfo.InvariantCulture);
         _thumbCacheMbText = settings.ThumbCacheMb.ToString(CultureInfo.InvariantCulture);
+        _thumbMemoryMbText = settings.ThumbMemoryMb.ToString(CultureInfo.InvariantCulture);
+        _hiddenTabsMemoryMbText = settings.HiddenTabsMemoryMb.ToString(CultureInfo.InvariantCulture);
         _allowDuplicateTabs = settings.AllowDuplicateTabs;
         _paneAutoRecord = settings.PaneAutoRecord;
         _paneReuseOpenTabs = settings.PaneReuseOpenTabs;
@@ -298,6 +306,10 @@ public sealed partial class SettingsViewModel : ObservableObject
 
     public int ThumbCacheMb { get; private set; }
 
+    public int ThumbMemoryMb { get; private set; }
+
+    public int HiddenTabsMemoryMb { get; private set; }
+
     public int AutoRefreshSeconds { get; private set; }
 
     /// <summary>The field that <see cref="Error"/> is about (the name of its text property), or null: the window shows its tab and focuses it.</summary>
@@ -337,9 +349,25 @@ public sealed partial class SettingsViewModel : ObservableObject
             return false;
         }
 
+        if (!int.TryParse(ThumbMemoryMbText.Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out int memoryMb) || memoryMb is < AppSettings.ThumbMemoryMbMin or > AppSettings.ThumbMemoryMbMax)
+        {
+            Error = $"メモリ上のサムネイルの上限は {AppSettings.ThumbMemoryMbMin}〜{AppSettings.ThumbMemoryMbMax} の整数（MB）で入力してください。";
+            ErrorField = nameof(ThumbMemoryMbText);
+            return false;
+        }
+
+        if (!int.TryParse(HiddenTabsMemoryMbText.Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out int hiddenMb) || hiddenMb is < 0 or > AppSettings.HiddenTabsMemoryMbMax)
+        {
+            Error = $"隠したタブが持つサムネイルの上限は 0〜{AppSettings.HiddenTabsMemoryMbMax} の整数（MB）で入力してください。";
+            ErrorField = nameof(HiddenTabsMemoryMbText);
+            return false;
+        }
+
         RecentLimit = recent;
         FrequentLimit = frequent;
         ThumbCacheMb = cacheMb;
+        ThumbMemoryMb = memoryMb;
+        HiddenTabsMemoryMb = hiddenMb;
         if (secondsOk)
         {
             AutoRefreshSeconds = seconds;
@@ -401,6 +429,8 @@ public sealed partial class SettingsViewModel : ObservableObject
         settings.RecentLimit = RecentLimit;
         settings.FrequentLimit = FrequentLimit;
         settings.ThumbCacheMb = ThumbCacheMb;
+        settings.ThumbMemoryMb = ThumbMemoryMb;
+        settings.HiddenTabsMemoryMb = HiddenTabsMemoryMb;
         settings.AutoRefresh = AutoRefresh;
         settings.AutoRefreshSeconds = AutoRefreshSeconds;
         settings.AllowDuplicateTabs = AllowDuplicateTabs;

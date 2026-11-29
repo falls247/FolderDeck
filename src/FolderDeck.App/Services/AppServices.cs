@@ -27,7 +27,8 @@ public sealed class AppServices : IDisposable
         Listings = new FolderListingCache(FileSystem, () => _filter);
         Thumbnails = new ThumbnailService(
             Path.Combine(stores.DataDirectory, ThumbCacheFolderName),
-            stores.Settings.Current.ThumbCacheMb * 1024L * 1024L);
+            stores.Settings.Current.ThumbCacheMb * 1024L * 1024L,
+            stores.Settings.Current.ThumbMemoryMb);
         TypeNames = new TypeNameCache(_typeNameWorker);
         Properties = new ShellPropertyCache(_propertyWorker);
     }

@@ -38,7 +38,7 @@ public sealed record ThumbResult(ImageSource? Image, ThumbMode Mode)
 
 /// <summary>
 /// Thumbnails and icons for cards (§6.4), with a 5 s timeout per call and an in-memory LRU
-/// (512 entries, also capped by bytes).
+/// capped by bytes (設定 thumb_memory_mb) and by a count in proportion (<see cref="CountFor"/>).
 /// <list type="bullet">
 /// <item>Pictures (<see cref="ImageDecoder.CanDecode"/>) are decoded by the app itself on a worker per
 /// core (less one, 2 to 8) and kept in its own disk cache (<see cref="ThumbDiskCache"/>).</item>
@@ -110,7 +110,7 @@ public sealed class ThumbnailService : IDisposable
     /// <summary>One core is left to the UI; below normal priority so decoding never makes scrolling stutter.</summary>
     private readonly StaWorkerPool _decoders = new(Math.Clamp(Environment.ProcessorCount - 1, 2, 8), "Decode", ThreadPriority.BelowNormal);
     private readonly ThumbDiskCache? _disk;
-    private readonly LruCache<string, ThumbResult> _cache = new(512, 192L * 1024 * 1024, r => EstimateBytes(r.Image));
+    private readonly LruCache<string, ThumbResult> _cache;
 
     /// <summary>
     /// Files shown with their extension's shared icon (<see cref="_extensionIcons"/>): kept apart so a
@@ -122,12 +122,53 @@ public sealed class ThumbnailService : IDisposable
 
     /// <param name="cacheDirectory">Folder of the picture thumbnail cache; null = no disk cache.</param>
     /// <param name="cacheMaxBytes">Upper limit of that folder; 0 or less = no disk cache.</param>
-    public ThumbnailService(string? cacheDirectory = null, long cacheMaxBytes = 0)
+    /// <param name="memoryMb">Upper limit of the memory cache, in megabytes (<see cref="SetMemoryLimit"/>).</param>
+    public ThumbnailService(string? cacheDirectory = null, long cacheMaxBytes = 0, int memoryMb = 192)
     {
+        _cache = new(CountFor(memoryMb), memoryMb * 1024L * 1024, r => EstimateBytes(r.Image), evicted: () => Evicted?.Invoke());
         if (cacheDirectory is not null && cacheMaxBytes > 0)
         {
             _disk = new ThumbDiskCache(cacheDirectory, cacheMaxBytes);
         }
+    }
+
+    /// <summary>
+    /// The memory cache let go of thumbnails (pushed out, resized, cleared). Raised on the thread
+    /// that caused it, often a worker: cards of hidden screens may now hold more outside the cache.
+    /// </summary>
+    public event Action? Evicted;
+
+    /// <summary>
+    /// The entry count that goes with a byte limit: 512 at the 192 MB of before (about a 256 px
+    /// thumbnail each), in proportion above, never below 512 (icons and small pictures weigh little
+    /// and would otherwise be capped by the count well under the bytes).
+    /// </summary>
+    public static int CountFor(int memoryMb) => (int)Math.Max(512, memoryMb * 8L / 3);
+
+    /// <summary>Changes the memory cache's limit (設定 thumb_memory_mb); a lower one lets go of the oldest at once.</summary>
+    public void SetMemoryLimit(int memoryMb) => _cache.Resize(CountFor(memoryMb), memoryMb * 1024L * 1024);
+
+    /// <summary>
+    /// The images the caches hold now (by reference): the memory cache's and the shared icons of
+    /// the extensions. A card whose image is not among them holds it by itself.
+    /// </summary>
+    public HashSet<ImageSource> HeldImages()
+    {
+        var held = new HashSet<ImageSource>(ReferenceEqualityComparer.Instance);
+        foreach (var result in _cache.Values())
+        {
+            if (result.Image is { } image)
+            {
+                held.Add(image);
+            }
+        }
+
+        foreach (var icon in _extensionIcons.Values)
+        {
+            held.Add(icon);
+        }
+
+        return held;
     }
 
     /// <summary>Rounds a pixel width up to the 256 / 512 buckets (better cache hits).</summary>
@@ -641,7 +682,8 @@ public sealed class ThumbnailService : IDisposable
             cancellationToken,
             CallTimeout);
 
-    private static long EstimateBytes(ImageSource? image) =>
+    /// <summary>The weight of an image in the memory cache (also how the hidden screens' cards are counted).</summary>
+    public static long EstimateBytes(ImageSource? image) =>
         image is BitmapSource b ? (long)b.PixelWidth * b.PixelHeight * 4 : 1024;
 }
 
@@ -652,17 +694,52 @@ public sealed class LruCache<TKey, TValue>
     private readonly object _gate = new();
     private readonly Dictionary<TKey, LinkedListNode<(TKey Key, TValue Value, long Bytes)>> _map;
     private readonly LinkedList<(TKey Key, TValue Value, long Bytes)> _order = new();
-    private readonly int _maxCount;
-    private readonly long _maxBytes;
     private readonly Func<TValue, long> _sizeOf;
+    private readonly Action? _evicted;
+    private int _maxCount;
+    private long _maxBytes;
     private long _bytes;
 
-    public LruCache(int maxCount, long maxBytes, Func<TValue, long> sizeOf, IEqualityComparer<TKey>? comparer = null)
+    /// <param name="evicted">Called (outside the lock) after entries were let go: pushed out by a limit, or cleared.</param>
+    public LruCache(int maxCount, long maxBytes, Func<TValue, long> sizeOf, IEqualityComparer<TKey>? comparer = null, Action? evicted = null)
     {
         _map = new(comparer);
         _maxCount = maxCount;
         _maxBytes = maxBytes;
         _sizeOf = sizeOf;
+        _evicted = evicted;
+    }
+
+    /// <summary>New limits; over them, the oldest entries go at once.</summary>
+    public void Resize(int maxCount, long maxBytes)
+    {
+        bool evicted;
+        lock (_gate)
+        {
+            _maxCount = maxCount;
+            _maxBytes = maxBytes;
+            evicted = TrimLocked(keep: null);
+        }
+
+        if (evicted)
+        {
+            _evicted?.Invoke();
+        }
+    }
+
+    /// <summary>A copy of the values held, newest first.</summary>
+    public List<TValue> Values()
+    {
+        lock (_gate)
+        {
+            var values = new List<TValue>(_map.Count);
+            foreach (var entry in _order)
+            {
+                values.Add(entry.Value);
+            }
+
+            return values;
+        }
     }
 
     public int Count
@@ -708,6 +785,7 @@ public sealed class LruCache<TKey, TValue>
     public void Set(TKey key, TValue value)
     {
         long bytes = _sizeOf(value);
+        bool evicted;
         lock (_gate)
         {
             if (_map.TryGetValue(key, out var existing))
@@ -719,22 +797,44 @@ public sealed class LruCache<TKey, TValue>
             var node = _order.AddFirst((key, value, bytes));
             _map[key] = node;
             _bytes += bytes;
-            while ((_map.Count > _maxCount || _bytes > _maxBytes) && _order.Last is { } last && last != node)
-            {
-                _order.RemoveLast();
-                _map.Remove(last.Value.Key);
-                _bytes -= last.Value.Bytes;
-            }
+            evicted = TrimLocked(keep: node);
+        }
+
+        if (evicted)
+        {
+            _evicted?.Invoke();
         }
     }
 
     public void Clear()
     {
+        bool evicted;
         lock (_gate)
         {
+            evicted = _map.Count > 0;
             _map.Clear();
             _order.Clear();
             _bytes = 0;
         }
+
+        if (evicted)
+        {
+            _evicted?.Invoke();
+        }
+    }
+
+    /// <summary>Lets go of the oldest entries over the limits (never <paramref name="keep"/>); true when any went.</summary>
+    private bool TrimLocked(LinkedListNode<(TKey Key, TValue Value, long Bytes)>? keep)
+    {
+        bool any = false;
+        while ((_map.Count > _maxCount || _bytes > _maxBytes) && _order.Last is { } last && last != keep)
+        {
+            _order.RemoveLast();
+            _map.Remove(last.Value.Key);
+            _bytes -= last.Value.Bytes;
+            any = true;
+        }
+
+        return any;
     }
 }
