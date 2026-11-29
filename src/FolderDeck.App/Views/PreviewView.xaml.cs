@@ -38,6 +38,7 @@ public partial class PreviewView : UserControl
             Root.Width = CardWidth;
             Picture.MaxHeight = BodyMaxHeight;
             Document.MaxHeight = BodyMaxHeight;
+            LinesClip.MaxHeight = BodyMaxHeight;
         }
     }
 
@@ -56,13 +57,17 @@ public partial class PreviewView : UserControl
     private bool _pressed;
     private Point _pressedAt;
 
+    /// <summary>The text lines scroll (<see cref="BeginReading"/>).</summary>
+    private bool _reading;
+
     public PreviewView()
     {
         InitializeComponent();
         AddHandler(MouseWheelEvent, new MouseWheelEventHandler((_, e) => e.Handled = true), handledEventsToo: true);
         Card.MouseLeftButtonDown += (_, e) =>
         {
-            _pressed = e.ClickCount == 1; // a double click must not open twice
+            // a double click must not open twice; a press on the lines' scroll bar only scrolls
+            _pressed = e.ClickCount == 1 && !IsOnScrollBar(e.OriginalSource);
             _pressedAt = e.GetPosition(Card);
         };
         Card.MouseLeftButtonUp += (_, e) =>
@@ -93,6 +98,23 @@ public partial class PreviewView : UserControl
             e.Handled = true;
             IsOverflowing = e.ExtentHeight > e.ViewportHeight + 0.5;
         };
+
+        // The text lines clip the same way until reading on; then the wheel scrolls the lines (their
+        // own scroll viewer takes it), and nearing their end asks for more.
+        LinesClip.PreviewMouseWheel += (_, e) => e.Handled = !_reading;
+        LinesClip.ScrollChanged += (_, e) =>
+        {
+            e.Handled = true;
+            IsOverflowing = e.ExtentHeight > e.ViewportHeight + 0.5;
+        };
+        LinesList.AddHandler(ScrollViewer.ScrollChangedEvent, new ScrollChangedEventHandler((_, e) =>
+        {
+            e.Handled = true; // the lines' own scrolling: not LinesClip's
+            if (_reading && e.VerticalOffset + e.ViewportHeight >= e.ExtentHeight - (NearEndScreens * e.ViewportHeight))
+            {
+                NearEnd?.Invoke(this);
+            }
+        }));
         DataContextChanged += (_, e) =>
         {
             if (e.OldValue is PreviewViewModel old)
@@ -118,6 +140,28 @@ public partial class PreviewView : UserControl
     /// file out to other apps. The press no longer counts as a click.
     /// </summary>
     public event Action<PreviewView>? DragRequested;
+
+    /// <summary>While reading on: the lines were scrolled to within <see cref="NearEndScreens"/> screens of their end.</summary>
+    public event Action<PreviewView>? NearEnd;
+
+    /// <summary>How close (in heights of the shown lines) to the end of the lines asks for more.</summary>
+    private const double NearEndScreens = 2;
+
+    /// <summary>
+    /// The text starts reading on: its frame keeps the height it shows now (so the card neither grows
+    /// nor moves; the footer line already shows), and the lines scroll inside it. Once per preview.
+    /// </summary>
+    public void BeginReading()
+    {
+        if (_reading)
+        {
+            return;
+        }
+
+        _reading = true;
+        double shown = LinesClip.ActualHeight - LinesFrame.Margin.Top - LinesFrame.Margin.Bottom;
+        LinesFrame.Height = Math.Max(0, Math.Min(LinesFrame.ActualHeight, shown));
+    }
 
     /// <summary>The visible card (without the shadow margin).</summary>
     public FrameworkElement CardElement => Card;
@@ -150,6 +194,23 @@ public partial class PreviewView : UserControl
 
         _pressed = false; // a drag never opens the file on mouse up
         DragRequested?.Invoke(this);
+    }
+
+    /// <summary>
+    /// The press is inside a scroll bar: its thumb and page buttons take the press themselves, but
+    /// not the edge around its track, which would otherwise open (or drag) the file.
+    /// </summary>
+    private static bool IsOnScrollBar(object source)
+    {
+        for (var d = source as DependencyObject; d is Visual; d = VisualTreeHelper.GetParent(d))
+        {
+            if (d is System.Windows.Controls.Primitives.ScrollBar)
+            {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     private void OnModelPropertyChanged(object? sender, PropertyChangedEventArgs e)

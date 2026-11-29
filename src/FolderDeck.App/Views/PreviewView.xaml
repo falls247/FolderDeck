@@ -2,13 +2,14 @@
              xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:core="clr-namespace:FolderDeck.Core.Listing;assembly=FolderDeck.Core"
+             xmlns:local="clr-namespace:FolderDeck.Views"
              Focusable="False" Background="Transparent" Opacity="0"
              FontFamily="{StaticResource Font.UI}">
     <!--
       Preview of a file row, hosted in a Popup beside the list like a flyout: a picture (image,
       shell thumbnail, embedded cover), the first lines of a text file / Word document, or the
       first cells of a sheet. Same frame as FlyoutView; the outer margin is PreviewView.ShadowMargin.
-      Width 320 and MaxHeight 420 below are the Medium size; PreviewView.Size sets them per preview.
+      Width 320 and the MaxHeight 420s below are the Medium size; PreviewView.Size sets them per preview.
     -->
     <Grid x:Name="Root" Margin="16" Width="320">
         <Border CornerRadius="10" Background="{StaticResource Flyout.Bg}">
@@ -27,8 +28,9 @@
                 <TextBlock DockPanel.Dock="Top" Text="{Binding InfoText}" FontSize="11" Foreground="{StaticResource Overlay.Muted}"
                            TextTrimming="CharacterEllipsis" Margin="2,0,2,8" />
 
-                <!-- shown when the file goes on past the excerpt, or the excerpt is taller than the card -->
-                <TextBlock DockPanel.Dock="Bottom" Text="（以下省略）" FontSize="11" Foreground="{StaticResource Overlay.Muted}" Margin="2,6,2,0">
+                <!-- shown when the file goes on past the excerpt, or the excerpt is taller than the card,
+                     and while reading on (then it says how that goes: PreviewReading) -->
+                <TextBlock DockPanel.Dock="Bottom" Text="{Binding FooterText}" FontSize="11" Foreground="{StaticResource Overlay.Muted}" Margin="2,6,2,0">
                     <TextBlock.Style>
                         <Style TargetType="{x:Type TextBlock}">
                             <Setter Property="Visibility" Value="Collapsed" />
@@ -37,6 +39,9 @@
                                     <Setter Property="Visibility" Value="Visible" />
                                 </DataTrigger>
                                 <DataTrigger Binding="{Binding IsOverflowing, RelativeSource={RelativeSource AncestorType={x:Type UserControl}}}" Value="True">
+                                    <Setter Property="Visibility" Value="Visible" />
+                                </DataTrigger>
+                                <DataTrigger Binding="{Binding IsReading}" Value="True">
                                     <Setter Property="Visibility" Value="Visible" />
                                 </DataTrigger>
                                 <DataTrigger Binding="{Binding ShowDocument}" Value="False">
@@ -52,35 +57,67 @@
                            MaxHeight="420" HorizontalAlignment="Center" VerticalAlignment="Top"
                            RenderOptions.BitmapScalingMode="HighQuality" />
 
-                    <!-- text / table: clipped to the card, never scrolled -->
+                    <!--
+                      text file: monospace, one line each. Clipped to the card like Document below until
+                      the pointer rests on the preview: then PreviewView.BeginReading fixes the frame at its
+                      shown height, and the lines read on (PreviewReading) scroll inside it.
+                    -->
+                    <ScrollViewer x:Name="LinesClip" MaxHeight="420" Focusable="False" CanContentScroll="False"
+                                  VerticalScrollBarVisibility="Hidden" HorizontalScrollBarVisibility="Disabled"
+                                  Visibility="{Binding HasLines, Converter={StaticResource BoolToVis}}">
+                        <Border x:Name="LinesFrame" Margin="2,0,2,0" BorderBrush="{StaticResource Overlay.Divider}" BorderThickness="1" CornerRadius="4" Padding="6,4">
+                            <local:PreviewLinesList x:Name="LinesList" ItemsSource="{Binding Lines}" Focusable="False"
+                                                    ScrollViewer.HorizontalScrollBarVisibility="Disabled"
+                                                    ScrollViewer.CanContentScroll="True"
+                                                    VirtualizingPanel.IsVirtualizing="True"
+                                                    VirtualizingPanel.VirtualizationMode="Recycling"
+                                                    VirtualizingPanel.ScrollUnit="Pixel">
+                                <local:PreviewLinesList.Style>
+                                    <Style TargetType="{x:Type local:PreviewLinesList}">
+                                        <Setter Property="ScrollViewer.VerticalScrollBarVisibility" Value="Hidden" />
+                                        <Style.Triggers>
+                                            <DataTrigger Binding="{Binding IsReading}" Value="True">
+                                                <Setter Property="ScrollViewer.VerticalScrollBarVisibility" Value="Auto" />
+                                            </DataTrigger>
+                                        </Style.Triggers>
+                                    </Style>
+                                </local:PreviewLinesList.Style>
+                                <local:PreviewLinesList.Resources>
+                                    <Style TargetType="{x:Type ScrollBar}" BasedOn="{StaticResource ScrollBar.Overlay}" />
+                                </local:PreviewLinesList.Resources>
+                                <local:PreviewLinesList.Template>
+                                    <ControlTemplate TargetType="{x:Type local:PreviewLinesList}">
+                                        <ScrollViewer x:Name="PART_Scroll" Focusable="False" Padding="0"
+                                                      CanContentScroll="{TemplateBinding ScrollViewer.CanContentScroll}"
+                                                      HorizontalScrollBarVisibility="{TemplateBinding ScrollViewer.HorizontalScrollBarVisibility}"
+                                                      VerticalScrollBarVisibility="{TemplateBinding ScrollViewer.VerticalScrollBarVisibility}">
+                                            <ItemsPresenter />
+                                        </ScrollViewer>
+                                    </ControlTemplate>
+                                </local:PreviewLinesList.Template>
+                                <local:PreviewLinesList.ItemsPanel>
+                                    <ItemsPanelTemplate>
+                                        <VirtualizingStackPanel />
+                                    </ItemsPanelTemplate>
+                                </local:PreviewLinesList.ItemsPanel>
+                                <local:PreviewLinesList.ItemTemplate>
+                                    <DataTemplate>
+                                        <TextBlock Text="{Binding Text}" FontFamily="{StaticResource Font.Mono}" FontSize="11.5"
+                                                   TextWrapping="NoWrap" TextTrimming="CharacterEllipsis" />
+                                    </DataTemplate>
+                                </local:PreviewLinesList.ItemTemplate>
+                            </local:PreviewLinesList>
+                        </Border>
+                    </ScrollViewer>
+
+                    <!-- Word document / sheet: clipped to the card, never scrolled -->
                     <ScrollViewer x:Name="Document" MaxHeight="420" Focusable="False" CanContentScroll="False"
                                   VerticalScrollBarVisibility="Hidden" HorizontalScrollBarVisibility="Disabled"
-                                  Visibility="{Binding ShowDocument, Converter={StaticResource BoolToVis}}">
+                                  Visibility="{Binding ShowDocumentBlocks, Converter={StaticResource BoolToVis}}">
                         <StackPanel Margin="2,0,2,0">
                             <TextBlock Text="{Binding Caption}" FontSize="11" Foreground="{StaticResource Overlay.Muted}"
                                        TextTrimming="CharacterEllipsis" Margin="0,0,0,4"
                                        Visibility="{Binding ShowCaption, Converter={StaticResource BoolToVis}}" />
-
-                            <!-- text file: monospace, one line each -->
-                            <Border BorderBrush="{StaticResource Overlay.Divider}" BorderThickness="1" CornerRadius="4" Padding="6,4">
-                                <Border.Style>
-                                    <Style TargetType="{x:Type Border}">
-                                        <Style.Triggers>
-                                            <DataTrigger Binding="{Binding Lines}" Value="{x:Null}">
-                                                <Setter Property="Visibility" Value="Collapsed" />
-                                            </DataTrigger>
-                                        </Style.Triggers>
-                                    </Style>
-                                </Border.Style>
-                                <ItemsControl ItemsSource="{Binding Lines}" Focusable="False">
-                                    <ItemsControl.ItemTemplate>
-                                        <DataTemplate>
-                                            <TextBlock Text="{Binding}" FontFamily="{StaticResource Font.Mono}" FontSize="11.5"
-                                                       TextWrapping="NoWrap" TextTrimming="CharacterEllipsis" />
-                                        </DataTemplate>
-                                    </ItemsControl.ItemTemplate>
-                                </ItemsControl>
-                            </Border>
 
                             <!-- Word document: wrapped paragraphs, headings bold -->
                             <ItemsControl ItemsSource="{Binding Paragraphs}" Focusable="False">

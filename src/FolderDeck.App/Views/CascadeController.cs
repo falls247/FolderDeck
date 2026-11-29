@@ -67,6 +67,9 @@ public sealed class CascadeController
     private readonly DispatcherTimer _exitTimer;
     private readonly DispatcherTimer _previewTimer;
     private readonly DispatcherTimer _previewCloseTimer;
+
+    /// <summary>The pointer rests on a text preview: it reads on and scrolls (<see cref="BeginReading"/>).</summary>
+    private readonly DispatcherTimer _previewReadTimer;
     private readonly DispatcherTimer _foregroundTimer;
     private readonly PreviewTextCache _previewTexts = new();
 
@@ -158,6 +161,7 @@ public sealed class CascadeController
         _exitTimer = NewTimer(HoverTimings.Exit, OnExitTimer);
         _previewTimer = NewTimer(HoverTimings.Preview, OnPreviewTimer);
         _previewCloseTimer = NewTimer(HoverTimings.Grace, OnPreviewCloseTimer);
+        _previewReadTimer = NewTimer(HoverTimings.PreviewRead, OnPreviewReadTimer);
         _foregroundTimer = NewTimer(HoverTimings.ForegroundWatch, OnForegroundTimer);
         _menus.MenuOpened += () => _menuOpen = true;
         _menus.MenuClosed += () =>
@@ -632,6 +636,7 @@ public sealed class CascadeController
         _exitTimer.Stop();
         _previewTimer.Stop();
         _previewCloseTimer.Stop();
+        _previewReadTimer.Stop();
         _pendingOpen = null;
         _pendingPreview = null;
         ClearPendingAnchor();
@@ -1659,6 +1664,41 @@ public sealed class CascadeController
         ClosePreview();
     }
 
+    /// <summary>The pointer rested <see cref="HoverTimings.PreviewRead"/> on the preview: a text one reads on.</summary>
+    private void OnPreviewReadTimer()
+    {
+        _previewReadTimer.Stop();
+        if (_nativeMenu || _dragging)
+        {
+            return; // frozen under Explorer's menu, hidden during a drag
+        }
+
+        if (_preview is { } preview && preview.View.IsMouseOver && CanRead(preview))
+        {
+            BeginReading(preview);
+        }
+    }
+
+    /// <summary>
+    /// A shown text preview that has more than it shows: the file goes on past the excerpt, or the
+    /// excerpt is taller than the card (then it only scrolls). A cloud-only file never gets here: it
+    /// has no excerpt (the preview fell back to a picture or a note).
+    /// </summary>
+    private static bool CanRead(Preview p) =>
+        p.Reading is null
+        && p.IsRevealed
+        && p.Model is { HasLines: true, Excerpt: { } excerpt }
+        && (excerpt.Continuation is not null || p.View.IsOverflowing);
+
+    /// <summary>Fixes the card's size, lets the lines scroll and starts reading on (PreviewReading).</summary>
+    private void BeginReading(Preview p)
+    {
+        p.View.BeginReading();
+        p.Model.IsReading = true;
+        p.Reading = new PreviewReading(p.Row.Path, p.Model, p.Model.Excerpt!, () => ReferenceEquals(_preview, p), p.Cts.Token);
+        p.Reading.Want(p.Model.Lines!.Count + PreviewReading.PrefetchLines);
+    }
+
     private void OpenPreview(Level parent, EntryRowViewModel row)
     {
         CloseFrom(parent.Index + 1); // the preview takes the child's place
@@ -1749,8 +1789,23 @@ public sealed class CascadeController
                 _openTimer.Stop();
                 _pendingOpen = null;
             }
+
+            // Resting on a text preview reads it on (decided when the wait is over: OnPreviewReadTimer).
+            if (preview.Reading is null && preview.Model.Excerpt is not null)
+            {
+                Restart(_previewReadTimer);
+            }
         };
-        view.MouseLeave += (_, _) => Restart(_exitTimer);
+        view.MouseLeave += (_, _) =>
+        {
+            if (ReferenceEquals(_preview, preview))
+            {
+                _previewReadTimer.Stop();
+            }
+
+            Restart(_exitTimer);
+        };
+        view.NearEnd += _ => preview.Reading?.Want((preview.Model.Lines?.Count ?? 0) + PreviewReading.PrefetchLines);
         TrackPointer(view);
         view.Clicked += _ => OnPreviewClicked(preview);
         view.ContextMenuRequested += _ => ShowMenu(preview.Item, view.CardElement);
@@ -1841,6 +1896,11 @@ public sealed class CascadeController
 
                 if (ShowExcerpt(preview.Model, excerpt))
                 {
+                    if (excerpt is TextExcerpt && preview.View.IsMouseOver)
+                    {
+                        Restart(_previewReadTimer); // the pointer came before the text: the wait starts now
+                    }
+
                     return;
                 }
 
@@ -2044,6 +2104,7 @@ public sealed class CascadeController
     private void ClosePreview()
     {
         _previewCloseTimer.Stop();
+        _previewReadTimer.Stop();
         if (_preview is not { } preview)
         {
             return;
@@ -2619,6 +2680,9 @@ public sealed class CascadeController
 
         /// <summary>Faded in (once).</summary>
         public bool IsRevealed { get; set; }
+
+        /// <summary>A text preview that reads on and scrolls (set once, by <see cref="BeginReading"/>).</summary>
+        public PreviewReading? Reading { get; set; }
 
         public int TargetX { get; set; }
 

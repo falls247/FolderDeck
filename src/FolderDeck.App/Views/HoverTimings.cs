@@ -23,6 +23,13 @@ public static class HoverTimings
     /// <summary>Rest on an image / presentation row before its preview appears.</summary>
     public static readonly TimeSpan Preview = TimeSpan.FromMilliseconds(150);
 
+    /// <summary>
+    /// Rest on a text preview before it reads on past its excerpt and scrolls (the same wait as the
+    /// overlay's, always the active window's). Declared after <see cref="Overlay"/>: a static field set
+    /// from one declared later would read zero.
+    /// </summary>
+    public static readonly TimeSpan PreviewRead = Overlay;
+
     /// <summary>Time on a file row / blank space before the open child closes.</summary>
     public static readonly TimeSpan Grace = TimeSpan.FromMilliseconds(300);
 
