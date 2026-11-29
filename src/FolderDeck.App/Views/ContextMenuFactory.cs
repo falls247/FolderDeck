@@ -492,7 +492,7 @@ public sealed class ContextMenuFactory
 
     /// <summary>
     /// The menu of a 登録ペイン row of the sidebar: 開く, 現在のペインで上書き (a group on screen and 自動記録
-    /// off), 名前の変更, 削除.
+    /// off), 現在のグループを閉じる (its group is open), 名前の変更, 削除.
     /// </summary>
     public void ShowRegisteredPane(RegisteredPaneItemViewModel row, FrameworkElement target)
     {
@@ -500,6 +500,7 @@ public sealed class ContextMenuFactory
         {
             new("開く", OpenGlyph, true, () => _ = _vm.OpenRegisteredPaneAsync(row)),
             new("現在のペインで上書き", SaveGlyph, _vm.CanOverwriteRegisteredPane(row), () => _vm.OverwriteRegisteredPane(row)),
+            new("現在のグループを閉じる", ClosePaneGlyph, _vm.HasOpenGroup(row), () => _ = _vm.CloseGroupOfAsync(row)),
             MenuEntry.Separator,
             new("名前の変更", RenameGlyph, true, () => _vm.RenameRegisteredPane(row)),
             new("削除", DeleteGlyph, true, () => _vm.DeleteRegisteredPane(row)),
@@ -578,7 +579,7 @@ public sealed class ContextMenuFactory
 
     /// <summary>
     /// 「並べ替え」 ▶ of the blank area: the modes of the toolbar's sort menu (<see cref="CardSortModes.All"/>),
-    /// the shown tab's one checked, and on 最近の履歴 / よく使う項目 「手動の並びをリセット」. For the tab of
+    /// the shown tab's one checked, and on 最近の履歴 / よく使う項目 and folder tabs 「手動の並びをリセット」. For the tab of
     /// the right click only (RunEntry may run the action after the menu closed; a tab switch meanwhile drops it).
     /// </summary>
     private MenuEntry SortEntry()

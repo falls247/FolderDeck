@@ -125,6 +125,117 @@ public class CardOrderStoreTests
     }
 
     [Fact]
+    public void FolderOrder_RoundTrip_OneFolderPerPath_NamesCleaned_ListsUntouched()
+    {
+        using var tmp = new TempDir();
+        string file = tmp.Combine("card_order.json");
+        var store = new CardOrderStore(file, FakeClock.Fixed());
+        store.Load();
+        store.Set(CardOrderList.Recent, [@"C:\a"]);
+        Assert.False(store.HasFolderOrder(@"C:\Data\Work"));
+
+        Assert.True(store.SetFolder(@"C:\Data\Work\", ["b.txt", "資料", "B.TXT", "", @"x\y", "a.txt"]));
+        Assert.Equal(["b.txt", "資料", "a.txt"], store.GetFolder(@"c:\data\work"));
+        Assert.False(store.SetFolder(@"C:\data\WORK", ["b.txt", "資料", "a.txt"]));
+        store.Flush();
+
+        var reloaded = new CardOrderStore(file, FakeClock.Fixed());
+        reloaded.Load();
+        Assert.Equal(LoadStatus.Loaded, reloaded.LoadStatus);
+        Assert.True(reloaded.HasFolderOrder(@"C:\Data\Work"));
+        Assert.Equal(["b.txt", "資料", "a.txt"], reloaded.GetFolder(@"C:\Data\Work"));
+        Assert.Equal([@"C:\a"], reloaded.Get(CardOrderList.Recent));
+        Assert.Empty(reloaded.Get(CardOrderList.Frequent));
+    }
+
+    [Fact]
+    public void FolderOrder_FileOfEarlierVersion_LoadsAndKeepsItsListsWhenSaved()
+    {
+        using var tmp = new TempDir();
+        string file = tmp.Combine("card_order.json");
+        File.WriteAllText(file, """{"version":1,"recent":["C:\\r"],"frequent":["D:\\f"]}""");
+        var store = new CardOrderStore(file, FakeClock.Fixed());
+        store.Load();
+        Assert.Equal(LoadStatus.Loaded, store.LoadStatus);
+        Assert.Empty(store.GetFolder(@"C:\r"));
+
+        store.SetFolder(@"E:\x", ["a", "b"]);
+        store.Flush();
+        Assert.Contains("\"folders\"", File.ReadAllText(file));
+
+        var reloaded = new CardOrderStore(file, FakeClock.Fixed());
+        reloaded.Load();
+        Assert.Equal(LoadStatus.Loaded, reloaded.LoadStatus);
+        Assert.Equal([@"C:\r"], reloaded.Get(CardOrderList.Recent));
+        Assert.Equal([@"D:\f"], reloaded.Get(CardOrderList.Frequent));
+        Assert.Equal(["a", "b"], reloaded.GetFolder(@"E:\x"));
+    }
+
+    [Fact]
+    public void FolderOrder_Caps_DropTheFoldersOrderedLongestAgo()
+    {
+        using var tmp = new TempDir();
+        var store = new CardOrderStore(tmp.Combine("card_order.json"), FakeClock.Fixed());
+        store.Load();
+
+        // per folder
+        store.SetFolder(@"C:\big", Enumerable.Range(0, CardOrderStore.MaxFolderEntries + 5).Select(i => $"f{i}"));
+        Assert.Equal(CardOrderStore.MaxFolderEntries, store.GetFolder(@"C:\big").Count);
+
+        // number of folders: setting one again makes it the most recent
+        for (int i = 0; i < CardOrderStore.MaxFolders; i++)
+        {
+            store.SetFolder($@"C:\f{i}", ["a"]);
+        }
+
+        Assert.False(store.HasFolderOrder(@"C:\big"));
+        store.SetFolder(@"C:\f0", ["b"]);
+        store.SetFolder(@"C:\one-more", ["a"]);
+        Assert.True(store.HasFolderOrder(@"C:\f0"));
+        Assert.False(store.HasFolderOrder(@"C:\f1"));
+
+        // names of all folders together
+        int full = CardOrderStore.MaxTotalFolderEntries / CardOrderStore.MaxFolderEntries;
+        for (int i = 0; i <= full; i++)
+        {
+            store.SetFolder($@"D:\g{i}", Enumerable.Range(0, CardOrderStore.MaxFolderEntries).Select(n => $"n{n}"));
+        }
+
+        Assert.False(store.HasFolderOrder(@"D:\g0"));
+        Assert.True(store.HasFolderOrder(@"D:\g1"));
+        Assert.True(store.HasFolderOrder($@"D:\g{full}"));
+        Assert.False(store.HasFolderOrder(@"C:\f0"));
+        store.Flush();
+    }
+
+    [Fact]
+    public void FolderOrder_RenamedItemKeepsItsSlot_RenamedFolderTakesItsOrders_ClearForgets()
+    {
+        using var tmp = new TempDir();
+        var store = new CardOrderStore(tmp.Combine("card_order.json"), FakeClock.Fixed());
+        store.Load();
+        store.SetFolder(@"C:\p", ["c.txt", "sub", "a.txt"]);
+        store.SetFolder(@"C:\p\sub", ["y", "x"]);
+        store.SetFolder(@"C:\p\sub\deep", ["2", "1"]);
+
+        Assert.True(store.Repath(@"C:\p\c.txt", @"C:\p\z.txt"));
+        Assert.Equal(["z.txt", "sub", "a.txt"], store.GetFolder(@"C:\p"));
+        Assert.False(store.Repath(@"C:\p\none.txt", @"C:\p\other.txt"));
+
+        Assert.True(store.Repath(@"C:\p\sub", @"C:\p\renamed"));
+        Assert.Equal(["z.txt", "renamed", "a.txt"], store.GetFolder(@"C:\p"));
+        Assert.Equal(["y", "x"], store.GetFolder(@"C:\p\renamed"));
+        Assert.Equal(["2", "1"], store.GetFolder(@"C:\p\renamed\deep"));
+        Assert.False(store.HasFolderOrder(@"C:\p\sub"));
+
+        Assert.True(store.ClearFolder(@"C:\p\renamed"));
+        Assert.False(store.HasFolderOrder(@"C:\p\renamed"));
+        Assert.False(store.ClearFolder(@"C:\p\renamed"));
+        Assert.True(store.HasFolderOrder(@"C:\p"));
+        store.Flush();
+    }
+
+    [Fact]
     public void DataStores_IncludesCardOrders()
     {
         using var tmp = new TempDir();

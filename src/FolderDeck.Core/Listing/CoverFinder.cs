@@ -1,5 +1,4 @@
 using FolderDeck.Core.Infrastructure;
-using FolderDeck.Core.Paths;
 
 namespace FolderDeck.Core.Listing;
 
@@ -100,8 +99,4 @@ public static class CoverFinder
 
         return null;
     }
-
-    /// <summary>Natural-order helper for callers that hold unsorted names.</summary>
-    public static IOrderedEnumerable<string> OrderNatural(IEnumerable<string> names) =>
-        names.OrderBy(n => n, NaturalComparer.Instance);
 }

@@ -97,6 +97,55 @@ public static class SourceProbe
         }
     }
 
+    /// <summary>
+    /// The first of <paramref name="paths"/> that is a folder (in their order), looked for on one thread of
+    /// its own: all the paths in one walk, however many. <c>Unsure</c>: the time ran out before the walk
+    /// found a folder or reached the end (the walk then stops at its next path; one that does not answer
+    /// keeps its thread). Never faults.
+    /// </summary>
+    public static async Task<(string? Folder, bool Unsure)> FirstFolderAsync(IReadOnlyList<string> paths, TimeSpan timeout)
+    {
+        ArgumentNullException.ThrowIfNull(paths);
+        if (paths.Count == 0)
+        {
+            return (null, false);
+        }
+
+        using var stop = new CancellationTokenSource();
+        var token = stop.Token;
+        Task<string?> work = Task.Factory.StartNew(
+            () =>
+            {
+                foreach (string path in paths)
+                {
+                    if (token.IsCancellationRequested)
+                    {
+                        return null;
+                    }
+
+                    if (!string.IsNullOrWhiteSpace(path) && Directory.Exists(path))
+                    {
+                        return path;
+                    }
+                }
+
+                return null;
+            },
+            CancellationToken.None,
+            TaskCreationOptions.LongRunning,
+            TaskScheduler.Default);
+        try
+        {
+            return (await work.WaitAsync(Clamp(timeout)).ConfigureAwait(false), false);
+        }
+        catch (TimeoutException)
+        {
+            stop.Cancel();
+            AppLog.Warn($"SourceProbe: no answer within {timeout} while looking for a folder among {paths.Count} items.");
+            return (null, true);
+        }
+    }
+
     /// <summary><c>WaitAsync</c> rejects negative values other than the infinite one.</summary>
     private static TimeSpan Clamp(TimeSpan timeout) =>
         timeout < TimeSpan.Zero && timeout != Timeout.InfiniteTimeSpan ? TimeSpan.Zero : timeout;

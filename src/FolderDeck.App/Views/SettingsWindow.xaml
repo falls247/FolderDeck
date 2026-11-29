@@ -259,7 +259,25 @@
                         <TextBlock x:Name="CacheLabel" Text="キャッシュの上限（MB、0〜8192。0 で保存しない）" VerticalAlignment="Center" TextWrapping="Wrap" />
                         <TextBox x:Name="CacheBox" AutomationProperties.LabeledBy="{Binding ElementName=CacheLabel}" InputMethod.IsInputMethodEnabled="False" Grid.Column="1" Style="{StaticResource Input}" Text="{Binding ThumbCacheMbText, UpdateSourceTrigger=PropertyChanged}" Margin="0,3" />
                     </Grid>
-                    <TextBlock Text="一度表示した画像のサムネイルをデータフォルダの thumbs に保存し、次からすぐ表示します。変更は次回の起動から有効です。"
+                    <TextBlock Text="一度表示した画像のサムネイルをデータフォルダの thumbs に保存し、次からすぐ表示します。ディスク上の上限で、メモリ上の上限は下の設定です。変更は次回の起動から有効です。"
+                               Style="{StaticResource Help}" />
+
+                    <TextBlock Text="メモリ上のサムネイル" Style="{StaticResource Section}" />
+                    <Grid Margin="0,0,0,2">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="90" />
+                        </Grid.ColumnDefinitions>
+                        <Grid.RowDefinitions>
+                            <RowDefinition Height="Auto" />
+                            <RowDefinition Height="Auto" />
+                        </Grid.RowDefinitions>
+                        <TextBlock x:Name="MemoryLabel" Text="キャッシュの上限（MB、32〜4096）" VerticalAlignment="Center" TextWrapping="Wrap" />
+                        <TextBox x:Name="MemoryBox" AutomationProperties.LabeledBy="{Binding ElementName=MemoryLabel}" InputMethod.IsInputMethodEnabled="False" Grid.Column="1" Style="{StaticResource Input}" Text="{Binding ThumbMemoryMbText, UpdateSourceTrigger=PropertyChanged}" Margin="0,3" />
+                        <TextBlock x:Name="HiddenLabel" Grid.Row="1" Text="隠したタブがキャッシュの外で持つ上限（MB、0〜4096）" VerticalAlignment="Center" TextWrapping="Wrap" />
+                        <TextBox x:Name="HiddenBox" AutomationProperties.LabeledBy="{Binding ElementName=HiddenLabel}" InputMethod.IsInputMethodEnabled="False" Grid.Row="1" Grid.Column="1" Style="{StaticResource Input}" Text="{Binding HiddenTabsMemoryMbText, UpdateSourceTrigger=PropertyChanged}" Margin="0,3" />
+                    </Grid>
+                    <TextBlock Text="表示したサムネイルをメモリに置いておく量です。隠したタブのカードは、キャッシュから追い出されたサムネイルも持ち続けます。その合計が 2 つ目の上限を超えると、古く隠したタブからカードを手放します（戻したときに作り直します）。0 にすると、隠したタブはキャッシュの外のサムネイルを持ちません。変更は OK ですぐ有効です。"
                                Style="{StaticResource Help}" />
 
                     <TextBlock Text="データフォルダ" Style="{StaticResource Section}" />

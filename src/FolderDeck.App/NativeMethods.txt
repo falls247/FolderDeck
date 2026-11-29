@@ -11,7 +11,6 @@ SHGFI_FLAGS
 SHGetImageList
 Windows.Win32.UI.Controls.IImageList
 DestroyIcon
-DeleteObject
 GetObject
 BITMAP
 BITMAPINFO
@@ -33,7 +32,6 @@ ShowWindow
 IsIconic
 GetShortPathName
 GetCursorPos
-CoInitializeEx
 GetForegroundWindow
 GetWindowThreadProcessId
 AssocQueryString
@@ -63,14 +61,12 @@ GlobalLock
 GlobalUnlock
 GlobalSize
 GlobalFree
-CLIPBOARD_FORMAT
 WM_CLIPBOARDUPDATE
 IContextMenu
 IContextMenu2
 IContextMenu3
 IShellFolder
 IShellItemArray
-SHParseDisplayName
 SHBindToParent
 SHBindToObject
 SHCreateShellItemArrayFromIDLists
@@ -110,7 +106,6 @@ DBT_DEVICEARRIVAL
 DBT_DEVICEREMOVECOMPLETE
 SIGDN
 FILEOPERATION_FLAGS
-GetClipboardOwner
 CMINVOKECOMMANDINFO
 MENUITEMINFOW
 TPMPARAMS

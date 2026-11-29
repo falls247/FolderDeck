@@ -274,6 +274,23 @@ public class ManualOrderTests
         var order = ManualOrder.Apply<string>([@"C:\Data\a.txt", @"C:\Data\B"], [@"c:\data\b", @"C:\DATA\A.TXT"], s => s);
         Assert.Equal([@"C:\Data\B", @"C:\Data\a.txt"], order);
     }
+
+    [Fact]
+    public void WithMissing_KeepsMissingKeysAfterTheirSavedPredecessor()
+    {
+        // X follows b, Y leads (nothing listed before it); back in place once listed again
+        var saved = ManualOrder.WithMissing(["b", "c", "a"], ["Y", "a", "b", "X", "c"]);
+        Assert.Equal(["Y", "b", "X", "c", "a"], saved);
+        Assert.Equal(["b", "X", "c", "a"], Apply(["a", "b", "c", "X"], [.. saved]));
+    }
+
+    [Fact]
+    public void WithMissing_DropsMissingKeysOverTheLimit_NeverListedOnes()
+    {
+        // b and B are one key; x / X too; Z (the last saved) is over the limit
+        Assert.Equal(["b", "X", "a"], ManualOrder.WithMissing(["b", "a"], ["a", "B", "X", "x", "Z"], limit: 3));
+        Assert.Equal(["b", "a"], ManualOrder.WithMissing(["b", "a"], ["X", "a"], limit: 1));
+    }
 }
 
 public class PathSetTests

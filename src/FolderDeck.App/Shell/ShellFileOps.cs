@@ -141,14 +141,14 @@ public static class ShellFileOps
 
     private static unsafe ShellOpResult Rename(string path, string newName, nint owner)
     {
-        if (!Exists(path))
+        if (!ShellInterop.Exists(path))
         {
             return new ShellOpResult(ShellOpOutcome.Failed, null, $"「{PathTools.DisplayName(path)}」が見つかりません。");
         }
 
         string target = Path.Join(PathTools.ParentOf(path), newName);
         bool sameItem = string.Equals(PathTools.DisplayName(path), newName, StringComparison.OrdinalIgnoreCase);
-        if (!sameItem && Exists(target))
+        if (!sameItem && ShellInterop.Exists(target))
         {
             return new ShellOpResult(ShellOpOutcome.NameTaken, null);
         }
@@ -158,20 +158,15 @@ public static class ShellFileOps
         var sink = new Sink();
         try
         {
-            HRESULT hr = PInvoke.SHCreateItemFromParsingName(ShellActions.ShellPath(path), null, out IShellItem item);
-            if (hr.Failed || item is null)
+            IShellItem? item = ItemFromParsingName(ShellActions.ShellPath(path), out HRESULT hr);
+            if (item is null)
             {
                 return new ShellOpResult(ShellOpOutcome.Failed, null, Marshal.GetExceptionForHR(hr.Value)?.Message ?? "項目が見つかりません。");
             }
 
             itemObject = item;
-            var operation = (IFileOperation)new FileOperation();
+            var operation = NewOperation(Flags, owner);
             operationObject = operation;
-            operation.SetOperationFlags(Flags);
-            if (owner != 0)
-            {
-                operation.SetOwnerWindow(new HWND(owner));
-            }
 
             bool canceled;
             fixed (char* name = newName)
@@ -183,7 +178,7 @@ public static class ShellFileOps
 
             // Without a report the new name counts when the item is found under it (and, for a
             // change of letters other than their case, no longer under the old one).
-            bool renamed = Exists(target) && (sameItem || !Exists(path));
+            bool renamed = ShellInterop.Exists(target) && (sameItem || !ShellInterop.Exists(path));
             return Settle(sink, canceled, fallback: renamed ? target : null);
         }
         catch (Exception ex) when (ex is COMException or InvalidCastException or ArgumentException or UnauthorizedAccessException or IOException)
@@ -193,8 +188,8 @@ public static class ShellFileOps
         }
         finally
         {
-            FileTransfer.Release(operationObject);
-            FileTransfer.Release(itemObject);
+            ShellInterop.Release(operationObject);
+            ShellInterop.Release(itemObject);
         }
     }
 
@@ -217,7 +212,7 @@ public static class ShellFileOps
         int skipped = 0;
         for (int i = 0; i < items.Count; i++)
         {
-            if (names[i] is not { } name || string.Equals(name, items[i].Name, StringComparison.Ordinal) || !Exists(items[i].Path))
+            if (names[i] is not { } name || string.Equals(name, items[i].Name, StringComparison.Ordinal) || !ShellInterop.Exists(items[i].Path))
             {
                 skipped++;
                 continue;
@@ -245,9 +240,9 @@ public static class ShellFileOps
             string name = Path.GetFileName(PathTools.TrimTrailingSeparators(m.Target));
             bool sameItem = string.Equals(m.Path, m.Target, StringComparison.OrdinalIgnoreCase);
             if (name.Length == 0
-                || !Exists(m.Path)
+                || !ShellInterop.Exists(m.Path)
                 || !PathTools.PathEquals(PathTools.ParentOf(m.Path), PathTools.ParentOf(m.Target))
-                || (!sameItem && Exists(m.Target)))
+                || (!sameItem && ShellInterop.Exists(m.Target)))
             {
                 continue;
             }
@@ -289,19 +284,14 @@ public static class ShellFileOps
         var sink = new ManySink();
         try
         {
-            var operation = (IFileOperation)new FileOperation();
+            var operation = NewOperation(flags, owner);
             operationObject = operation;
-            operation.SetOperationFlags(flags);
-            if (owner != 0)
-            {
-                operation.SetOwnerWindow(new HWND(owner));
-            }
 
             var running = new List<(string Path, string Name, string OldName)>();
             foreach (var item in queued)
             {
-                HRESULT hr = PInvoke.SHCreateItemFromParsingName(ShellActions.ShellPath(item.Path), null, out IShellItem shellItem);
-                if (hr.Failed || shellItem is null)
+                IShellItem? shellItem = ItemFromParsingName(ShellActions.ShellPath(item.Path), out HRESULT hr);
+                if (shellItem is null)
                 {
                     skipped++;
                     continue;
@@ -340,7 +330,7 @@ public static class ShellFileOps
                 string target = Path.Join(PathTools.ParentOf(path), name);
                 bool caseOnly = string.Equals(oldName, name, StringComparison.OrdinalIgnoreCase);
                 string? reported = sink.NewPathOf(path);
-                bool onDisk = !sink.FailedFor(path) && Exists(target) && (caseOnly || !Exists(path));
+                bool onDisk = !sink.FailedFor(path) && ShellInterop.Exists(target) && (caseOnly || !ShellInterop.Exists(path));
                 bool done = reportedOnly
                     ? reported is not null && PathTools.PathEquals(PathTools.TrimTrailingSeparators(reported), target) && !sink.CollidedFor(path) && onDisk
                     : reported is not null || onDisk;
@@ -362,10 +352,10 @@ public static class ShellFileOps
         }
         finally
         {
-            FileTransfer.Release(operationObject);
+            ShellInterop.Release(operationObject);
             foreach (object o in itemObjects)
             {
-                FileTransfer.Release(o);
+                ShellInterop.Release(o);
             }
 
             foreach (nint b in buffers)
@@ -383,26 +373,21 @@ public static class ShellFileOps
         }
 
         string expected = Path.Join(folder, name);
-        bool takenBefore = Exists(expected);
+        bool takenBefore = ShellInterop.Exists(expected);
         object? folderObject = null;
         object? operationObject = null;
         var sink = new Sink();
         try
         {
-            HRESULT hr = PInvoke.SHCreateItemFromParsingName(ShellActions.ShellPath(folder), null, out IShellItem destination);
-            if (hr.Failed || destination is null)
+            IShellItem? destination = ItemFromParsingName(ShellActions.ShellPath(folder), out HRESULT hr);
+            if (destination is null)
             {
                 return new ShellOpResult(ShellOpOutcome.Failed, null, Marshal.GetExceptionForHR(hr.Value)?.Message ?? "フォルダが見つかりません。");
             }
 
             folderObject = destination;
-            var operation = (IFileOperation)new FileOperation();
+            var operation = NewOperation(Flags | FILEOPERATION_FLAGS.FOF_RENAMEONCOLLISION, owner);
             operationObject = operation;
-            operation.SetOperationFlags(Flags | FILEOPERATION_FLAGS.FOF_RENAMEONCOLLISION);
-            if (owner != 0)
-            {
-                operation.SetOwnerWindow(new HWND(owner));
-            }
 
             bool canceled;
             fixed (char* p = name)
@@ -421,9 +406,43 @@ public static class ShellFileOps
         }
         finally
         {
-            FileTransfer.Release(operationObject);
-            FileTransfer.Release(folderObject);
+            ShellInterop.Release(operationObject);
+            ShellInterop.Release(folderObject);
         }
+    }
+
+    /// <summary>
+    /// A new <c>FileOperation</c> with the flags, owned by the window when one is given (also for
+    /// <see cref="FileTransfer"/> and <see cref="RecycleBin"/>). The caller releases it.
+    /// </summary>
+    internal static IFileOperation NewOperation(FILEOPERATION_FLAGS flags, nint owner)
+    {
+        var operation = (IFileOperation)new FileOperation();
+        try
+        {
+            operation.SetOperationFlags(flags);
+            if (owner != 0)
+            {
+                operation.SetOwnerWindow(new HWND(owner));
+            }
+        }
+        catch
+        {
+            ShellInterop.Release(operation); // the caller never got it
+            throw;
+        }
+
+        return operation;
+    }
+
+    /// <summary>
+    /// The shell item for a parsing name, or null when the shell has none (<paramref name="hr"/> says why).
+    /// The caller releases it.
+    /// </summary>
+    internal static IShellItem? ItemFromParsingName(string parsingName, out HRESULT hr)
+    {
+        hr = PInvoke.SHCreateItemFromParsingName(parsingName, null, out IShellItem item);
+        return hr.Failed ? null : item;
     }
 
     /// <summary>Runs the queued operation. True when it was cancelled or aborted (also for <see cref="FileTransfer"/> and <see cref="RecycleBin"/>).</summary>
@@ -458,7 +477,7 @@ public static class ShellFileOps
         }
 
         string? created = sink.NewPath ?? (sink.Result is null ? fallback : null);
-        if (created is not null && Exists(created))
+        if (created is not null && ShellInterop.Exists(created))
         {
             return new ShellOpResult(ShellOpOutcome.Done, created);
         }
@@ -467,8 +486,6 @@ public static class ShellFileOps
             ? new ShellOpResult(ShellOpOutcome.Canceled, null)
             : new ShellOpResult(ShellOpOutcome.Failed, null, "操作できませんでした。");
     }
-
-    private static bool Exists(string path) => File.Exists(path) || Directory.Exists(path);
 
     /// <summary>One line per call: what was asked, the outcome and the new path; never a file's contents.</summary>
     private static ShellOpResult Log(string what, ShellOpResult result, Exception? ex = null)
@@ -703,7 +720,7 @@ public static class ShellFileOps
             {
                 if (FileTransfer.FileSystemPath(psiItem) is { } path && pszNewName.ToString() is { Length: > 0 } name
                     && !string.Equals(PathTools.DisplayName(path), name, StringComparison.OrdinalIgnoreCase)
-                    && Exists(Path.Join(PathTools.ParentOf(path), name)))
+                    && ShellInterop.Exists(Path.Join(PathTools.ParentOf(path), name)))
                 {
                     _collided.Add(path);
                 }

@@ -64,6 +64,13 @@ public sealed partial class TabLayoutViewModel : ObservableObject, ICascadeAncho
     [ObservableProperty]
     private bool _isGroupEnd;
 
+    /// <summary>
+    /// The bar over its pane group is thick: the pointer is on the bar of any tab of the group, or the
+    /// group is being dragged by it (set for every tab of the group together by <c>FolderTabStrip</c>).
+    /// </summary>
+    [ObservableProperty]
+    private bool _isGroupBarHot;
+
     /// <summary>The tab is in a pane group (on screen or not): it has a pane colour.</summary>
     public bool IsGrouped => PaneSlot >= 0;
 

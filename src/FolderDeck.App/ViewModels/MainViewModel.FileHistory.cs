@@ -73,13 +73,12 @@ public sealed partial class MainViewModel
             return;
         }
 
-        if (_fileOpBusy)
+        using var op = TryBeginFileOp();
+        if (op is null)
         {
-            Message.Info("前の操作が終わってから実行してください。");
             return;
         }
 
-        _fileOpBusy = true;
         nint owner = View?.WindowHandle ?? 0;
         RestoreResult restored = RestoreResult.None;
         MoveBackResult moved = MoveBackResult.None;
@@ -131,7 +130,7 @@ public sealed partial class MainViewModel
         }
         finally
         {
-            _fileOpBusy = false;
+            op.Dispose();
         }
 
         var after = step.After(moved.Done, recycled?.Items ?? [], restored.Restored);
@@ -149,7 +148,7 @@ public sealed partial class MainViewModel
         _fileHistory.Reversed(step, after, remainder, undo);
         foreach (var m in moved.Done)
         {
-            ApplyRename(m.Path, m.Target); // folders: the 登録フォルダ and tabs at or below it follow (a file: nothing)
+            ApplyRename(m.Path, m.Target); // folders: the 登録フォルダ and tabs at or below it follow; any item: its slot in the folder drag orders
         }
 
         await ReloadAfterFileChangeAsync();

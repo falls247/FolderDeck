@@ -20,6 +20,12 @@ public enum PreviewKind
 
     /// <summary>A plain-text file (notes, logs, source code…): its first lines.</summary>
     Text,
+
+    /// <summary>A PDF: its page count (<see cref="PdfInfo"/>) and the shell's thumbnail when there is one.</summary>
+    Pdf,
+
+    /// <summary>A zip archive (.zip / .jar / .nupkg): the number of files in it (<see cref="ArchiveInfo"/>).</summary>
+    Archive,
 }
 
 /// <summary>
@@ -69,6 +75,12 @@ public static class PreviewKinds
         ".cmake", ".make", ".mk", ".dockerfile", ".proto", ".graphql", ".gql",
     };
 
+    /// <summary>Zip archives whose file count the preview shows (read from the central directory only).</summary>
+    private static readonly HashSet<string> ArchiveExtensions = new(StringComparer.OrdinalIgnoreCase)
+    {
+        ".zip", ".jar", ".nupkg",
+    };
+
     /// <summary>Video formats Windows draws a frame of (treated like files that have a thumbnail provider).</summary>
     private static readonly HashSet<string> VideoExtensions = new(StringComparer.OrdinalIgnoreCase)
     {
@@ -89,8 +101,6 @@ public static class PreviewKinds
     public static bool IsWordDocument(string name) => WordExtensions.Contains(Path.GetExtension(name));
 
     public static bool IsSpreadsheet(string name) => SpreadsheetExtensions.Contains(Path.GetExtension(name));
-
-    public static bool IsText(string name) => TextExtensions.Contains(Path.GetExtension(name));
 
     /// <summary>A presentation, document or workbook: a zip package that may embed a thumbnail.</summary>
     public static bool IsOpenXml(string name) => IsPresentation(name) || IsWordDocument(name) || IsSpreadsheet(name);
@@ -126,6 +136,16 @@ public static class PreviewKinds
         if (SpreadsheetExtensions.Contains(ext))
         {
             return PreviewKind.Spreadsheet;
+        }
+
+        if (ext.Equals(".pdf", StringComparison.OrdinalIgnoreCase))
+        {
+            return PreviewKind.Pdf;
+        }
+
+        if (ArchiveExtensions.Contains(ext))
+        {
+            return PreviewKind.Archive;
         }
 
         return TextExtensions.Contains(ext) ? PreviewKind.Text : PreviewKind.None;

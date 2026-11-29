@@ -27,7 +27,8 @@ public sealed class AppServices : IDisposable
         Listings = new FolderListingCache(FileSystem, () => _filter);
         Thumbnails = new ThumbnailService(
             Path.Combine(stores.DataDirectory, ThumbCacheFolderName),
-            stores.Settings.Current.ThumbCacheMb * 1024L * 1024L);
+            stores.Settings.Current.ThumbCacheMb * 1024L * 1024L,
+            stores.Settings.Current.ThumbMemoryMb);
         TypeNames = new TypeNameCache(_typeNameWorker);
         Properties = new ShellPropertyCache(_propertyWorker);
     }
@@ -92,7 +93,7 @@ public sealed class AppServices : IDisposable
     {
         const int Mb = 1024 * 1024;
         return $"memory: ws {Environment.WorkingSet / Mb} MB, managed {GC.GetTotalMemory(forceFullCollection: false) / Mb} MB, "
-            + $"thumbs {Thumbnails.CachedCount} ({Thumbnails.CachedBytes / Mb} MB), "
+            + $"thumbs {Thumbnails.CachedCount} ({Thumbnails.CachedBytes / Mb} MB), own icons {Icons.OwnIconCount}, "
             + $"listings {Listings.CachedListings} ({Listings.CachedEntries} entries); "
             + FolderDeck.Shell.ProcessMemory.Describe();
     }

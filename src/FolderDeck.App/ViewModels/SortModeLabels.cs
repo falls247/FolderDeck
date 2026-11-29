@@ -5,10 +5,17 @@ namespace FolderDeck.ViewModels;
 /// <summary>User-facing names of the sort modes (toolbar button and its menu).</summary>
 public static class SortModeLabels
 {
-    /// <summary>Last menu item on 最近の履歴 / よく使う項目: forgets the drag &amp; drop order.</summary>
+    /// <summary>Last menu item on 最近の履歴 / よく使う項目 and folder tabs: forgets the drag &amp; drop order.</summary>
     public const string ResetManual = "手動の並びをリセット";
 
+    /// <summary>Tooltip of <see cref="ResetManual"/> on 最近の履歴 / よく使う項目.</summary>
     public const string ResetManualTip = "ドラッグで並べた順を破棄して、既定の順（最近の履歴は使った順、よく使う項目はピン留め→よく使う順）に戻します。";
+
+    /// <summary>Tooltip of <see cref="ResetManual"/> in a folder tab.</summary>
+    public const string ResetManualFolderTip = "このフォルダでドラッグで並べた順を破棄して、既定の順（フォルダ→ファイル、名前順）に戻します。";
+
+    /// <summary>The tooltip of <see cref="ResetManual"/> for a tab of <paramref name="kind"/>.</summary>
+    public static string ResetManualTipFor(TabKind kind) => kind == TabKind.Folder ? ResetManualFolderTip : ResetManualTip;
     /// <summary>Short text on the toolbar button.</summary>
     public static string Short(CardSortMode mode) => mode switch
     {

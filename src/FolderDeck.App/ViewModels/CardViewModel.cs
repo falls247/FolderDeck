@@ -114,16 +114,31 @@ public sealed partial class CardViewModel : ObservableObject
     private int _fileCount;
     private string? _errorBadge;
 
-    public CardViewModel(AppServices services, string path, CardKind kind, NavLocation? target, ItemContext context)
+    /// <param name="name">The name when the caller has it already (a listed entry's <c>FsEntry.Name</c>); null = from the path.</param>
+    public CardViewModel(AppServices services, string path, CardKind kind, NavLocation? target, ItemContext context, string? name = null)
     {
         _services = services;
         Path = path;
-        Name = PathTools.DisplayName(path);
+        Name = name ?? PathTools.DisplayName(path);
         _kind = kind;
         Target = target;
         Context = context;
-        Extension = kind == CardKind.File ? PathTools.ExtensionOf(path) : string.Empty;
+        Extension = kind == CardKind.File ? ShareExtension(PathTools.ExtensionOf(path)) : string.Empty;
     }
+
+    /// <summary>
+    /// One string per extension for all cards (a folder of 100,000 files has a few extensions).
+    /// Bounded: odd names (<c>log.20261129</c>) could make up endless "extensions".
+    /// </summary>
+    private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, string> SharedExtensions = new(StringComparer.Ordinal);
+
+    private const int SharedExtensionLimit = 1024;
+
+    private static string ShareExtension(string ext) =>
+        ext.Length == 0 ? string.Empty
+        : SharedExtensions.TryGetValue(ext, out string? shared) ? shared
+        : SharedExtensions.Count < SharedExtensionLimit ? SharedExtensions.GetOrAdd(ext, ext)
+        : ext;
 
     /// <summary>Raised on the UI thread once counts and the child list are known.</summary>
     public event Action<CardViewModel>? DetailsLoaded;
@@ -162,8 +177,6 @@ public sealed partial class CardViewModel : ObservableObject
     public bool IsDisabled => Kind is CardKind.Missing or CardKind.NoResponse;
 
     public bool ShowWarning => IsDisabled;
-
-    public bool HasChildren => CountsLoaded && Listing is { IsOk: true } && (_folderCount + _fileCount) > 0;
 
     public bool CanRemove => IsTopLevel;
 
@@ -368,8 +381,6 @@ public sealed partial class CardViewModel : ObservableObject
 
         return listing;
     }
-
-    public void SetKind(CardKind kind) => Kind = kind;
 
     private async Task LoadAsync(CancellationToken ct)
     {

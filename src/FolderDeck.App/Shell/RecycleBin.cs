@@ -61,11 +61,6 @@ public static class RecycleBin
     /// <summary><c>HRESULT_FROM_WIN32(ERROR_CANCELLED)</c>: what the sink returns to stop a permanent delete.</summary>
     private const int ErrorCancelled = unchecked((int)0x800704C7);
 
-    private const int EAbort = unchecked((int)0x80004004);
-
-    /// <summary><c>COPYENGINE_E_USER_CANCELLED</c>: the user cancelled one of the shell's dialogs ("file in use"…).</summary>
-    private const int CopyEngineUserCancelled = unchecked((int)0x80270000);
-
     /// <summary><c>TSF_DELETE_RECYCLE_IF_POSSIBLE</c>: set on <c>PreDeleteItem</c> only when the item will be recycled.</summary>
     private const uint TsfDeleteRecycleIfPossible = 0x0080;
 
@@ -155,25 +150,20 @@ public static class RecycleBin
             // "::{645FF040-…}" is refused (E_INVALIDARG); the shell: name works. Without it the $R
             // files themselves are moved.
             IShellItem? bin = null;
-            if (PInvoke.SHCreateItemFromParsingName("shell:RecycleBinFolder", null, out IShellItem binFolder).Succeeded && binFolder is not null)
+            if (ShellFileOps.ItemFromParsingName("shell:RecycleBinFolder", out _) is { } binFolder)
             {
                 bin = binFolder;
                 comObjects.Add(binFolder);
             }
 
-            var operation = (IFileOperation)new FileOperation();
+            var operation = ShellFileOps.NewOperation(ShellFileOps.UndoFlags, owner);
             operationObject = operation;
-            operation.SetOperationFlags(ShellFileOps.UndoFlags);
-            if (owner != 0)
-            {
-                operation.SetOwnerWindow(new HWND(owner));
-            }
 
             foreach (var e in items)
             {
                 string folder = PathTools.ParentOf(e.Original);
                 string name = Path.GetFileName(PathTools.TrimTrailingSeparators(e.Original));
-                if (name.Length == 0 || Exists(e.Original) || !Directory.Exists(folder) || !Exists(e.BinPath))
+                if (name.Length == 0 || ShellInterop.Exists(e.Original) || !Directory.Exists(folder) || !ShellInterop.Exists(e.BinPath))
                 {
                     continue;
                 }
@@ -184,8 +174,8 @@ public static class RecycleBin
                 }
 
                 comObjects.Add(item);
-                HRESULT hr = PInvoke.SHCreateItemFromParsingName(ShellActions.ShellPath(folder), null, out IShellItem destination);
-                if (hr.Failed || destination is null)
+                IShellItem? destination = ShellFileOps.ItemFromParsingName(ShellActions.ShellPath(folder), out HRESULT hr);
+                if (destination is null)
                 {
                     continue;
                 }
@@ -210,10 +200,10 @@ public static class RecycleBin
         }
         finally
         {
-            Release(operationObject);
+            ShellInterop.Release(operationObject);
             foreach (object o in comObjects)
             {
-                Release(o);
+                ShellInterop.Release(o);
             }
 
             foreach (nint b in buffers)
@@ -227,7 +217,7 @@ public static class RecycleBin
         static RestoreResult Restored(int requested, List<(BinEntry Entry, int Index)> queued, FileTransfer.MoveBackSink sink, bool canceled, string? error)
         {
             var done = queued
-                .Where(q => sink.Landed(q.Index) && Exists(q.Entry.Original) && !Exists(q.Entry.BinPath))
+                .Where(q => sink.Landed(q.Index) && ShellInterop.Exists(q.Entry.Original) && !ShellInterop.Exists(q.Entry.BinPath))
                 .Select(q => q.Entry)
                 .ToList();
             canceled |= sink.Canceled;
@@ -266,7 +256,7 @@ public static class RecycleBin
             }
         }
 
-        return PInvoke.SHCreateItemFromParsingName(binPath, null, out IShellItem file).Succeeded ? file : null;
+        return ShellFileOps.ItemFromParsingName(binPath, out _);
     }
 
     private static RestoreResult LogRestore(RestoreResult result)
@@ -276,8 +266,6 @@ public static class RecycleBin
         AppLog.Info($"Restore from the Recycle Bin: {result.Restored.Count}/{result.Requested} restored{canceled}{error}");
         return result;
     }
-
-    private static bool Exists(string path) => File.Exists(path) || Directory.Exists(path);
 
     private static unsafe RecycleResult Move(IReadOnlyList<string> paths, nint owner, bool shellUndo)
     {
@@ -298,8 +286,8 @@ public static class RecycleBin
             var items = new List<IShellItem>(requested);
             foreach (string path in paths)
             {
-                HRESULT hr = PInvoke.SHCreateItemFromParsingName(ShellActions.ShellPath(path), null, out IShellItem item);
-                if (hr.Failed || item is null)
+                IShellItem? item = ShellFileOps.ItemFromParsingName(ShellActions.ShellPath(path), out HRESULT hr);
+                if (item is null)
                 {
                     string message = Marshal.GetExceptionForHR(hr.Value)?.Message
                         ?? $"「{PathTools.DisplayName(path)}」が見つかりません。";
@@ -311,31 +299,17 @@ public static class RecycleBin
                 sink.Register(FileTransfer.FileSystemPath(item), paths[items.Count - 1]);
             }
 
-            var operation = (IFileOperation)new FileOperation();
+            var operation = ShellFileOps.NewOperation(shellUndo ? Flags : Flags & ~FILEOPERATION_FLAGS.FOF_ALLOWUNDO, owner);
             operationObject = operation;
-            operation.SetOperationFlags(shellUndo ? Flags : Flags & ~FILEOPERATION_FLAGS.FOF_ALLOWUNDO);
-            if (owner != 0)
-            {
-                operation.SetOwnerWindow(new HWND(owner));
-            }
 
             foreach (var item in items)
             {
                 operation.DeleteItem(item, sink);
             }
 
-            try
-            {
-                // One call for all the items: a refusal in the sink cancels that item and every later one.
-                operation.PerformOperations();
-            }
-            catch (COMException ex) when (IsCancel(ex.HResult))
-            {
-                // Cancelled by the user or by the sink (permanent delete refused): reported below.
-            }
-
-            BOOL aborted = default;
-            operation.GetAnyOperationsAborted(&aborted);
+            // One call for all the items: a refusal in the sink cancels that item and every later one.
+            // Cancelled by the user or by the sink (permanent delete refused): reported below.
+            bool aborted = ShellFileOps.Perform(operation);
             return Outcome(sink, requested, aborted, paths) with { Items = sink.Binned };
         }
         catch (Exception ex) when (ex is COMException or InvalidCastException or ArgumentException or UnauthorizedAccessException or IOException)
@@ -345,10 +319,10 @@ public static class RecycleBin
         }
         finally
         {
-            Release(operationObject);
+            ShellInterop.Release(operationObject);
             foreach (var itemObject in itemObjects)
             {
-                Release(itemObject);
+                ShellInterop.Release(itemObject);
             }
         }
     }
@@ -372,7 +346,7 @@ public static class RecycleBin
 
         if (sink.DeleteError is { } error && error.Failed)
         {
-            return IsCancel(error.Value)
+            return FileTransfer.IsCancel(error.Value)
                 ? new RecycleResult(RecycleOutcome.Canceled, requested, recycled)
                 : new RecycleResult(RecycleOutcome.Failed, requested, recycled, Marshal.GetExceptionForHR(error.Value)?.Message);
         }
@@ -383,16 +357,6 @@ public static class RecycleBin
         }
 
         return new RecycleResult(RecycleOutcome.Recycled, requested, recycled);
-    }
-
-    private static bool IsCancel(int hr) => hr is ErrorCancelled or EAbort or CopyEngineUserCancelled;
-
-    private static void Release(object? comObject)
-    {
-        if (comObject is not null && Marshal.IsComObject(comObject))
-        {
-            Marshal.ReleaseComObject(comObject);
-        }
     }
 
     /// <summary>Watches the deletes: refuses one when the shell would not recycle it, and counts how each ended.</summary>

@@ -81,6 +81,8 @@ public partial class MainWindow : Window, IMainView, ICardHost
         _cascade = new CascadeController(this, vm, _menus);
         vm.View = this;
         CardView.Host = this;
+        _hiddenTabsMemoryBytes = vm.Services.Stores.Settings.Current.HiddenTabsMemoryMb * 1024L * 1024;
+        vm.Services.Thumbnails.Evicted += RequestHiddenBudgetCheck; // any thread
 
         // The edit box ends synchronously; the rename runs after the input that ended it (a press
         // elsewhere, a lost focus) has been dealt with, so its confirmation never opens inside a
@@ -357,6 +359,7 @@ public partial class MainWindow : Window, IMainView, ICardHost
             {
                 Hide();
                 EndPrewarm();
+                ArmResidentRelease(); // the first tab's caches go too if it is never shown
             }
         });
     }
@@ -425,11 +428,30 @@ public partial class MainWindow : Window, IMainView, ICardHost
         Hide();
         _resumeOnShow = true;
         _vm.OnWindowHidden(placement);
+        ArmResidentRelease();
         AppLog.Info("resident: window hidden to the notification area");
+    }
+
+    /// <summary>Starts (again) the wait of <see cref="ResidentReleaseAfter"/> before <see cref="ReleaseWhileResident"/>.</summary>
+    private void ArmResidentRelease()
+    {
+        if (_residentReleaseTimer is null)
+        {
+            _residentReleaseTimer = new DispatcherTimer(DispatcherPriority.Background, Dispatcher) { Interval = ResidentReleaseAfter };
+            _residentReleaseTimer.Tick += (_, _) => ReleaseWhileResident();
+        }
+
+        _residentReleaseTimer.Stop();
+        _residentReleaseTimer.Start();
     }
 
     private void OnVisibleChanged(object sender, DependencyPropertyChangedEventArgs e)
     {
+        if (e.NewValue is true)
+        {
+            _residentReleaseTimer?.Stop(); // shown within the wait: nothing is let go
+        }
+
         if (e.NewValue is true && _resumeOnShow && !_prewarming)
         {
             _resumeOnShow = false;
@@ -1383,7 +1405,7 @@ public partial class MainWindow : Window, IMainView, ICardHost
 
     /// <summary>
     /// Toolbar sort button: a menu of every mode, the current one checked, and on 最近の履歴 /
-    /// よく使う項目 「手動の並びをリセット」 (enabled when cards were dragged there).
+    /// よく使う項目 and folder tabs 「手動の並びをリセット」 (enabled when cards were dragged there).
     /// </summary>
     private void OnSortClick(object sender, RoutedEventArgs e)
     {
@@ -1416,7 +1438,7 @@ public partial class MainWindow : Window, IMainView, ICardHost
                 Header = SortModeLabels.ResetManual,
                 Tag = "", // undo glyph
                 IsEnabled = _vm.CanResetManualOrder,
-                ToolTip = SortModeLabels.ResetManualTip,
+                ToolTip = SortModeLabels.ResetManualTipFor(_vm.ActivePane.Kind),
             };
             ToolTipService.SetShowOnDisabled(reset, true);
             reset.Click += (_, _) => _ = _vm.ResetManualOrderAsync();
@@ -2184,8 +2206,11 @@ public partial class MainWindow : Window, IMainView, ICardHost
 
     /// <summary>
     /// A drag of an item that is part of the selection carries the whole selection (in display
-    /// order), else the item alone. At the top level of a tab a drag of one card also carries the
-    /// reorder format: released over the list it moves the card. Released over a folder of the app
+    /// order), else the item alone. Where the list can be ordered (a fixed tab's top level, a folder
+    /// tab's folder: <see cref="MainViewModel.CanReorder"/>) a drag of one card also carries the
+    /// reorder format: released over the list it moves the card; in a folder tab, released over the
+    /// middle of a folder item or with a modifier key held, it goes to the folder drop below instead
+    /// (<see cref="ReorderDragController"/>). Released over a folder of the app
     /// (a folder card or row, a 登録フォルダ or drive row) the items are moved or copied into it once
     /// the drag has ended (<see cref="MainViewModel.FinishDrag"/>); released over another app, that
     /// app gets the files. Move is offered only when every item can be cut (items of a folder).
@@ -2218,7 +2243,20 @@ public partial class MainWindow : Window, IMainView, ICardHost
         {
             if (reorder)
             {
-                index = list.RunReorderDrag(vm, source => FileDragOut.Run(source, drag, "top card"));
+                // a folder tab: the folder items the window's folder drop takes (FolderTargetAt's
+                // test), never while a file operation or a rename runs (FolderDropOf refuses then)
+                Func<CardViewModel, bool>? intoFolders = _vm.ActivePane.IsFolderTab
+                    ? c => !c.IsBusy && !_vm.IsFileOperationRunning && !IsNameBusy && _vm.PasteFolderOf(c.ToItemRef()) is not null
+                    : null;
+                index = list.RunReorderDrag(
+                    vm,
+                    source => FileDragOut.Run(source, drag, "top card"),
+                    intoFolders,
+                    () =>
+                    {
+                        SetDropMark(null);
+                        HideDropHint();
+                    });
             }
             else
             {
@@ -2240,7 +2278,7 @@ public partial class MainWindow : Window, IMainView, ICardHost
             list.ScrollTo(offset); // the list rebuilds its rows: stay where the item was dropped
         }
 
-        _vm.FinishDrag(drag);
+        _vm.FinishDrag(drag, reordered: index is not null); // a reorder drop: nothing went to another app
     }
 
     // ---- drives of the PC section --------------------------------------------------------------
@@ -2913,12 +2951,40 @@ public partial class MainWindow : Window, IMainView, ICardHost
 
         /// <summary>The split each of its splitters drags.</summary>
         public Dictionary<GridSplitter, PaneSplit<PaneViewModel>> Splits { get; } = [];
+
+        /// <summary>
+        /// Set while its views have let go of their items (<see cref="ReleaseCards"/>): the scroll
+        /// position each had, given back when the screen is shown again.
+        /// </summary>
+        public Dictionary<PaneView, double>? ReleasedOffsets { get; set; }
     }
 
     /// <summary>
+    /// The most the kept screens' cards may hold in thumbnails beyond the memory cache (設定
+    /// hidden_tabs_memory_mb). Over it, the screens hidden longest ago keep their views but let go
+    /// of their items (<see cref="CheckHiddenBudget"/>): the rows leave the tree (CardView.Unloaded →
+    /// Unrealize: the thumbnails and subfolder listings go), and shown again the screen makes its
+    /// rows anew, the thumbnails from the caches. Under it, a screen comes back as it was left,
+    /// however long it was hidden.
+    /// </summary>
+    private long _hiddenTabsMemoryBytes;
+
+    /// <summary>A <see cref="CheckHiddenBudget"/> is queued (1) or not (0): the cache's evictions come in bursts, from any thread.</summary>
+    private int _hiddenBudgetCheckQueued;
+
+    /// <summary>
+    /// 常駐モード: hidden to the notification area this long, the window lets go of the caches
+    /// (thumbnails, folder listings) and of the kept screens (the one shown stays). Shown sooner, nothing goes.
+    /// </summary>
+    private static readonly TimeSpan ResidentReleaseAfter = TimeSpan.FromMinutes(5);
+
+    /// <summary>Fires once, <see cref="ResidentReleaseAfter"/> after the window is hidden to the notification area; stopped when it is shown.</summary>
+    private DispatcherTimer? _residentReleaseTimer;
+
+    /// <summary>
     /// The pane views kept hidden at most: past it, the screens left longest ago are taken apart
-    /// (their tabs are built again when shown). A view holds the cards of about two screenfuls and
-    /// their thumbnails.
+    /// (their tabs are built again when shown). A view holds the cards of about two screenfuls and,
+    /// within <see cref="_hiddenTabsMemoryBytes"/>, their thumbnails.
     /// </summary>
     private const int KeptViewBudget = 12;
 
@@ -2976,6 +3042,14 @@ public partial class MainWindow : Window, IMainView, ICardHost
             _shownViews = back.Views;
             _splitOf = back.Splits;
             back.Host.Visibility = Visibility.Visible;
+            if (GiveCardsBack(back) is { } released)
+            {
+                foreach (var (view, offset) in released)
+                {
+                    view.ScrollWhenReady(offset); // its rows are made anew: the position comes back after the layout
+                }
+            }
+
             MarkActivePane();
             TrimKeptScreens();
             return;
@@ -3078,6 +3152,7 @@ public partial class MainWindow : Window, IMainView, ICardHost
         _screen = null;
         _shownViews = [];
         _splitOf = [];
+        RequestHiddenBudgetCheck(); // its images that the cache let go of now count
     }
 
     /// <summary>A screen that will not be shown again: its views are emptied and free for other panes.</summary>
@@ -3090,7 +3165,154 @@ public partial class MainWindow : Window, IMainView, ICardHost
             view.DataContext = null; // its cards go with its pane
         }
 
+        // A free view must show the next pane's items. After the DataContext is gone the styles'
+        // bindings yield null, so no rows are built for the pane let go.
+        GiveCardsBack(screen);
         screen.Host.Child = null;
+    }
+
+    /// <summary>
+    /// A kept screen lets go of its cards (<see cref="CheckHiddenBudget"/>): its lists get no items (a
+    /// local value over the styles' bindings, as the hidden list of a pane has none). The rows leave
+    /// the tree, which stays loaded while collapsed, so each card's Unloaded unrealizes it.
+    /// </summary>
+    private static void ReleaseCards(PaneScreen screen)
+    {
+        if (screen.ReleasedOffsets is not null)
+        {
+            return;
+        }
+
+        var offsets = new Dictionary<PaneView, double>();
+        foreach (var view in screen.Views.Values)
+        {
+            offsets[view] = view.ActiveList.VerticalOffset;
+            view.CardGrid.Items = null;
+            view.DetailsList.Items = null;
+        }
+
+        screen.ReleasedOffsets = offsets;
+    }
+
+    /// <summary>
+    /// Undoes <see cref="ReleaseCards"/>: the lists take their items from the styles again. Returns
+    /// the scroll positions to give back, or null when the screen had kept its cards.
+    /// </summary>
+    private static Dictionary<PaneView, double>? GiveCardsBack(PaneScreen screen)
+    {
+        if (screen.ReleasedOffsets is not { } offsets)
+        {
+            return null;
+        }
+
+        screen.ReleasedOffsets = null;
+        foreach (var view in screen.Views.Values)
+        {
+            // The lists scroll by pixels and their rows are made anew: laid out at the old offset with
+            // no row measured yet, the panel guesses the rows' height and lands a row off. From the top
+            // (as a new view starts) the rows are measured first and the offset given back is exact.
+            view.CardGrid.ScrollTo(0);
+            view.DetailsList.ScrollTo(0);
+            view.CardGrid.ClearValue(CardGrid.ItemsProperty);
+            view.DetailsList.ClearValue(DetailsListView.ItemsProperty);
+        }
+
+        return offsets;
+    }
+
+    /// <summary>
+    /// Queues one <see cref="CheckHiddenBudget"/> (callable from any thread): a screen was hidden,
+    /// the cache let go of thumbnails, or a limit changed. Runs after the layout and the input waiting.
+    /// </summary>
+    private void RequestHiddenBudgetCheck()
+    {
+        if (Interlocked.Exchange(ref _hiddenBudgetCheckQueued, 1) == 0)
+        {
+            Dispatcher.BeginInvoke(DispatcherPriority.Background, CheckHiddenBudget);
+        }
+    }
+
+    /// <summary>
+    /// Counts what each kept screen's cards hold outside the thumbnail cache (images not among
+    /// <see cref="ThumbnailService.HeldImages"/>, weighed as the cache weighs them) and, over
+    /// <see cref="_hiddenTabsMemoryBytes"/>, lets the screens hidden longest ago go of their cards
+    /// (<see cref="HiddenScreenBudget.ToRelease"/>). A walk over the hidden screens' cards; only the
+    /// realized ones have an image. The subfolder listings are not counted (small next to the
+    /// images, and the listing cache bounds its own).
+    /// </summary>
+    private void CheckHiddenBudget()
+    {
+        Interlocked.Exchange(ref _hiddenBudgetCheckQueued, 0);
+        if (!_keptScreens.Any(k => k.ReleasedOffsets is null))
+        {
+            return;
+        }
+
+        var held = _vm.Services.Thumbnails.HeldImages();
+        var outside = new List<long?>(_keptScreens.Count);
+        foreach (var kept in _keptScreens)
+        {
+            outside.Add(kept.ReleasedOffsets is null ? OutsideCacheBytes(kept, held) : null);
+        }
+
+        long total = outside.Sum(b => b ?? 0);
+        foreach (int i in HiddenScreenBudget.ToRelease(outside, _hiddenTabsMemoryBytes))
+        {
+            var kept = _keptScreens[i];
+            long bytes = outside[i] ?? 0;
+            total -= bytes;
+            ReleaseCards(kept);
+            AppLog.Info($"hidden tabs: released [{string.Join(" | ", kept.Views.Keys.Select(p => p.Title))}] holding {Mb(bytes)} MB outside the thumbnail cache; {Mb(total)} MB left, limit {Mb(_hiddenTabsMemoryBytes)} MB");
+        }
+
+        static string Mb(long bytes) => (bytes / (1024.0 * 1024)).ToString("0.0", System.Globalization.CultureInfo.InvariantCulture);
+    }
+
+    /// <summary>The bytes of the images the screen's cards hold that the caches do not (each image once).</summary>
+    private static long OutsideCacheBytes(PaneScreen screen, HashSet<ImageSource> held)
+    {
+        var counted = new HashSet<ImageSource>(ReferenceEqualityComparer.Instance);
+        long bytes = 0;
+        foreach (var pane in screen.Views.Keys)
+        {
+            foreach (var card in pane.Cards)
+            {
+                if (card.Thumbnail is { } image && !held.Contains(image) && counted.Add(image))
+                {
+                    bytes += ThumbnailService.EstimateBytes(image);
+                }
+            }
+        }
+
+        return bytes;
+    }
+
+    public void ApplyHiddenTabsMemory(int megabytes)
+    {
+        _hiddenTabsMemoryBytes = megabytes * 1024L * 1024;
+        RequestHiddenBudgetCheck();
+    }
+
+    /// <summary>
+    /// 常駐モード, <see cref="ResidentReleaseAfter"/> after hiding: the caches go (the next show reads
+    /// again through the usual paths) and so do the kept screens; the screen shown keeps its cards.
+    /// </summary>
+    private void ReleaseWhileResident()
+    {
+        _residentReleaseTimer?.Stop();
+        if (IsVisible)
+        {
+            return; // shown meanwhile (the stop came too late)
+        }
+
+        foreach (var kept in _keptScreens)
+        {
+            TakeApart(kept);
+        }
+
+        _keptScreens.Clear();
+        _vm.ReleaseCaches();
+        AppLog.Info($"resident: hidden {ResidentReleaseAfter.TotalMinutes:0} min, caches and kept screens let go");
     }
 
     /// <summary>
@@ -3111,6 +3333,8 @@ public partial class MainWindow : Window, IMainView, ICardHost
             _keptScreens.RemoveAt(0);
             TakeApart(oldest);
         }
+
+        RequestHiddenBudgetCheck();
     }
 
     private UIElement Build(PaneNode<PaneViewModel> node)

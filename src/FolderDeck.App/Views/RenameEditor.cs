@@ -149,9 +149,6 @@ public sealed class RenameEditor
         }
     }
 
-    /// <summary>Commits now, wherever the focus is.</summary>
-    public void Commit() => End(commit: true);
-
     private void FocusBox(Session session)
     {
         if (!ReferenceEquals(_session, session))

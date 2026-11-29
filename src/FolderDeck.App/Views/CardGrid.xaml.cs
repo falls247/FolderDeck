@@ -1,9 +1,8 @@
+using System.Collections.ObjectModel;
 using System.Windows;
 using System.Windows.Controls;
-using System.Windows.Documents;
 using System.Windows.Input;
 using System.Windows.Media;
-using System.Windows.Threading;
 using CommunityToolkit.Mvvm.ComponentModel;
 using FolderDeck.Core.Layout;
 using FolderDeck.Core.Transfer;
@@ -16,6 +15,25 @@ namespace FolderDeck.Views;
 public sealed class CardRow(CardViewModel[] cards)
 {
     public CardViewModel[] Cards { get; } = cards;
+
+    /// <summary>The row holds exactly <paramref name="count"/> cards of <paramref name="items"/> from <paramref name="start"/>, the same instances in the same places.</summary>
+    public bool Holds(IReadOnlyList<CardViewModel> items, int start, int count)
+    {
+        if (Cards.Length != count)
+        {
+            return false;
+        }
+
+        for (int i = 0; i < count; i++)
+        {
+            if (!ReferenceEquals(Cards[i], items[start + i]))
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
 }
 
 /// <summary>Sizes shared by every card of the grid.</summary>
@@ -35,21 +53,18 @@ public partial class CardGrid : UserControl, IItemsView
 {
     public const double Gap = 12;
 
-    /// <summary>
-    /// Effect the grid reports for a reorder drop. The drag also carries the file drop for other
-    /// apps and offers Copy | Link (a top-level card cannot be cut, so never Move: see
-    /// <see cref="FileDragOut.EffectsFor"/>), so the grid answers Copy and shows a plain arrow
-    /// instead of the copy cursor (GiveFeedback). The source reads the drop index, not the effect.
-    /// </summary>
-    private const DragDropEffects ReorderEffect = DragDropEffects.Copy;
-
     /// <summary>Left/right padding of the rows (ItemsPresenter margin) plus the scroll bar.</summary>
     private const double HorizontalChrome = 16 + 4 + 12;
 
-    /// <summary>Height of the band at the top / bottom edge that scrolls while dragging, and the fastest step.</summary>
+    /// <summary>Height of the band at the top / bottom edge that scrolls while dragging, and the width of the drop bar.</summary>
     private const double AutoScrollZone = 56;
-    private const double AutoScrollMaxStep = 24;
     private const double MarkerWidth = 3;
+
+    /// <summary>
+    /// More changed rows than this (a card added at the top shifts every row) and the rows are
+    /// built anew in one go: one Reset instead of a change notification per row.
+    /// </summary>
+    private const int MaxReplacedRows = 64;
 
     public static readonly DependencyProperty ItemsProperty = DependencyProperty.Register(
         nameof(Items), typeof(IReadOnlyList<CardViewModel>), typeof(CardGrid),
@@ -63,12 +78,14 @@ public partial class CardGrid : UserControl, IItemsView
         nameof(CardShape), typeof(CardShape), typeof(CardGrid),
         new PropertyMetadata(CardShape.Portrait, (d, _) => ((CardGrid)d).Rebuild(force: false)));
 
-    private readonly DispatcherTimer _autoScrollTimer;
-    private ScrollViewer? _scroll;
+    private readonly ItemsViewScroll _scroller;
+    private readonly ReorderDragController _reorder;
+    private readonly MarqueeSlot _marquee = new();
     private int _columns;
-    private double? _pendingOffset;
-    private ReorderDrag? _drag;
     private VirtualizingStackPanel? _rowsPanel;
+
+    /// <summary>The rows on screen (the rows host's items source), built with <see cref="_columns"/> cards each.</summary>
+    private ObservableCollection<CardRow> _rows = [];
 
     public CardGrid()
     {
@@ -85,18 +102,25 @@ public partial class CardGrid : UserControl, IItemsView
             }
             else
             {
-                _marquee?.End(); // switched to the details view
+                _marquee.End(); // switched to the details view
             }
         };
-        Loaded += (_, _) => AttachScroll();
+
+        // ScrollChanged bubbles: the overlay's own list (inside a card) scrolling must not count as
+        // the grid scrolling, or the wheel over the overlay would close it (ItemsViewScroll checks).
+        _scroller = new ItemsViewScroll(
+            RowsHost,
+            scrolled: () => Scrolled?.Invoke(this, EventArgs.Empty));
+        _reorder = new ReorderDragController(
+            this,
+            () => _scroller.Viewer,
+            HitTestInsertion,
+            p => ReorderDragController.ItemInMiddle(this, p, d => d is CardView { ViewModel: { } c } ? c : null, across: true),
+            MarkerWidth,
+            AutoScrollZone);
+        _scroller.Changed += _reorder.Refresh; // rows moved under the pointer (auto-scroll)
+        Loaded += (_, _) => _scroller.Attach();
         PreviewMouseWheel += OnPreviewMouseWheel;
-        _autoScrollTimer = new DispatcherTimer(DispatcherPriority.Normal) { Interval = TimeSpan.FromMilliseconds(30) };
-        _autoScrollTimer.Tick += (_, _) => AutoScrollStep();
-        DragEnter += OnReorderDragOver;
-        DragOver += OnReorderDragOver;
-        DragLeave += OnReorderDragLeave;
-        Drop += OnReorderDrop;
-        GiveFeedback += OnReorderGiveFeedback;
     }
 
     /// <summary>Raised when the grid scrolled (the cascade closes, §9.6 rule 5).</summary>
@@ -126,9 +150,9 @@ public partial class CardGrid : UserControl, IItemsView
 
     public GridMetrics Metrics { get; } = new();
 
-    public double VerticalOffset => _scroll?.VerticalOffset ?? 0;
+    public double VerticalOffset => _scroller.VerticalOffset;
 
-    public FrameworkElement? RealizedItemAt(MouseEventArgs e) => ItemsViewHitTest.Find(_scroll, RowsHost, e);
+    public FrameworkElement? RealizedItemAt(MouseEventArgs e) => ItemsViewHitTest.Find(_scroller.Viewer, RowsHost, e);
 
     /// <summary>The row of the card (its index divided by the columns) is what the panel brings into view.</summary>
     public FrameworkElement? BringItemIntoView(CardViewModel item)
@@ -153,11 +177,11 @@ public partial class CardGrid : UserControl, IItemsView
             return null; // tested before dividing: -1 / n is 0
         }
 
-        _rowsPanel ??= FindDescendant<VirtualizingStackPanel>(RowsHost);
+        _rowsPanel ??= VisualSearch.FindDescendant<VirtualizingStackPanel>(RowsHost);
         if (_rowsPanel is null)
         {
             RowsHost.UpdateLayout(); // the items panel exists after the first measure
-            _rowsPanel = FindDescendant<VirtualizingStackPanel>(RowsHost);
+            _rowsPanel = VisualSearch.FindDescendant<VirtualizingStackPanel>(RowsHost);
         }
 
         return ItemsViewReveal.Reveal(RowsHost, _rowsPanel, index / _columns, item);
@@ -171,36 +195,12 @@ public partial class CardGrid : UserControl, IItemsView
     {
         get
         {
-            _rowsPanel ??= FindDescendant<VirtualizingStackPanel>(RowsHost);
-            return ItemsViewPaging.PageRows(_scroll, _rowsPanel, Metrics.ThumbHeight + Gap);
+            _rowsPanel ??= VisualSearch.FindDescendant<VirtualizingStackPanel>(RowsHost);
+            return ItemsViewPaging.PageRows(_scroller.Viewer, _rowsPanel, Metrics.ThumbHeight + Gap);
         }
     }
 
-    public void ScrollTo(double offset)
-    {
-        if (_scroll is null)
-        {
-            _pendingOffset = offset;
-            return;
-        }
-
-        if (offset <= 0)
-        {
-            _scroll.ScrollToTop();
-            return;
-        }
-
-        // Rows may not be measured yet: apply after layout.
-        _pendingOffset = offset;
-        Dispatcher.BeginInvoke(DispatcherPriority.Loaded, () =>
-        {
-            if (_pendingOffset is { } o)
-            {
-                _pendingOffset = null;
-                _scroll?.ScrollToVerticalOffset(o);
-            }
-        });
-    }
+    public void ScrollTo(double offset) => _scroller.ScrollTo(offset);
 
     /// <summary>Thumbnail request size in pixels for the current card width and DPI (§6.4).</summary>
     public int ThumbPixels => ThumbnailService.Bucket(Metrics.CardWidth * DpiScale);
@@ -209,38 +209,6 @@ public partial class CardGrid : UserControl, IItemsView
 
     private double DpiScale => VisualTreeHelper.GetDpi(this).DpiScaleX;
 
-    private void AttachScroll()
-    {
-        if (_scroll is not null)
-        {
-            return;
-        }
-
-        RowsHost.ApplyTemplate();
-        _scroll = RowsHost.Template.FindName("PART_Scroll", RowsHost) as ScrollViewer;
-        if (_scroll is not null)
-        {
-            _scroll.ScrollChanged += (_, e) =>
-            {
-                // ScrollChanged bubbles: the overlay's own list (inside a card) scrolling must not
-                // count as the grid scrolling, or the wheel over the overlay would close it.
-                if (ReferenceEquals(e.OriginalSource, _scroll) && e.VerticalChange != 0)
-                {
-                    Scrolled?.Invoke(this, EventArgs.Empty);
-                }
-
-                if (_drag is not null)
-                {
-                    UpdateDropTarget(); // rows moved under the pointer (auto-scroll)
-                }
-            };
-            if (_pendingOffset is { } o)
-            {
-                ScrollTo(o);
-            }
-        }
-    }
-
     private void OnPreviewMouseWheel(object sender, MouseWheelEventArgs e)
     {
         if ((Keyboard.Modifiers & ModifierKeys.Control) == 0)
@@ -248,7 +216,7 @@ public partial class CardGrid : UserControl, IItemsView
             return;
         }
 
-        if (_marquee is not null)
+        if (_marquee.IsRunning)
         {
             e.Handled = true; // the card size does not change under a marquee (the wheel alone still scrolls)
             return;
@@ -284,64 +252,106 @@ public partial class CardGrid : UserControl, IItemsView
             return;
         }
 
-        _marquee?.End(); // the rows are laid out anew: the box's content coordinates mean nothing any more
+        // A row that holds the same cards in the same places stays, and so do its views (thumbnails,
+        // counts and covers): an auto refresh, a batch of the subfolders' matches or a pin redraws
+        // only the rows that changed. Other columns change every row: they are built anew.
+        bool sameColumns = columns == _columns && ReferenceEquals(RowsHost.ItemsSource, _rows);
         _columns = columns;
-        var items = Items;
-        if (items is null || items.Count == 0)
+        var items = Items ?? [];
+        int rowCount = (items.Count + columns - 1) / columns;
+        int changed = sameColumns ? ChangedRows(items, columns, rowCount) : int.MaxValue;
+        if (changed == 0)
         {
-            RowsHost.ItemsSource = Array.Empty<CardRow>();
+            return; // the same rows: the views, the scroll position and a running marquee stay
+        }
+
+        // The rows move or change: the box's content coordinates mean nothing any more. (With no row
+        // changed the marquee's list holds the same cards in the same order, so it keeps going.)
+        _marquee.End();
+        if (changed > MaxReplacedRows)
+        {
+            var rows = new List<CardRow>(rowCount);
+            for (int r = 0; r < rowCount; r++)
+            {
+                rows.Add(NewRow(items, columns, r));
+            }
+
+            _rows = new ObservableCollection<CardRow>(rows);
+            RowsHost.ItemsSource = _rows;
             return;
         }
 
-        var rows = new CardRow[(items.Count + columns - 1) / columns];
-        for (int r = 0; r < rows.Length; r++)
+        // Only the changed rows get new containers (the panel recreates a replaced row's container alone).
+        for (int r = 0; r < rowCount; r++)
         {
             int start = r * columns;
-            int count = Math.Min(columns, items.Count - start);
-            var cards = new CardViewModel[count];
-            for (int i = 0; i < count; i++)
+            if (r < _rows.Count && _rows[r].Holds(items, start, Math.Min(columns, items.Count - start)))
             {
-                cards[i] = items[start + i];
+                continue;
             }
 
-            rows[r] = new CardRow(cards);
+            var row = NewRow(items, columns, r);
+            if (r < _rows.Count)
+            {
+                _rows[r] = row;
+            }
+            else
+            {
+                _rows.Add(row);
+            }
         }
 
-        RowsHost.ItemsSource = rows;
+        while (_rows.Count > rowCount)
+        {
+            _rows.RemoveAt(_rows.Count - 1);
+        }
+    }
+
+    /// <summary>How many rows of <see cref="_rows"/> differ from the rows <paramref name="items"/> makes (added and removed ones included).</summary>
+    private int ChangedRows(IReadOnlyList<CardViewModel> items, int columns, int rowCount)
+    {
+        int changed = Math.Abs(rowCount - _rows.Count);
+        int common = Math.Min(rowCount, _rows.Count);
+        for (int r = 0; r < common && changed <= MaxReplacedRows; r++)
+        {
+            int start = r * columns;
+            if (!_rows[r].Holds(items, start, Math.Min(columns, items.Count - start)))
+            {
+                changed++;
+            }
+        }
+
+        return changed;
+    }
+
+    private static CardRow NewRow(IReadOnlyList<CardViewModel> items, int columns, int r)
+    {
+        int start = r * columns;
+        var cards = new CardViewModel[Math.Min(columns, items.Count - start)];
+        for (int i = 0; i < cards.Length; i++)
+        {
+            cards[i] = items[start + i];
+        }
+
+        return new CardRow(cards);
     }
 
     // ---- marquee (rubber-band) selection -------------------------------------------------------
 
-    private MarqueeSelector? _marquee;
-
-    public bool IsMarqueeRunning => _marquee is not null;
+    public bool IsMarqueeRunning => _marquee.IsRunning;
 
     public bool BeginMarquee(MouseButtonEventArgs e, MarqueeHandlers handlers)
     {
-        AttachScroll();
-        if (_marquee is not null || _drag is not null || _scroll is null || !IsVisible || Items is not { } items)
+        _scroller.Attach();
+        if (_reorder.IsRunning || _scroller.Viewer is not { } scroll || !IsVisible || Items is not { } items)
         {
             return false;
         }
 
-        var marquee = MarqueeSelector.TryStart(_scroll, RowsHost, items, MeasureMarquee, e, handlers);
-        if (marquee is null)
-        {
-            return false;
-        }
-
-        _marquee = marquee;
-        marquee.Finished += () =>
-        {
-            if (ReferenceEquals(_marquee, marquee))
-            {
-                _marquee = null;
-            }
-        };
-        return true;
+        return _marquee.Begin(scroll, RowsHost, items, MeasureMarquee, e, handlers);
     }
 
-    public void CancelMarquee() => _marquee?.Cancel();
+    public void CancelMarquee() => _marquee.Cancel();
 
     /// <summary>
     /// The cells now, from a realized row: its laid-out height is the row pitch (the 12 px gap
@@ -351,7 +361,7 @@ public partial class CardGrid : UserControl, IItemsView
     /// </summary>
     private MarqueeLayout? MeasureMarquee()
     {
-        _rowsPanel ??= FindDescendant<VirtualizingStackPanel>(RowsHost);
+        _rowsPanel ??= VisualSearch.FindDescendant<VirtualizingStackPanel>(RowsHost);
         if (Items is not { Count: > 0 } items || _columns < 1 || _rowsPanel is not { } panel)
         {
             return null;
@@ -364,7 +374,7 @@ public partial class CardGrid : UserControl, IItemsView
                 && RowsHost.ItemContainerGenerator.IndexFromContainer(row) is int r and >= 0)
             {
                 double pitchY = row.ActualHeight;
-                double cellWidth = FindDescendant<CardView>(row)?.ActualWidth ?? 0;
+                double cellWidth = VisualSearch.FindDescendant<CardView>(row)?.ActualWidth ?? 0;
                 if (cellWidth <= 0)
                 {
                     cellWidth = Metrics.CardWidth;
@@ -380,7 +390,7 @@ public partial class CardGrid : UserControl, IItemsView
         return null;
     }
 
-    // ---- drag & drop reordering (top level) ---------------------------------------------------
+    // ---- drag & drop reordering (a fixed tab's top level, a folder tab's folder) ----------------
 
     /// <summary>
     /// Drags <paramref name="card"/> to a new position (blocks until the drop, Esc or a drop
@@ -388,109 +398,16 @@ public partial class CardGrid : UserControl, IItemsView
     /// card still in place), or null when the drag was cancelled or dropped outside the grid.
     /// <paramref name="doDragDrop"/> runs the drag with the given source (the grid) and data that
     /// carries <see cref="FileDrag.ReorderFormat"/> next to the file drop: released over the grid it
-    /// reorders, released over another app (Explorer, PowerPoint…) that app gets the file.
+    /// reorders, released over another app (Explorer, PowerPoint…) that app gets the file. Over
+    /// the middle of a card <paramref name="intoFolders"/> accepts, or with a modifier key held, the
+    /// window's folder drop takes it (<see cref="ReorderDragController"/>).
     /// </summary>
-    public int? RunReorderDrag(CardViewModel card, Func<DependencyObject, DragDropEffects> doDragDrop)
-    {
-        if (_drag is not null || Items is not { Count: > 1 } items || !items.Contains(card))
-        {
-            return null;
-        }
-
-        var layer = AdornerLayer.GetAdornerLayer(this);
-        var marker = new DropMarkerAdorner(this, TryFindResource("Brush.Accent") as Brush ?? Brushes.DodgerBlue);
-        layer?.Add(marker);
-        var drag = new ReorderDrag(marker);
-        _drag = drag;
-        card.IsDragged = true;
-        try
-        {
-            // The grid is the drag source: the card's own container may be recycled while auto-scrolling.
-            doDragDrop(this);
-        }
-        finally
-        {
-            _drag = null;
-            _autoScrollTimer.Stop();
-            card.IsDragged = false;
-            layer?.Remove(marker);
-        }
-
-        return drag.DropIndex;
-    }
-
-    private void OnReorderDragOver(object sender, DragEventArgs e)
-    {
-        if (_drag is not { } drag || !e.Data.GetDataPresent(FileDrag.ReorderFormat))
-        {
-            return; // files from Explorer, or a card dragged inside a folder: the window handles them
-        }
-
-        e.Effects = ReorderEffect & e.AllowedEffects;
-        e.Handled = true;
-        drag.Pointer = e.GetPosition(this);
-        drag.Inside = true;
-        UpdateDropTarget();
-        UpdateAutoScroll();
-    }
-
-    private void OnReorderDragLeave(object sender, DragEventArgs e)
-    {
-        if (_drag is not { } drag || !e.Data.GetDataPresent(FileDrag.ReorderFormat))
-        {
-            return;
-        }
-
-        // Every leave counts as leaving: moving from one element of the grid to another raises
-        // DragLeave on the old one and then DragEnter on the new one (OnReorderDragOver), which marks
-        // the drag inside again. A pointer that really left the grid (toolbar, another window, Esc)
-        // gets no DragEnter here, so the marker stays hidden and the auto-scroll stays stopped.
-        drag.Inside = false;
-        _autoScrollTimer.Stop();
-        UpdateDropTarget();
-    }
-
-    private void OnReorderDrop(object sender, DragEventArgs e)
-    {
-        if (_drag is not { } drag || !e.Data.GetDataPresent(FileDrag.ReorderFormat))
-        {
-            return;
-        }
-
-        e.Handled = true;
-        drag.Pointer = e.GetPosition(this);
-        drag.Inside = true;
-        UpdateDropTarget();
-        drag.DropIndex = drag.Target;
-        e.Effects = drag.DropIndex is null ? DragDropEffects.None : ReorderEffect & e.AllowedEffects;
-    }
-
-    /// <summary>
-    /// The grid is the source of a reorder drag: over the grid it shows a plain arrow (the accent
-    /// bar tells where the card lands) rather than the copy cursor of the Copy effect it answers.
-    /// Elsewhere (other apps) the system cursors apply.
-    /// </summary>
-    private void OnReorderGiveFeedback(object sender, GiveFeedbackEventArgs e)
-    {
-        if (_drag is { Inside: true } && e.Effects != DragDropEffects.None)
-        {
-            e.UseDefaultCursors = false;
-            Mouse.SetCursor(Cursors.Arrow);
-            e.Handled = true;
-        }
-    }
-
-    private void UpdateDropTarget()
-    {
-        if (_drag is not { } drag)
-        {
-            return;
-        }
-
-        var hit = drag.Inside ? HitTestInsertion(drag.Pointer) : null;
-        drag.Target = hit?.Index;
-        drag.Marker.Show(hit?.Marker);
-    }
+    public int? RunReorderDrag(
+        CardViewModel card,
+        Func<DependencyObject, DragDropEffects> doDragDrop,
+        Func<CardViewModel, bool>? intoFolders = null,
+        Action? yieldEnded = null) =>
+        _reorder.Run(card, Items, doDragDrop, intoFolders, yieldEnded);
 
     /// <summary>
     /// Where a drop at <paramref name="p"/> (grid coordinates) inserts: the card under the pointer
@@ -500,7 +417,7 @@ public partial class CardGrid : UserControl, IItemsView
     private (int Index, Rect Marker)? HitTestInsertion(Point p)
     {
         var items = Items;
-        _rowsPanel ??= FindDescendant<VirtualizingStackPanel>(RowsHost);
+        _rowsPanel ??= VisualSearch.FindDescendant<VirtualizingStackPanel>(RowsHost);
         if (items is null || items.Count == 0 || _columns < 1 || _rowsPanel is not { } panel)
         {
             return null;
@@ -597,130 +514,5 @@ public partial class CardGrid : UserControl, IItemsView
         double markerX = after ? cardLeft + width + (Gap / 2) : cardLeft - (Gap / 2);
         double height = Math.Max(0, hitRow.ActualHeight - Gap); // the row's bottom margin is the gap
         return (index, new Rect(markerX - (MarkerWidth / 2), origin.Y, MarkerWidth, height));
-    }
-
-    private void UpdateAutoScroll()
-    {
-        if (AutoScrollStepSize() == 0)
-        {
-            _autoScrollTimer.Stop();
-        }
-        else if (!_autoScrollTimer.IsEnabled)
-        {
-            _autoScrollTimer.Start();
-        }
-    }
-
-    /// <summary>Pixels per tick near the top (negative) or bottom (positive) edge; faster closer to the edge.</summary>
-    private double AutoScrollStepSize()
-    {
-        if (_drag is not { Inside: true } drag || _scroll is null || _scroll.ScrollableHeight <= 0)
-        {
-            return 0;
-        }
-
-        double y = TranslatePoint(drag.Pointer, _scroll).Y;
-        double height = _scroll.ActualHeight;
-        double zone = Math.Min(AutoScrollZone, height / 4);
-        if (zone <= 0)
-        {
-            return 0;
-        }
-
-        if (y < zone)
-        {
-            return -AutoScrollMaxStep * Math.Clamp((zone - y) / zone, 0.15, 1);
-        }
-
-        if (y > height - zone)
-        {
-            return AutoScrollMaxStep * Math.Clamp((y - (height - zone)) / zone, 0.15, 1);
-        }
-
-        return 0;
-    }
-
-    private void AutoScrollStep()
-    {
-        double step = AutoScrollStepSize();
-        if (step == 0 || _scroll is null)
-        {
-            _autoScrollTimer.Stop();
-            return;
-        }
-
-        _scroll.ScrollToVerticalOffset(Math.Clamp(_scroll.VerticalOffset + step, 0, _scroll.ScrollableHeight));
-    }
-
-    private static T? FindDescendant<T>(DependencyObject root)
-        where T : DependencyObject
-    {
-        int count = VisualTreeHelper.GetChildrenCount(root);
-        for (int i = 0; i < count; i++)
-        {
-            var child = VisualTreeHelper.GetChild(root, i);
-            if (child is T match)
-            {
-                return match;
-            }
-
-            if (FindDescendant<T>(child) is { } deeper)
-            {
-                return deeper;
-            }
-        }
-
-        return null;
-    }
-
-    /// <summary>State of the running reorder drag.</summary>
-    private sealed class ReorderDrag(DropMarkerAdorner marker)
-    {
-        public DropMarkerAdorner Marker { get; } = marker;
-
-        /// <summary>Last pointer position in grid coordinates.</summary>
-        public Point Pointer { get; set; }
-
-        public bool Inside { get; set; }
-
-        /// <summary>Insertion index under the pointer right now.</summary>
-        public int? Target { get; set; }
-
-        /// <summary>Set by the drop; null = cancelled.</summary>
-        public int? DropIndex { get; set; }
-    }
-
-    /// <summary>The accent bar drawn between cards where the dragged card would land.</summary>
-    private sealed class DropMarkerAdorner : Adorner
-    {
-        private readonly Brush _brush;
-        private Rect? _rect;
-
-        public DropMarkerAdorner(UIElement adorned, Brush brush)
-            : base(adorned)
-        {
-            _brush = brush;
-            IsHitTestVisible = false;
-            IsClipEnabled = true;
-        }
-
-        public void Show(Rect? rect)
-        {
-            if (rect == _rect)
-            {
-                return;
-            }
-
-            _rect = rect;
-            InvalidateVisual();
-        }
-
-        protected override void OnRender(DrawingContext drawingContext)
-        {
-            if (_rect is { } r)
-            {
-                drawingContext.DrawRoundedRectangle(_brush, null, r, MarkerWidth / 2, MarkerWidth / 2);
-            }
-        }
     }
 }

@@ -182,6 +182,15 @@ public sealed class AppSettings
     public const int ThumbCacheMbDefault = 512;
     public const int ThumbCacheMbMax = 8192;
 
+    /// <summary>Range of <see cref="ThumbMemoryMb"/>: the default is the size the memory cache had before it was a setting.</summary>
+    public const int ThumbMemoryMbMin = 32;
+    public const int ThumbMemoryMbMax = 4096;
+    public const int ThumbMemoryMbDefault = 192;
+
+    /// <summary>Range of <see cref="HiddenTabsMemoryMb"/>.</summary>
+    public const int HiddenTabsMemoryMbMax = 4096;
+    public const int HiddenTabsMemoryMbDefault = 128;
+
     /// <summary>Range of <see cref="AutoRefreshSeconds"/>: below 2 s a share would not answer faster (redirector cache) and big folders would be listed all the time.</summary>
     public const int AutoRefreshSecondsMin = 2;
     public const int AutoRefreshSecondsMax = 3600;
@@ -391,6 +400,19 @@ public sealed class AppSettings
     /// 0 turns the disk cache off. Read at startup.
     /// </summary>
     public int ThumbCacheMb { get; set; } = ThumbCacheMbDefault;
+
+    /// <summary>
+    /// Upper limit, in megabytes, of the decoded thumbnails kept in memory (the thumbnail service's
+    /// LRU). Applied on OK.
+    /// </summary>
+    public int ThumbMemoryMb { get; set; } = ThumbMemoryMbDefault;
+
+    /// <summary>
+    /// Upper limit, in megabytes, of the thumbnails that the cards of hidden tabs hold beyond the
+    /// memory cache (<see cref="ThumbMemoryMb"/>): past it the screens hidden longest ago let go of
+    /// their cards. 0 = a hidden screen holds nothing beyond the cache. Applied on OK.
+    /// </summary>
+    public int HiddenTabsMemoryMb { get; set; } = HiddenTabsMemoryMbDefault;
 
     /// <summary>
     /// The folder shown is listed again every <see cref="AutoRefreshSeconds"/> and its list is
@@ -766,6 +788,8 @@ public sealed class AppSettings
         RecentLimit = Math.Clamp(RecentLimit, 10, 500);
         FrequentLimit = Math.Clamp(FrequentLimit, 10, 200);
         ThumbCacheMb = Math.Clamp(ThumbCacheMb, 0, ThumbCacheMbMax);
+        ThumbMemoryMb = Math.Clamp(ThumbMemoryMb, ThumbMemoryMbMin, ThumbMemoryMbMax);
+        HiddenTabsMemoryMb = Math.Clamp(HiddenTabsMemoryMb, 0, HiddenTabsMemoryMbMax);
         AutoRefreshSeconds = Math.Clamp(AutoRefreshSeconds, AutoRefreshSecondsMin, AutoRefreshSecondsMax);
         SearchScope = string.Equals(SearchScope?.Trim(), SearchScopeRecursive, StringComparison.OrdinalIgnoreCase) ? SearchScopeRecursive : SearchScopeFolder;
         NormalizeTabViews(); // last: reads the normalized open_tabs, card_shape and sort_modes

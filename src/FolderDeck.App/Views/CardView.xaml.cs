@@ -126,14 +126,9 @@ public partial class CardView : UserControl
 
     public CardViewModel? ViewModel => _vm;
 
-    /// <summary>The thumbnail area (the overlay covers exactly this, §9.2).</summary>
-    public FrameworkElement ThumbAreaElement => ThumbArea;
-
     public void SetOverlay(UIElement? overlay) => OverlayHost.Content = overlay;
 
     public UIElement? CurrentOverlay => OverlayHost.Content as UIElement;
-
-    public void RefreshHot() => UpdateHot();
 
     protected override void OnMouseEnter(MouseEventArgs e)
     {

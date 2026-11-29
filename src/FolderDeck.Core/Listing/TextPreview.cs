@@ -6,9 +6,17 @@ namespace FolderDeck.Core.Listing;
 /// <param name="Lines">Lines as shown: tabs expanded, other control characters removed, long lines cut with "…".</param>
 /// <param name="Truncated">The file goes on past the excerpt.</param>
 /// <param name="EncodingName">How the bytes were decoded: UTF-8, UTF-16 LE / BE or Shift_JIS.</param>
-public sealed record TextExcerpt(IReadOnlyList<string> Lines, bool Truncated, string EncodingName)
+/// <param name="LineCount">
+/// Lines in the bytes read (CR, LF and CR LF each end one, as <see cref="Lines"/> splits them): all the
+/// lines of the file when <paramref name="LineCountComplete"/>, else at least that many (the file goes on).
+/// </param>
+/// <param name="LineCountComplete">The whole file was read: <paramref name="LineCount"/> is exact.</param>
+public sealed record TextExcerpt(IReadOnlyList<string> Lines, bool Truncated, string EncodingName, int LineCount = 0, bool LineCountComplete = false)
 {
     public bool IsEmpty => Lines.Count == 0;
+
+    /// <summary>The line count for the preview: "N 行", or "N 行以上" when the file goes on past the bytes read.</summary>
+    public string LineCountText => LineCountComplete ? $"{LineCount:N0} 行" : $"{LineCount:N0} 行以上";
 }
 
 /// <summary>
@@ -73,7 +81,7 @@ public static class TextPreview
             }
 
             var (lines, more) = SplitLines(decoded.Text, Math.Max(1, maxLines));
-            return new TextExcerpt(lines, cut || more, decoded.EncodingName);
+            return new TextExcerpt(lines, cut || more, decoded.EncodingName, CountLines(decoded.Text), LineCountComplete: !cut);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException
             or OperationCanceledException or System.Security.SecurityException)
@@ -214,6 +222,27 @@ public static class TextPreview
         }
 
         return i > bytes.Length ? last : bytes.Length;
+    }
+
+    /// <summary>The lines of <paramref name="text"/> by the rule of <see cref="SplitLines"/> (a last line without a break counts; an empty text has none).</summary>
+    internal static int CountLines(ReadOnlySpan<char> text)
+    {
+        int count = 0;
+        int start = 0;
+        while (start < text.Length)
+        {
+            int i = text[start..].IndexOfAny('\r', '\n');
+            if (i < 0)
+            {
+                return count + 1;
+            }
+
+            i += start;
+            count++;
+            start = text[i] == '\r' && i + 1 < text.Length && text[i + 1] == '\n' ? i + 2 : i + 1;
+        }
+
+        return count;
     }
 
     private static (List<string> Lines, bool More) SplitLines(string text, int maxLines)

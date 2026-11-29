@@ -87,7 +87,7 @@ public static class ShellLinks
                 }
             }
 
-            if (File.Exists(path) || Directory.Exists(path))
+            if (ShellInterop.Exists(path))
             {
                 path = Path.Combine(folder, ShortcutNames.FileName(LinkBaseName(target, mustCopy), Taken(folder))); // made meanwhile: never overwrite
             }

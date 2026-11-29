@@ -1807,7 +1807,26 @@ public sealed class CascadeController
             // Word / Excel / text: the text itself first. A document without text (or a "text"
             // file that turns out binary, like a .ts video) falls back to a picture below.
             string? emptyNote = null;
-            if (kind is PreviewKind.WordDocument or PreviewKind.Spreadsheet or PreviewKind.Text)
+            if (kind == PreviewKind.Pdf)
+            {
+                // The page count goes on the info line when it comes; the picture is not held up for it.
+                _ = ShowPageCountAsync(preview);
+            }
+            else if (kind == PreviewKind.Archive)
+            {
+                // No picture: the file count is what the card shows.
+                var summary = await _previewTexts.GetAsync(row.Path, kind, row.ModifiedUtc, row.Length, preview.Cts.Token);
+                string note = summary is ArchiveSummary archive ? archive.FileCountText
+                    : await Task.Run(() => FileContent.IsCloudOnly(row.Path)) ? "オンラインのみのファイルのため中身を読みません"
+                    : "ファイルの一覧を読めません";
+                if (ReferenceEquals(_preview, preview))
+                {
+                    preview.Model.Fail(note);
+                }
+
+                return;
+            }
+            else if (kind is PreviewKind.WordDocument or PreviewKind.Spreadsheet or PreviewKind.Text)
             {
                 var excerpt = await _previewTexts.GetAsync(row.Path, kind, row.ModifiedUtc, row.Length, preview.Cts.Token);
                 if (!ReferenceEquals(_preview, preview))
@@ -1852,6 +1871,11 @@ public sealed class CascadeController
             if (result.Image is not null && result.Mode is (ThumbMode.Image or ThumbMode.Shell))
             {
                 preview.Model.Show(result.Image);
+                if (kind == PreviewKind.Image)
+                {
+                    _ = ShowImageSizeAsync(preview);
+                }
+
                 if (preview.AwaitsPicture)
                 {
                     // The pointer (or the key selection) left the row while the picture was coming:
@@ -1894,6 +1918,65 @@ public sealed class CascadeController
             }
         }
     }
+
+    /// <summary>
+    /// Adds the picture's pixel size to the info line: from its header for the formats decoded here
+    /// (turned as its EXIF orientation says), else (HEIC, AVIF…, or a cloud-only picture) the shell's
+    /// System.Image.Dimensions, read with the fast properties only for a cloud-only file. Nothing
+    /// when neither tells.
+    /// </summary>
+    private async Task ShowImageSizeAsync(Preview preview)
+    {
+        var row = preview.Row;
+        try
+        {
+            string? text = await _services.Thumbnails.ReadSizeAsync(row.Path, preview.Cts.Token) is { } size ? $"{size.Width} × {size.Height}" : null;
+            if (text is null)
+            {
+                var values = await _services.Properties.GetAsync(row.Path, ShellPropertyCache.KeyOf(row.Path, row.ModifiedUtc), [DimensionsColumn], preview.Cts.Token);
+                if (values.TryGetValue(DimensionsColumn, out string? shown) && !string.IsNullOrWhiteSpace(shown))
+                {
+                    text = shown.Trim().Trim('‎', '‏', '‪', '‬').Replace(" x ", " × ", StringComparison.Ordinal);
+                }
+            }
+
+            if (text is not null && ReferenceEquals(_preview, preview))
+            {
+                preview.Model.SetDetail(text);
+            }
+        }
+        catch (OperationCanceledException)
+        {
+        }
+        catch (Exception ex)
+        {
+            AppLog.Warn($"Preview size failed: {row.Path}", ex);
+        }
+    }
+
+    /// <summary>Adds a PDF's page count (<see cref="PdfInfo"/>) to the info line, when it can be told.</summary>
+    private async Task ShowPageCountAsync(Preview preview)
+    {
+        var row = preview.Row;
+        try
+        {
+            if (await _previewTexts.GetAsync(row.Path, PreviewKind.Pdf, row.ModifiedUtc, row.Length, preview.Cts.Token) is PdfSummary pdf
+                && ReferenceEquals(_preview, preview))
+            {
+                preview.Model.SetDetail(pdf.PageCountText);
+            }
+        }
+        catch (OperationCanceledException)
+        {
+        }
+        catch (Exception ex)
+        {
+            AppLog.Warn($"Preview page count failed: {row.Path}", ex);
+        }
+    }
+
+    /// <summary>The details column of System.Image.Dimensions (<see cref="FolderDeck.Core.Layout.DetailsPropertyColumns"/>).</summary>
+    private const string DimensionsColumn = "dimensions";
 
     /// <summary>
     /// Why an online-only picture shows nothing (null when it is not one, or for no particular

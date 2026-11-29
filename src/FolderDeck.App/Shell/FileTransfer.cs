@@ -131,8 +131,8 @@ public static class FileTransfer
                 return Refuse(sink, destinationFolder, string.Format(PathTools.MsgFolderNotFound, destinationFolder));
             }
 
-            HRESULT hr = PInvoke.SHCreateItemFromParsingName(ShellActions.ShellPath(destinationFolder), null, out IShellItem destination);
-            if (hr.Failed || destination is null)
+            IShellItem? destination = ShellFileOps.ItemFromParsingName(ShellActions.ShellPath(destinationFolder), out HRESULT hr);
+            if (destination is null)
             {
                 return Refuse(sink, destinationFolder, Marshal.GetExceptionForHR(hr.Value)?.Message ?? "フォルダが見つかりません。");
             }
@@ -158,7 +158,7 @@ public static class FileTransfer
         }
         finally
         {
-            Release(destinationObject);
+            ShellInterop.Release(destinationObject);
         }
 
         return Finish(sink, destinationFolder, aborted, error);
@@ -192,8 +192,8 @@ public static class FileTransfer
                     string shellPath = ShellActions.ShellPath(item.Path);
                     sink.Register(i, shellPath);
 
-                    HRESULT hr = PInvoke.SHCreateItemFromParsingName(shellPath, null, out IShellItem source);
-                    if (hr.Failed || source is null)
+                    IShellItem? source = ShellFileOps.ItemFromParsingName(shellPath, out HRESULT hr);
+                    if (source is null)
                     {
                         // This one counts as failed; the others still go.
                         sink.SourceFailed(i, Marshal.GetExceptionForHR(hr.Value)?.Message ?? "項目が見つかりません。");
@@ -207,13 +207,8 @@ public static class FileTransfer
 
                     if (operation is null)
                     {
-                        operation = (IFileOperation)new FileOperation();
+                        operation = ShellFileOps.NewOperation(renameOnCollision ? Flags | FILEOPERATION_FLAGS.FOF_RENAMEONCOLLISION : Flags, owner);
                         operationObject = operation;
-                        operation.SetOperationFlags(renameOnCollision ? Flags | FILEOPERATION_FLAGS.FOF_RENAMEONCOLLISION : Flags);
-                        if (owner != 0)
-                        {
-                            operation.SetOwnerWindow(new HWND(owner));
-                        }
                     }
 
                     // A null name keeps the item's own name.
@@ -261,10 +256,10 @@ public static class FileTransfer
             // as done is settled now, against the file system (still on the STA thread). After an
             // exception the group counts as stopped.
             sink.Confirm(renameOnCollision, stopped);
-            Release(operationObject);
+            ShellInterop.Release(operationObject);
             foreach (object source in sources)
             {
-                Release(source);
+                ShellInterop.Release(source);
             }
         }
     }
@@ -334,32 +329,27 @@ public static class FileTransfer
         var sink = new MoveBackSink();
         try
         {
-            var operation = (IFileOperation)new FileOperation();
+            var operation = ShellFileOps.NewOperation(ShellFileOps.UndoFlags, owner);
             operationObject = operation;
-            operation.SetOperationFlags(ShellFileOps.UndoFlags);
-            if (owner != 0)
-            {
-                operation.SetOwnerWindow(new HWND(owner));
-            }
 
             foreach (var m in moves)
             {
                 string folder = PathTools.ParentOf(m.Target);
                 string name = Path.GetFileName(PathTools.TrimTrailingSeparators(m.Target));
-                if (name.Length == 0 || !Exists(m.Path) || Exists(m.Target) || !Directory.Exists(folder))
+                if (name.Length == 0 || !ShellInterop.Exists(m.Path) || ShellInterop.Exists(m.Target) || !Directory.Exists(folder))
                 {
                     continue;
                 }
 
-                HRESULT hr = PInvoke.SHCreateItemFromParsingName(ShellActions.ShellPath(m.Path), null, out IShellItem source);
-                if (hr.Failed || source is null)
+                IShellItem? source = ShellFileOps.ItemFromParsingName(ShellActions.ShellPath(m.Path), out HRESULT hr);
+                if (source is null)
                 {
                     continue;
                 }
 
                 comObjects.Add(source);
-                hr = PInvoke.SHCreateItemFromParsingName(ShellActions.ShellPath(folder), null, out IShellItem destination);
-                if (hr.Failed || destination is null)
+                IShellItem? destination = ShellFileOps.ItemFromParsingName(ShellActions.ShellPath(folder), out hr);
+                if (destination is null)
                 {
                     continue;
                 }
@@ -382,10 +372,10 @@ public static class FileTransfer
         }
         finally
         {
-            Release(operationObject);
+            ShellInterop.Release(operationObject);
             foreach (object o in comObjects)
             {
-                Release(o);
+                ShellInterop.Release(o);
             }
 
             foreach (nint b in buffers)
@@ -399,7 +389,7 @@ public static class FileTransfer
         static MoveBackResult Settled(int requested, List<(PathMove Move, int Index)> queued, MoveBackSink sink, bool canceled, string? error)
         {
             var done = queued
-                .Where(q => sink.Landed(q.Index) && !Exists(q.Move.Path) && Exists(q.Move.Target))
+                .Where(q => sink.Landed(q.Index) && !ShellInterop.Exists(q.Move.Path) && ShellInterop.Exists(q.Move.Target))
                 .Select(q => q.Move)
                 .ToList();
             canceled |= sink.Canceled;
@@ -427,8 +417,6 @@ public static class FileTransfer
         AppLog.Info($"Move back: {result.Done.Count}/{result.Requested} done{first}{canceled}{error}");
         return result;
     }
-
-    private static bool Exists(string path) => File.Exists(path) || Directory.Exists(path);
 
     /// <summary>File-system path of a shell item, or null when it has none or cannot be read.</summary>
     internal static unsafe string? FileSystemPath(IShellItem? item)
@@ -461,14 +449,6 @@ public static class FileTransfer
 
     /// <summary>A cancel by the user or the shell (also for <see cref="ShellFileOps"/>).</summary>
     internal static bool IsCancel(int hr) => hr is ErrorCancelled or EAbort or CopyEngineUserCancelled;
-
-    internal static void Release(object? comObject)
-    {
-        if (comObject is not null && Marshal.IsComObject(comObject))
-        {
-            Marshal.ReleaseComObject(comObject);
-        }
-    }
 
     /// <summary>
     /// The reports of an undo / redo's moves (<see cref="MoveBack"/>, <see cref="RecycleBin.RestoreAsync"/>),
@@ -543,7 +523,7 @@ public static class FileTransfer
             // An exception here would go back to the copy engine as a failure of its own.
             try
             {
-                if (TryIndex(psiItem, out int index) && Exists(_targets[index]))
+                if (TryIndex(psiItem, out int index) && ShellInterop.Exists(_targets[index]))
                 {
                     _collided.Add(index);
                 }
@@ -801,7 +781,7 @@ public static class FileTransfer
                     }
 
                     _expected[i] = Path.Join(destinationFolder, name);
-                    _takenBefore[i] = !_items[i].RenameOnCollision && Exists(_expected[i]!);
+                    _takenBefore[i] = !_items[i].RenameOnCollision && ShellInterop.Exists(_expected[i]!);
                 }
                 catch (Exception ex)
                 {
@@ -870,12 +850,12 @@ public static class FileTransfer
                 try
                 {
                     // An unreadable result name cannot be checked; the source still is.
-                    bool resultExists = _newPaths[i] is not { Length: > 0 } result || Exists(result);
+                    bool resultExists = _newPaths[i] is not { Length: > 0 } result || ShellInterop.Exists(result);
                     bool done;
                     if (item.Kind == TransferKind.Move)
                     {
                         // Whatever the callbacks said: a source that is still there was not moved.
-                        done = resultExists && !Exists(item.Path);
+                        done = resultExists && !ShellInterop.Exists(item.Path);
                     }
                     else
                     {
@@ -898,8 +878,6 @@ public static class FileTransfer
                 }
             }
         }
-
-        private static bool Exists(string path) => File.Exists(path) || Directory.Exists(path);
 
         /// <summary>The requested item that <paramref name="path"/> lies inside, if any.</summary>
         private bool TryFindAncestor(string path, out int index)

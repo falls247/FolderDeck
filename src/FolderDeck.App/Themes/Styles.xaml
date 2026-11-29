@@ -21,8 +21,6 @@
     <SolidColorBrush x:Key="Overlay.Thumb" Color="#55FFFFFF" />
     <SolidColorBrush x:Key="Busy.Scrim" Color="#59000000" />
 
-    <sys:Double x:Key="Size.Font">13</sys:Double>
-
     <!--
       文字の大きさ: text and row sizes of the content areas at 100 %. Views read them with
       DynamicResource; Views/TextScale.cs (Apply) overrides them in the application resources.

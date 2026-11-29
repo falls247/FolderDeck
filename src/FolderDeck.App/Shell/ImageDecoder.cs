@@ -63,6 +63,39 @@ public static class ImageDecoder
         }
     }
 
+    /// <summary>
+    /// The size in pixels of the picture as shown (width and height swapped for an EXIF orientation that
+    /// turns it a quarter), from its header only (<see cref="BitmapCreateOptions.DelayCreation"/>: no
+    /// pixels are decoded). Null for a format not decoded here, a cloud-only file (reading would download
+    /// it), or a file that cannot be read. Never throws.
+    /// </summary>
+    public static (int Width, int Height)? ReadSize(string path)
+    {
+        if (!CanDecode(path) || FileContent.IsCloudOnly(path))
+        {
+            return null;
+        }
+
+        try
+        {
+            using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete, 4096, FileOptions.RandomAccess);
+            var decoder = BitmapDecoder.Create(
+                stream,
+                BitmapCreateOptions.DelayCreation | BitmapCreateOptions.IgnoreColorProfile | BitmapCreateOptions.PreservePixelFormat,
+                BitmapCacheOption.None);
+            if (decoder.Frames.Count == 0 || decoder.Frames[0] is not { PixelWidth: > 0, PixelHeight: > 0 } frame)
+            {
+                return null;
+            }
+
+            return Orientation(frame) is >= 5 and <= 8 ? (frame.PixelHeight, frame.PixelWidth) : (frame.PixelWidth, frame.PixelHeight);
+        }
+        catch (Exception)
+        {
+            return null; // a broken file, no access, a missing codec…: no size shown
+        }
+    }
+
     /// <summary>The picture in <paramref name="stream"/>; may throw what WIC and the stream throw.</summary>
     internal static BitmapSource? Decode(Stream stream, int sizePx)
     {
