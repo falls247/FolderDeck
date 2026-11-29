@@ -335,6 +335,8 @@ App
 | `tools/dev.ps1` | build / test / run / all / publish の中身。**UTF-8（BOM 付き）で保存**。起動中の FolderDeck による exe ロックを確認してから閉じる。閉じるときは `CloseMainWindow` に加えて終了の合図（`Local\FolderDeck.Exit`）も送る（常駐モードで隠れている FolderDeck には `CloseMainWindow` が届かない） |
 | `build.bat` `test.bat` `run.bat` `build-test-run.bat` `publish.bat` `publish-all.bat` | `tools/dev.ps1` を呼ぶだけ（`publish-all.bat` は `publish all`）。**ASCII のみ**（コードページ違いで文字化けさせないため） |
 | `tools/make-fixture.ps1` | 検証用フォルダ（深い入れ子、大量ファイル、長いパス、循環ジャンクション、アクセス拒否など、§19.3） |
+| `tools/make-feature-fixture.ps1` | 名前の行数・プレビュー・打鍵検索・F3 検索用のフォルダ（255 文字の名前、10 万行のログと検索の目印、文字コード、上限）。目印の行は `docs/development.md` §5.1 |
+| `tools/set-clipboard-image.ps1` | クリップボードに試験用の画像を 1 つの形式だけで置く（PNG / DIB / DIBV5 / CF_BITMAP / 文字だけ）。Windows が DIB 系の形式を相互に自動で作るので、CF_DIB だけの経路は切り分けられない |
 | `tools/analyze-log.ps1` | `app.log` を起動ごとに分けて終わり方を表示（`-Events`） |
 
 ## 3. 主要な処理の流れ
@@ -756,7 +758,7 @@ F3 の固定と検索：`MainWindow.OnPreviewKeyDown` → `HandleKey` の先頭�
 
 ## 6. テスト・ビルド
 
-- 自動テストは Core のみ（xUnit）。App 層（View / ViewModel / Shell）は自動テストなし → 手動確認：`run.bat --data-dir E:\tmp\folderdeck-data`（本番データを汚さない）、検証用フォルダは `tools/make-fixture.ps1`
+- 自動テストは Core のみ（xUnit）。App 層（View / ViewModel / Shell）は自動テストなし → 手動確認：`run.bat --data-dir E:\tmp\folderdeck-data`（本番データを汚さない）、検証用フォルダは `tools/make-fixture.ps1`（新しい機能は `tools/make-feature-fixture.ps1`、クリップボードの画像は `tools/set-clipboard-image.ps1`）
 - ビルド：`dotnet build FolderDeck.sln -c Debug`
 - 関連テストだけ実行：`dotnet test tests/FolderDeck.Core.Tests -c Debug --filter <クラス名の一部>`（演算子なしの `--filter` は `FullyQualifiedName~` と同じ）。`test.bat --filter Ranking` でも可
 - `bin\Debug` から FolderDeck が起動中だと exe がロックされてビルドできない（`tools/dev.ps1` は閉じてよいか確認する）。FolderDeck は 1 つしか起動できない
