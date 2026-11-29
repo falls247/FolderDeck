@@ -73,13 +73,12 @@ public sealed partial class MainViewModel
             return;
         }
 
-        if (_fileOpBusy)
+        using var op = TryBeginFileOp();
+        if (op is null)
         {
-            Message.Info("前の操作が終わってから実行してください。");
             return;
         }
 
-        _fileOpBusy = true;
         nint owner = View?.WindowHandle ?? 0;
         RestoreResult restored = RestoreResult.None;
         MoveBackResult moved = MoveBackResult.None;
@@ -131,7 +130,7 @@ public sealed partial class MainViewModel
         }
         finally
         {
-            _fileOpBusy = false;
+            op.Dispose();
         }
 
         var after = step.After(moved.Done, recycled?.Items ?? [], restored.Restored);

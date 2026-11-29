@@ -1349,211 +1349,7 @@ public sealed partial class MainViewModel : ObservableObject
         return true;
     }
 
-    // ---- following renamed and moved folders --------------------------------------------------
-
-    /// <summary>
-    /// A folder was renamed or moved (<paramref name="oldPath"/> → <paramref name="newPath"/>): the
-    /// 登録フォルダ at or below it and every tab whose location, or a back / forward entry, is at or
-    /// below it follow (in place: same row order, same tab). A tab that moved keeps its folder's
-    /// identity and is listed again when shown; the caller lists the shown one. Pins, the history and
-    /// the manual orders keep their old paths. True when anything moved.
-    /// </summary>
-    private bool ApplyRename(string oldPath, string newPath)
-    {
-        bool moved = false;
-        if (_services.Stores.Registered.Repath(oldPath, newPath) > 0)
-        {
-            RefreshRegistered();
-            moved = true;
-        }
-
-        if (_services.Stores.Panes.Repath(oldPath, newPath))
-        {
-            RefreshRegisteredPanes(); // their tooltips name the folders
-        }
-
-        NavLocation? Rebased(NavLocation location) =>
-            PathRebase.RebaseLocation(location.Root, location.Rel, oldPath, newPath) is { } at
-                ? location with { Root = at.Root, Rel = at.Rel }
-                : null;
-
-        foreach (var tab in AllTabs)
-        {
-            if (Rebased(tab.Location) is { } location)
-            {
-                tab.MoveTo(location);
-                tab.IsStale = true;
-                moved = true;
-            }
-
-            foreach (var stack in new[] { tab.BackStack, tab.ForwardStack })
-            {
-                for (int i = 0; i < stack.Count; i++)
-                {
-                    if (Rebased(stack[i].Location) is { } entry)
-                    {
-                        stack[i] = stack[i] with { Location = entry };
-                    }
-                }
-            }
-        }
-
-        // The closed tabs follow too (their history has no identity to be found by).
-        _closedTabs.ReplaceAll(c => new ClosedTab(c.Pane with
-        {
-            Location = Rebased(c.Pane.Location) ?? c.Pane.Location,
-            Back = c.Pane.Back.Select(e => Rebased(e.Location) is { } at ? e with { Location = at } : e).ToList(),
-            Forward = c.Pane.Forward.Select(e => Rebased(e.Location) is { } at ? e with { Location = at } : e).ToList(),
-        }));
-
-        if (moved)
-        {
-            AppLog.Info($"Followed {oldPath} => {newPath}");
-            View?.CloseCascade(); // its rows (and the sidebar row it may hang on) show the old paths
-            SaveLocations();
-        }
-
-        return moved;
-    }
-
-    /// <summary>
-    /// The folder last seen at <paramref name="oldPath"/> was found at <paramref name="newPath"/> by its
-    /// identity: <see cref="ApplyRename"/>. When it looks like an ancestor was renamed in place (the
-    /// names below it are the same), everything below that ancestor follows too, but only when that is
-    /// proven: the old ancestor is gone and an identity known for it (a 登録フォルダ or a tab there) is
-    /// the new folder's. Names alone do not tell a rename from a move into an existing folder whose
-    /// old parent was deleted afterwards.
-    /// </summary>
-    private async Task<bool> FollowAsync(string oldPath, string newPath)
-    {
-        var (from, to) = PathRebase.WidestRename(oldPath, newPath);
-        if (!PathTools.PathEquals(from, oldPath))
-        {
-            string? known = IdentityKnownAt(from);
-            bool proven = known is not null
-                && await OffThreadAsync(() => !Directory.Exists(from) && FolderIdentity.Capture(to) == known, RegisteredCheckTimeout);
-            if (!proven)
-            {
-                (from, to) = (oldPath, newPath);
-            }
-        }
-
-        return ApplyRename(from, to);
-    }
-
-    /// <summary>The identity last seen at <paramref name="path"/>: a 登録フォルダ's, or a tab's that shows that folder.</summary>
-    private string? IdentityKnownAt(string path) =>
-        _services.Stores.Registered.FindByPath(path)?.FileId
-        ?? AllTabs.Where(t => t.CurrentFolderPath is { } shown && PathTools.PathEquals(shown, path))
-            .Select(t => t.Identity)
-            .FirstOrDefault(identity => identity is not null);
-
-    /// <summary>
-    /// The folder of <paramref name="tab"/> is not found: looked for by the identity it had there, or
-    /// by the identity of the 登録フォルダ that holds it (the tab was opened from it, or below it).
-    /// Found, the tab and everything else at or below the old path follow. True when the tab moved
-    /// (the caller lists it again).
-    /// </summary>
-    private async Task<bool> FollowMovedFolderAsync(PaneViewModel tab)
-    {
-        var location = tab.Location;
-        int generation = tab.LoadGeneration;
-        if (location.IsTop || tab.CurrentFolderPath is not { } oldPath)
-        {
-            return false;
-        }
-
-        (string From, string To)? move = null;
-        if (tab.IdentityOf(location) is { } identity && await LocateAsync(identity, oldPath) is { } found)
-        {
-            move = (oldPath, found);
-        }
-        else if (RegisteredHolding(oldPath) is { FileId: { } rootIdentity } registered
-            && await OffThreadAsync(() => !Directory.Exists(registered.Path), RegisteredCheckTimeout) // still there: its rename explains nothing
-            && await LocateAsync(rootIdentity, registered.Path) is { } foundRoot)
-        {
-            move = (registered.Path, foundRoot);
-        }
-
-        if (move is not { } m || tab.Location != location
-            || PathRebase.RebaseLocation(location.Root, location.Rel, m.From, m.To) is null)
-        {
-            return false;
-        }
-
-        await FollowAsync(m.From, m.To);
-        if (tab.Location == location || tab.LoadGeneration != generation)
-        {
-            return false; // nothing moved it, or the user went elsewhere meanwhile (that load is theirs)
-        }
-
-        Message.Info($"フォルダの名前か場所が変わっていたため、新しい場所を開きました：{tab.CurrentFolderPath}");
-        return true;
-    }
-
-    /// <summary>The deepest 登録フォルダ with a known identity at or above <paramref name="path"/>.</summary>
-    private RegisteredFolder? RegisteredHolding(string path) =>
-        _services.Stores.Registered.Folders
-            .Where(f => f.FileId is not null && PathTools.RelativeTo(f.Path, path) is not null)
-            .MaxBy(f => f.Path.Length);
-
-    /// <summary>
-    /// A 登録フォルダ was found missing: looked for by its identity. Found, it (and what else was at or
-    /// below its old path) follows, and its row is replaced by one at the new path. True when it moved.
-    /// </summary>
-    private async Task<bool> FollowRegisteredAsync(SidebarItemViewModel item)
-    {
-        var registered = _services.Stores.Registered;
-        if (registered.FindById(item.Id) is not { FileId: { } identity } folder || !PathTools.PathEquals(folder.Path, item.Path)
-            || await LocateAsync(identity, folder.Path) is not { } found)
-        {
-            return false;
-        }
-
-        if (registered.FindById(item.Id) is not { } now || !PathTools.PathEquals(now.Path, folder.Path))
-        {
-            return false; // moved by another check meanwhile, or unregistered
-        }
-
-        if (!await FollowAsync(folder.Path, found))
-        {
-            return false;
-        }
-
-        Message.Info($"登録フォルダ「{PathTools.DisplayName(folder.Path)}」の名前か場所が変わっていたため、新しい場所に合わせました：{found}");
-        return true;
-    }
-
-    /// <summary>Remembers the identity of a 登録フォルダ that was just found where it is registered (saved only when it changed).</summary>
-    private async Task RememberRegisteredIdentityAsync(SidebarItemViewModel item)
-    {
-        string? identity = await OffThreadAsync(() => FolderIdentity.Capture(item.Path), RegisteredCheckTimeout);
-        if (identity is not null && _services.Stores.Registered.FindById(item.Id) is { } folder && PathTools.PathEquals(folder.Path, item.Path))
-        {
-            _services.Stores.Registered.SetFileId(item.Id, identity);
-        }
-    }
-
-    private static Task<string?> LocateAsync(string identity, string lastKnownPath) =>
-        OffThreadAsync(() => FolderIdentity.Locate(identity, lastKnownPath), LocateTimeout);
-
-    /// <summary>Runs blocking file system work on the thread pool; gives up waiting after <paramref name="timeout"/> (default value then).</summary>
-    private static async Task<T?> OffThreadAsync<T>(Func<T> work, TimeSpan timeout)
-    {
-        try
-        {
-            return await Task.Run(work).WaitAsync(timeout);
-        }
-        catch (TimeoutException)
-        {
-            return default;
-        }
-        catch (Exception ex)
-        {
-            AppLog.Warn("A folder check failed", ex);
-            return default;
-        }
-    }
+    // ---- card size, card shape, details columns and sidebar width --------------------------------
 
     partial void OnCardSizeChanged(int value)
     {
@@ -2179,17 +1975,17 @@ public sealed partial class MainViewModel : ObservableObject
 
         var (body, paths) = DeleteConfirmText(items);
         bool ok = View?.Confirm("ごみ箱に移動しますか？", body, paths, "ごみ箱に移動", danger: true) ?? false;
-        if (!ok || _fileOpBusy)
+        if (!ok)
         {
-            if (ok)
-            {
-                Message.Info("前の操作が終わってから実行してください。");
-            }
-
             return;
         }
 
-        _fileOpBusy = true;
+        using var op = TryBeginFileOp(); // checked again: the dialog let other work run
+        if (op is null)
+        {
+            return;
+        }
+
         var cards = items.Select(i => i.Card).OfType<CardViewModel>().ToList();
         RecycleResult result;
         try
@@ -2208,7 +2004,7 @@ public sealed partial class MainViewModel : ObservableObject
                 card.IsBusy = false;
             }
 
-            _fileOpBusy = false;
+            op.Dispose();
         }
 
         RecordFileOp(FileOpStep.Deleted(result.Items), changed: result.Recycled > 0); // only what reached the Recycle Bin
@@ -2347,16 +2143,15 @@ public sealed partial class MainViewModel : ObservableObject
             {
                 return true;
             }
+        }
 
-            if (_fileOpBusy)
-            {
-                Message.Info("前の操作が終わってから実行してください。");
-                return false;
-            }
+        using var op = TryBeginFileOp(); // checked again after the dialog
+        if (op is null)
+        {
+            return false;
         }
 
         string folder = PathTools.ParentOf(card.Path);
-        _fileOpBusy = true;
         ShellOpResult result;
         try
         {
@@ -2366,7 +2161,7 @@ public sealed partial class MainViewModel : ObservableObject
         finally
         {
             card.IsBusy = false;
-            _fileOpBusy = false;
+            op.Dispose();
         }
 
         switch (result.Outcome)
@@ -2431,9 +2226,9 @@ public sealed partial class MainViewModel : ObservableObject
             return;
         }
 
-        if (_fileOpBusy)
+        using var op = TryBeginFileOp();
+        if (op is null)
         {
-            Message.Info("前の操作が終わってから実行してください。");
             return;
         }
 
@@ -2450,7 +2245,6 @@ public sealed partial class MainViewModel : ObservableObject
 
         var items = cards.Select(c => new BatchRenameItem(c.Path, c.Name, c.Kind == CardKind.Folder)).ToList();
         var shownNames = tab.Cards.Select(c => c.Name).ToList();
-        _fileOpBusy = true;
         BatchRenameResult result;
         try
         {
@@ -2468,7 +2262,7 @@ public sealed partial class MainViewModel : ObservableObject
                 c.IsBusy = false;
             }
 
-            _fileOpBusy = false;
+            op.Dispose();
         }
 
         // One step for the whole batch (empty: nothing renamed, not recorded).
@@ -2543,15 +2337,14 @@ public sealed partial class MainViewModel : ObservableObject
             return null;
         }
 
-        if (_fileOpBusy)
+        using var op = TryBeginFileOp();
+        if (op is null)
         {
-            Message.Info("前の操作が終わってから実行してください。");
             return null;
         }
 
         // The name the shown items leave free; a hidden item with it makes the shell pick the next one.
         string name = ItemNames.NextNewFolderName(ActivePane.Cards.Select(c => c.Name));
-        _fileOpBusy = true;
         ShellOpResult result;
         try
         {
@@ -2559,7 +2352,7 @@ public sealed partial class MainViewModel : ObservableObject
         }
         finally
         {
-            _fileOpBusy = false;
+            op.Dispose();
         }
 
         if (result.Outcome != ShellOpOutcome.Done || result.NewPath is null)
@@ -2831,6 +2624,37 @@ public sealed partial class MainViewModel : ObservableObject
     /// window asks before it closes meanwhile).
     /// </summary>
     private bool _fileOpBusy;
+
+    /// <summary>
+    /// Takes <see cref="_fileOpBusy"/> until the returned scope is disposed, or says the earlier
+    /// operation is still running and returns null.
+    /// </summary>
+    private FileOpScope? TryBeginFileOp()
+    {
+        if (_fileOpBusy)
+        {
+            Message.Info("前の操作が終わってから実行してください。");
+            return null;
+        }
+
+        _fileOpBusy = true;
+        return new FileOpScope(this);
+    }
+
+    /// <summary>Holds <see cref="_fileOpBusy"/>; the first <see cref="Dispose"/> releases it.</summary>
+    private sealed class FileOpScope(MainViewModel owner) : IDisposable
+    {
+        private MainViewModel? _owner = owner;
+
+        public void Dispose()
+        {
+            if (_owner is { } o)
+            {
+                o._fileOpBusy = false;
+                _owner = null;
+            }
+        }
+    }
 
     /// <summary>The paths of this app's pending cut (null: none) and the clipboard sequence number it was written with.</summary>
     private HashSet<string>? _cutPaths;
@@ -3234,50 +3058,42 @@ public sealed partial class MainViewModel : ObservableObject
     /// </summary>
     public async Task PasteAsync(string folder)
     {
-        if (_fileOpBusy)
+        using var op = TryBeginFileOp();
+        if (op is null)
         {
-            Message.Info("前の操作が終わってから実行してください。");
             return;
         }
 
-        _fileOpBusy = true;
-        try
+        View?.CloseCascade();
+        Message.ClearPersistent();
+        nint owner = View?.WindowHandle ?? 0;
+        var read = await ShellClipboard.ReadWithSequenceAsync(ClipboardReadTimeout);
+        if (read is null || read.Files.Paths.Count == 0)
         {
-            View?.CloseCascade();
-            Message.ClearPersistent();
-            nint owner = View?.WindowHandle ?? 0;
-            var read = await ShellClipboard.ReadWithSequenceAsync(ClipboardReadTimeout);
-            if (read is null || read.Files.Paths.Count == 0)
-            {
-                Message.Info("貼り付けるファイルやフォルダがクリップボードにありません。");
-                return;
-            }
-
-            var kind = read.Files.Kind;
-            if (await TransferIntoAsync(read.Files.Paths, folder, TransferOptions.Paste(kind), TransferGesture.Paste, owner) is not { } done)
-            {
-                return;
-            }
-
-            var result = done.Result;
-
-            // A cut is over only when every move really happened; otherwise it stays on the
-            // clipboard (and dimmed) so that what was left behind can be pasted again.
-            if (kind == TransferKind.Move && result.MovesRequested > 0 && result.MovesDone == result.MovesRequested)
-            {
-                ShellClipboard.ClearIfUnchanged(read.Sequence, owner);
-                if (_cutPaths is not null && _cutSequence == read.Sequence)
-                {
-                    ClearCut(); // a cut made while this paste ran stays
-                }
-            }
-
-            await ReloadAndSelectArrivedAsync(folder, result);
+            Message.Info("貼り付けるファイルやフォルダがクリップボードにありません。");
+            return;
         }
-        finally
+
+        var kind = read.Files.Kind;
+        if (await TransferIntoAsync(read.Files.Paths, folder, TransferOptions.Paste(kind), TransferGesture.Paste, owner) is not { } done)
         {
-            _fileOpBusy = false;
+            return;
         }
+
+        var result = done.Result;
+
+        // A cut is over only when every move really happened; otherwise it stays on the
+        // clipboard (and dimmed) so that what was left behind can be pasted again.
+        if (kind == TransferKind.Move && result.MovesRequested > 0 && result.MovesDone == result.MovesRequested)
+        {
+            ShellClipboard.ClearIfUnchanged(read.Sequence, owner);
+            if (_cutPaths is not null && _cutSequence == read.Sequence)
+            {
+                ClearCut(); // a cut made while this paste ran stays
+            }
+        }
+
+        await ReloadAndSelectArrivedAsync(folder, result);
     }
 
     private enum TransferGesture
@@ -3388,45 +3204,51 @@ public sealed partial class MainViewModel : ObservableObject
     /// </summary>
     public async Task DropAsync(IReadOnlyList<string> paths, string folder, TransferKind kind, bool fromOtherApp, bool copyInPlace = false)
     {
-        if (_fileOpBusy)
+        using var op = TryBeginFileOp();
+        if (op is null)
         {
-            Message.Info("前の操作が終わってから実行してください。");
             return;
         }
 
-        _fileOpBusy = true;
+        if (await DropSourcesAsync(paths, fromOtherApp) is not { } sources)
+        {
+            return;
+        }
+
+        nint owner = View?.WindowHandle ?? 0;
+        AppLog.Info($"drop: {(fromOtherApp ? "other app" : "app")}, {kind}{(copyInPlace ? " in place" : "")}, {sources.Count} items");
+        if (await TransferIntoAsync(sources, folder, TransferOptions.Drop(kind, copyInPlace), TransferGesture.Drop, owner) is not { } done)
+        {
+            return;
+        }
+
+        // A cut of this app among the moved items is cleared by the next activation's check.
+        await ReloadAndSelectArrivedAsync(folder, done.Result);
+    }
+
+    /// <summary>
+    /// The start of <see cref="DropAsync"/> and <see cref="LinkDropAsync"/> (the caller holds
+    /// <see cref="_fileOpBusy"/>): closes the cascade and the persistent message, and expands the
+    /// 8.3 short names of a drop from another app. Null (said so) when that check timed out.
+    /// </summary>
+    private async Task<IReadOnlyList<string>?> DropSourcesAsync(IReadOnlyList<string> paths, bool fromOtherApp)
+    {
+        View?.CloseCascade();
+        Message.ClearPersistent();
+        if (!fromOtherApp)
+        {
+            return paths;
+        }
+
+        string[] copy = [.. paths];
         try
         {
-            View?.CloseCascade();
-            Message.ClearPersistent();
-            nint owner = View?.WindowHandle ?? 0;
-            IReadOnlyList<string> sources = paths;
-            if (fromOtherApp)
-            {
-                string[] copy = [.. paths];
-                try
-                {
-                    sources = await Task.Run(() => copy.Select(ShellClipboard.ToLongPath).ToArray()).WaitAsync(SourceProbeTimeout);
-                }
-                catch (TimeoutException)
-                {
-                    Message.Error("ドロップした項目を確認できませんでした。");
-                    return;
-                }
-            }
-
-            AppLog.Info($"drop: {(fromOtherApp ? "other app" : "app")}, {kind}{(copyInPlace ? " in place" : "")}, {sources.Count} items");
-            if (await TransferIntoAsync(sources, folder, TransferOptions.Drop(kind, copyInPlace), TransferGesture.Drop, owner) is not { } done)
-            {
-                return;
-            }
-
-            // A cut of this app among the moved items is cleared by the next activation's check.
-            await ReloadAndSelectArrivedAsync(folder, done.Result);
+            return await Task.Run(() => copy.Select(ShellClipboard.ToLongPath).ToArray()).WaitAsync(SourceProbeTimeout);
         }
-        finally
+        catch (TimeoutException)
         {
-            _fileOpBusy = false;
+            Message.Error("ドロップした項目を確認できませんでした。");
+            return null;
         }
     }
 
@@ -3438,75 +3260,55 @@ public sealed partial class MainViewModel : ObservableObject
     /// </summary>
     public async Task LinkDropAsync(IReadOnlyList<string> paths, string folder, bool fromOtherApp)
     {
-        if (_fileOpBusy)
+        using var op = TryBeginFileOp();
+        if (op is null)
         {
-            Message.Info("前の操作が終わってから実行してください。");
             return;
         }
 
-        _fileOpBusy = true;
-        try
+        if (await DropSourcesAsync(paths, fromOtherApp) is not { } sources)
         {
-            View?.CloseCascade();
-            Message.ClearPersistent();
-            IReadOnlyList<string> sources = paths;
-            if (fromOtherApp)
-            {
-                string[] copy = [.. paths];
-                try
-                {
-                    sources = await Task.Run(() => copy.Select(ShellClipboard.ToLongPath).ToArray()).WaitAsync(SourceProbeTimeout);
-                }
-                catch (TimeoutException)
-                {
-                    Message.Error("ドロップした項目を確認できませんでした。");
-                    return;
-                }
-            }
-
-            // Not onto itself (FileDrag.DropEffectFor refused it already; a drop from another app is checked again).
-            sources = sources.Where(p => !PathTools.PathEquals(p.TrimEnd('\\'), folder.TrimEnd('\\'))).ToList();
-            if (sources.Count == 0)
-            {
-                return;
-            }
-
-            if (!await SourceProbe.FolderExistsAsync(folder, TargetCheckTimeout))
-            {
-                Message.Error($"ショートカットの作成先のフォルダが見つかりません：{folder}");
-                return;
-            }
-
-            AppLog.Info($"drop: {(fromOtherApp ? "other app" : "app")}, link, {sources.Count} items");
-            var result = await ShellLinks.CreateAsync(sources, folder);
-            if (result.Made.Count > 0)
-            {
-                RecordFileOp(FileOpStep.ShortcutsMade(result.Made));
-            }
-
-            string folderName = PathTools.DisplayName(folder);
-            if (result.Error is null)
-            {
-                Message.Success($"「{folderName}」にショートカットを作成しました（{result.Made.Count:N0} 個）。");
-            }
-            else if (result.Made.Count > 0)
-            {
-                Message.Warning($"ショートカットを {result.Made.Count:N0} / {result.Requested:N0} 個作成しました：{result.Error}");
-            }
-            else
-            {
-                Message.Error($"ショートカットを作成できませんでした：{result.Error}");
-            }
-
-            await ReloadAfterFileChangeAsync();
-            if (result.Made.Count > 0)
-            {
-                SelectArrivedIn(folder, result.Made);
-            }
+            return;
         }
-        finally
+
+        // Not onto itself (FileDrag.DropEffectFor refused it already; a drop from another app is checked again).
+        sources = sources.Where(p => !PathTools.PathEquals(p.TrimEnd('\\'), folder.TrimEnd('\\'))).ToList();
+        if (sources.Count == 0)
         {
-            _fileOpBusy = false;
+            return;
+        }
+
+        if (!await SourceProbe.FolderExistsAsync(folder, TargetCheckTimeout))
+        {
+            Message.Error($"ショートカットの作成先のフォルダが見つかりません：{folder}");
+            return;
+        }
+
+        AppLog.Info($"drop: {(fromOtherApp ? "other app" : "app")}, link, {sources.Count} items");
+        var result = await ShellLinks.CreateAsync(sources, folder);
+        if (result.Made.Count > 0)
+        {
+            RecordFileOp(FileOpStep.ShortcutsMade(result.Made));
+        }
+
+        string folderName = PathTools.DisplayName(folder);
+        if (result.Error is null)
+        {
+            Message.Success($"「{folderName}」にショートカットを作成しました（{result.Made.Count:N0} 個）。");
+        }
+        else if (result.Made.Count > 0)
+        {
+            Message.Warning($"ショートカットを {result.Made.Count:N0} / {result.Requested:N0} 個作成しました：{result.Error}");
+        }
+        else
+        {
+            Message.Error($"ショートカットを作成できませんでした：{result.Error}");
+        }
+
+        await ReloadAfterFileChangeAsync();
+        if (result.Made.Count > 0)
+        {
+            SelectArrivedIn(folder, result.Made);
         }
     }
 
@@ -3610,7 +3412,7 @@ public sealed partial class MainViewModel : ObservableObject
     {
         try
         {
-            return await Task.Run(() => paths.Where(p => File.Exists(p) || Directory.Exists(p)).ToArray()).WaitAsync(CutCheckTimeout);
+            return await Task.Run(() => paths.Where(ShellInterop.Exists).ToArray()).WaitAsync(CutCheckTimeout);
         }
         catch (TimeoutException)
         {
@@ -3662,13 +3464,7 @@ public sealed partial class MainViewModel : ObservableObject
         try
         {
             string[] copy = paths.ToArray();
-            Task<string[]> check = Task.Run(() => copy.Where(p => File.Exists(p) || Directory.Exists(p)).ToArray());
-            string[] remaining;
-            try
-            {
-                remaining = await check.WaitAsync(CutCheckTimeout);
-            }
-            catch (TimeoutException)
+            if (await RemainingAsync(copy) is not { } remaining)
             {
                 return; // unknown: the cut stays (an ended cut is checked again next time)
             }
@@ -4199,280 +3995,6 @@ public sealed partial class MainViewModel : ObservableObject
         _services.Stores.Settings.Update(s => s.RecentClearedAt = now);
         await RecentPane.LoadAsync();
         Message.Success("最近の履歴をクリアしました。");
-    }
-
-    // ---- auto refresh ---------------------------------------------------------------------------
-
-    /// <summary>How often the auto refresh looks whether a check is due (the interval itself is the setting).</summary>
-    private static readonly TimeSpan AutoRefreshBeat = TimeSpan.FromSeconds(1);
-
-    /// <summary>A check that takes longer is given up (the listing goes on in the cache, and is waited for before the next check).</summary>
-    private static readonly TimeSpan AutoRefreshWait = TimeSpan.FromSeconds(15);
-
-    /// <summary>A folder that fails is checked less and less often, at most this far apart (or the interval, if longer).</summary>
-    private const long AutoRefreshMaxHoldMs = 300_000;
-
-    private DispatcherTimer? _autoRefreshTimer;
-
-    /// <summary>The interval in milliseconds; 0 while the auto refresh is off.</summary>
-    private long _autoRefreshMs;
-
-    /// <summary>
-    /// What the auto refresh keeps per pane: the wait of its last check (one check at a time per
-    /// pane: it gives up after <see cref="AutoRefreshWait"/>, which also cancels the listing), and the
-    /// holds after failures. Per pane, so a folder that does not answer holds back only its own pane.
-    /// </summary>
-    private sealed class AutoRefreshState
-    {
-        public Task<FolderListing>? Flight;
-        public string? FailPath;
-        public int Failures;
-        public long HoldUntil;
-        public int Missing;
-        public string? MissingPath;
-    }
-
-    /// <summary>Weak: a closed pane takes its state with it.</summary>
-    private readonly ConditionalWeakTable<PaneViewModel, AutoRefreshState> _autoRefresh = new();
-
-    /// <summary>
-    /// フォルダの自動更新 (settings <c>auto_refresh</c> / <c>auto_refresh_seconds</c>): a heartbeat
-    /// on the UI thread checks once a second whether the shown folder is due (listed longer ago
-    /// than the interval); a load, F5 or a file operation count as a listing too.
-    /// </summary>
-    private void ApplyAutoRefreshSetting(AppSettings settings)
-    {
-        _autoRefreshMs = settings.AutoRefresh ? settings.AutoRefreshSeconds * 1000L : 0;
-        if (_autoRefreshTimer is null)
-        {
-            _autoRefreshTimer = new DispatcherTimer(DispatcherPriority.Background, _dispatcher) { Interval = AutoRefreshBeat };
-            _autoRefreshTimer.Tick += (_, _) => AutoRefreshTick();
-        }
-
-        if (_autoRefreshMs > 0)
-        {
-            _autoRefreshTimer.Start();
-        }
-        else
-        {
-            _autoRefreshTimer.Stop();
-        }
-    }
-
-    /// <summary>
-    /// 常駐モード: the window was hidden to the notification area. The state is saved (the stores
-    /// write on their own threads, waited for off the UI thread) and the checks for the screen stop.
-    /// </summary>
-    public void OnWindowHidden(WindowPlacementSetting? window)
-    {
-        SaveState(window);
-        _autoRefreshTimer?.Stop();
-        var stores = _services.Stores;
-        _ = Task.Run(stores.FlushAll);
-    }
-
-    /// <summary>
-    /// 常駐モード, long hidden: the thumbnail cache and the folder listings go (a listing past its
-    /// time would otherwise stay until the next one completes). The next show reads them again.
-    /// </summary>
-    public void ReleaseCaches()
-    {
-        _services.Thumbnails.Clear();
-        _services.Listings.Clear();
-    }
-
-    /// <summary>
-    /// 常駐モード: the hidden window is shown again. The auto refresh resumes and the shown tab is
-    /// brought up to date at once (a folder: compared with a fresh listing, the cards stay where they
-    /// are; a list of 最近の履歴 / よく使う項目: read again). The other tabs read again when shown.
-    /// </summary>
-    public async Task OnWindowShownAsync()
-    {
-        ApplyAutoRefreshSetting(Settings);
-        var shown = VisiblePanes;
-        foreach (var tab in AllTabs)
-        {
-            if (!shown.Contains(tab))
-            {
-                tab.IsStale = true;
-            }
-        }
-
-        // Every pane on screen, none waiting for another.
-        await Task.WhenAll(shown.Select(p => p.AutoRefreshPath is not null ? AutoRefreshPaneAsync(p, force: true) : LoadTabAsync(p)).ToList());
-    }
-
-    /// <summary>The window closes: no more checks.</summary>
-    public void StopAutoRefresh()
-    {
-        _autoRefreshMs = 0;
-        _autoRefreshTimer?.Stop();
-    }
-
-    /// <summary>
-    /// A check may run, and its result may replace the list, now: no file operation, no check of
-    /// a cut, no drag of the app, and nothing on screen that a replaced list would break
-    /// (<see cref="IMainView.IsAutoRefreshBlocked"/>: a name's edit box, a marquee, the cascade or a
-    /// menu, a dialog, a button held, input just now, the window minimized).
-    /// </summary>
-    private bool CanAutoRefresh(bool force = false) =>
-        (force || _autoRefreshMs > 0) && !_fileOpBusy && !_cutCheckBusy && !FileDragOut.IsDragging && View is { IsAutoRefreshBlocked: false };
-
-    /// <summary>One beat: every pane on screen is checked on its own (a pane waiting for its folder does not hold the others).</summary>
-    private void AutoRefreshTick()
-    {
-        foreach (var pane in VisiblePanes)
-        {
-            _ = AutoRefreshPaneAsync(pane);
-        }
-    }
-
-    /// <param name="force">Now, whatever the interval and the setting (the window was shown again).</param>
-    private async Task AutoRefreshPaneAsync(PaneViewModel tab, bool force = false)
-    {
-        try
-        {
-            var state = _autoRefresh.GetValue(tab, _ => new AutoRefreshState());
-            if (state.Flight is { IsCompleted: false })
-            {
-                return; // the previous check still waits for its folder
-            }
-
-            if (!IsVisible(tab) || tab.AutoRefreshPath is not { } path)
-            {
-                return;
-            }
-
-            long now = Environment.TickCount64;
-            if ((!force && now - tab.LastListedAt < _autoRefreshMs)
-                || (PathTools.Comparer.Equals(path, state.FailPath) && now < state.HoldUntil)
-                || !CanAutoRefresh(force))
-            {
-                return; // not due, held back after failures, or busy: the next beat decides again
-            }
-
-            int generation = tab.LoadGeneration;
-            var filter = _services.Listings.Filter;
-            _services.Listings.Invalidate(path); // else the 60 s cache answers
-
-            // The only waiter: giving up cancels the listing (a hung share does not keep a check, or
-            // a slot of its volume, forever; the hold below keeps the next checks apart).
-            using var wait = new CancellationTokenSource(AutoRefreshWait);
-            var flight = _services.Listings.GetAsync(path, wait.Token);
-            state.Flight = flight;
-            FolderListing fresh;
-            try
-            {
-                fresh = await flight;
-            }
-            catch (Exception ex) when (ex is OperationCanceledException or IOException or UnauthorizedAccessException)
-            {
-                state.Missing = 0;
-                HoldAutoRefresh(state, path, ex is OperationCanceledException ? "timeout" : ex.GetType().Name);
-                return;
-            }
-
-            if (!fresh.IsOk)
-            {
-                // A failed check is not left in the cache for 60 s: the next load would show its error banner.
-                _services.Listings.Invalidate(path);
-            }
-
-            // Checked again after the await: the user may have moved, reloaded or started something.
-            if (!CanAutoRefresh(force) || !IsVisible(tab) || tab.LoadGeneration != generation
-                || !PathTools.Comparer.Equals(tab.AutoRefreshPath, path) || _services.Listings.Filter != filter)
-            {
-                return;
-            }
-
-            switch (fresh.Status)
-            {
-                case ListingStatus.Ok:
-                    if (state.Failures > 0 && PathTools.Comparer.Equals(path, state.FailPath))
-                    {
-                        AppLog.Info("Auto refresh: the folder answers again");
-                    }
-
-                    state.Failures = 0;
-                    state.FailPath = null;
-                    state.Missing = 0;
-                    state.MissingPath = null;
-                    double offset = View?.GetScrollOffset(tab) ?? 0;
-                    if (tab.ApplyPolledListing(fresh, now))
-                    {
-                        View?.ScrollTo(tab, offset); // the items view rebuilt its rows: stay where the user was
-                    }
-
-                    break;
-                case ListingStatus.NotFound:
-                    if (!PathTools.Comparer.Equals(path, state.MissingPath))
-                    {
-                        state.MissingPath = path;
-                        state.Missing = 0;
-                    }
-
-                    // Gone twice in a row (this folder, nothing else in between): an ordinary load
-                    // shows the "not found" banner (F5 or a move brings it back). A network folder
-                    // only waits: an unreachable share also answers "not found".
-                    if (++state.Missing >= 2 && !IsOnNetwork(path))
-                    {
-                        state.Missing = 0;
-                        state.MissingPath = null;
-                        await LoadTabAsync(tab); // the banner, unless the folder was renamed or moved: then the tab follows it
-                    }
-                    else
-                    {
-                        HoldAutoRefresh(state, path, fresh.Status.ToString());
-                    }
-
-                    break;
-                default:
-                    state.Missing = 0;
-                    HoldAutoRefresh(state, path, fresh.Status.ToString()); // the cards stay; no banner for a hiccup
-                    break;
-            }
-        }
-        catch (Exception ex)
-        {
-            AppLog.Warn("Auto refresh failed", ex);
-        }
-    }
-
-    /// <summary>A UNC path or a path on a network drive (the drive type is read from the root only: no network I/O).</summary>
-    private static bool IsOnNetwork(string path)
-    {
-        if (TransferRules.IsNetworkPath(path))
-        {
-            return true;
-        }
-
-        try
-        {
-            return Path.GetPathRoot(path) is { Length: > 0 } root && new DriveInfo(root).DriveType == DriveType.Network;
-        }
-        catch (Exception ex) when (ex is ArgumentException or IOException)
-        {
-            return false;
-        }
-    }
-
-    /// <summary>A check of <paramref name="path"/> failed: the next one waits longer (doubling, see <see cref="AutoRefreshMaxHoldMs"/>).</summary>
-    private void HoldAutoRefresh(AutoRefreshState state, string path, string reason)
-    {
-        if (!PathTools.Comparer.Equals(path, state.FailPath))
-        {
-            state.FailPath = path;
-            state.Failures = 0;
-        }
-
-        if (++state.Failures == 1)
-        {
-            AppLog.Info($"Auto refresh: the folder did not answer ({reason}); checking less often"); // no path in the log
-        }
-
-        long interval = Math.Max(_autoRefreshMs, 1000);
-        long hold = Math.Min(interval << Math.Min(state.Failures, 10), Math.Max(interval, AutoRefreshMaxHoldMs));
-        state.HoldUntil = Environment.TickCount64 + hold;
     }
 
     // ---- settings (§14) ---------------------------------------------------------------------

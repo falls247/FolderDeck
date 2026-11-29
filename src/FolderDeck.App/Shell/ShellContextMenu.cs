@@ -333,14 +333,6 @@ public static class ShellContextMenu
     private static string MessageOf(HRESULT hr) =>
         Marshal.GetExceptionForHR(hr.Value)?.Message ?? "メニューを取得できませんでした。";
 
-    private static void Release(object? comObject)
-    {
-        if (comObject is not null && Marshal.IsComObject(comObject))
-        {
-            Marshal.ReleaseComObject(comObject);
-        }
-    }
-
     // ---- menu items ----
 
     private static unsafe bool TryGetItem(HMENU menu, int position, out MENUITEMINFOW item)
@@ -516,9 +508,9 @@ public static class ShellContextMenu
 
         public unsafe void Release()
         {
-            ShellContextMenu.Release(Menu);
+            ShellInterop.Release(Menu);
             Menu = null;
-            ShellContextMenu.Release(Parent);
+            ShellInterop.Release(Parent);
             Parent = null;
             foreach (nint pidl in Pidls)
             {
@@ -1218,7 +1210,7 @@ public static class ShellContextMenu
             catch (InvalidCastException)
             {
                 // Not owned by bound yet: release the wrapper here.
-                ShellContextMenu.Release(menuObject);
+                ShellInterop.Release(menuObject);
                 throw;
             }
 

@@ -17,6 +17,18 @@ namespace FolderDeck.Shell;
 /// <summary>Thin wrappers over the CsWin32-generated shell, GDI and monitor APIs.</summary>
 internal static class ShellInterop
 {
+    /// <summary>Releases a COM object's wrapper now; null and non-COM objects are ignored.</summary>
+    public static void Release(object? comObject)
+    {
+        if (comObject is not null && Marshal.IsComObject(comObject))
+        {
+            Marshal.ReleaseComObject(comObject);
+        }
+    }
+
+    /// <summary>A file or a folder is at the path.</summary>
+    public static bool Exists(string path) => File.Exists(path) || Directory.Exists(path);
+
     /// <summary>
     /// <c>IShellItemImageFactory::GetImage</c>. Returns null when the shell cannot produce an image
     /// (no thumbnail handler, path too long, missing file…). Must run on an STA thread.
