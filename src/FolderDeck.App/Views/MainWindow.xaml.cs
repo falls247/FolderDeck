@@ -38,8 +38,11 @@ public partial class MainWindow : Window, IMainView, ICardHost
     /// </summary>
     private bool _activationPending;
 
-    /// <summary>Ctrl+Shift+N is making the folder whose edit box opens next: keys do nothing meanwhile, text is kept for the box.</summary>
-    private bool _creatingFolder;
+    /// <summary>
+    /// Ctrl+Shift+N is making the folder, or Ctrl + S saving the clipboard image, whose edit box
+    /// opens next (<see cref="CreateAndRenameAsync"/>): keys do nothing meanwhile, text is kept for the box.
+    /// </summary>
+    private bool _creatingItem;
 
     /// <summary>
     /// A committed name is being handled (<see cref="CommitRenameAsync"/>: its confirmation, the
@@ -107,6 +110,7 @@ public partial class MainWindow : Window, IMainView, ICardHost
         };
         _menus.RenameRequested = card => BeginRename(card);
         _menus.NewFolderRequested = () => _ = CreateFolderAndRenameAsync();
+        _menus.SaveClipboardImageRequested = folder => _ = CreateAndRenameAsync(() => _vm.SaveClipboardImageAsync(folder));
 
         // The stores are loaded before the window is created: the sidebar opens as it was saved
         // (shown at its width, or hidden).
@@ -602,9 +606,9 @@ public partial class MainWindow : Window, IMainView, ICardHost
             return;
         }
 
-        if (_creatingFolder)
+        if (_creatingItem)
         {
-            // The new folder's edit box is about to open: typing goes to it (OnPreviewTextInput),
+            // The new item's edit box is about to open: typing goes to it (OnPreviewTextInput),
             // Backspace takes back what was typed, and no key navigates or deletes meanwhile.
             // Letters are not marked handled: that would drop their text input.
             if (e.Key == Key.Back && _typeAhead.Length > 0)
@@ -756,6 +760,14 @@ public partial class MainWindow : Window, IMainView, ICardHost
                 if (!e.IsRepeat)
                 {
                     _ = CreateFolderAndRenameAsync();
+                }
+
+                break;
+            case Key.S when !inTextBox && Keyboard.Modifiers == ModifierKeys.Control:
+                e.Handled = true; // the clipboard image as a PNG file in the folder shown, in its edit box
+                if (!e.IsRepeat)
+                {
+                    _ = SaveClipboardImageFromKeysAsync();
                 }
 
                 break;
@@ -1947,9 +1959,23 @@ public partial class MainWindow : Window, IMainView, ICardHost
     }
 
     /// <summary>Ctrl+Shift+N and 新しいフォルダー: creates the folder, then opens its edit box with what was typed meanwhile.</summary>
-    private async Task CreateFolderAndRenameAsync()
+    private Task CreateFolderAndRenameAsync() => CreateAndRenameAsync(_vm.CreateFolderAsync);
+
+    /// <summary>Ctrl + S: saves the clipboard image into the folder shown (as 「クリップボードの画像を保存」 of the blank area).</summary>
+    private Task SaveClipboardImageFromKeysAsync()
     {
-        if (_creatingFolder)
+        string? folder = _vm.PasteFolderOf(null); // taken now: the save is for the folder of the key press
+        return CreateAndRenameAsync(() => _vm.SaveClipboardImageAsync(folder));
+    }
+
+    /// <summary>
+    /// Makes an item (a new folder, a saved clipboard image) with <paramref name="create"/>, which
+    /// returns its selected card or null, then opens its edit box with what was typed meanwhile
+    /// (the name without its extension selected, <see cref="ItemNames.EditSelection"/>).
+    /// </summary>
+    private async Task CreateAndRenameAsync(Func<Task<CardViewModel?>> create)
+    {
+        if (_creatingItem)
         {
             return;
         }
@@ -1959,36 +1985,36 @@ public partial class MainWindow : Window, IMainView, ICardHost
         // The keys typed meanwhile must reach no control: a toolbar button keeps the focus after a
         // click (Space would press it, arrows would switch the view) and would eat the text input.
         RenameEditor.FocusWindowItself(this);
-        _creatingFolder = true;
+        _creatingItem = true;
         _typeAhead.Clear();
         try
         {
-            if (await _vm.CreateFolderAsync() is not { } card)
+            if (await create() is not { } card)
             {
                 return;
             }
 
-            // The reload puts the scroll position back at Loaded priority: bring the folder into view after that.
+            // The reload puts the scroll position back at Loaded priority: bring the item into view after that.
             await Dispatcher.InvokeAsync(() => { }, System.Windows.Threading.DispatcherPriority.Background);
             string typed = _typeAhead.ToString();
-            _creatingFolder = false;
+            _creatingItem = false;
             BeginRename(card, typeAhead: typed);
         }
         finally
         {
-            _creatingFolder = false;
+            _creatingItem = false;
             _typeAhead.Clear();
             RunPendingActivation();
         }
     }
 
     /// <summary>
-    /// While Ctrl+Shift+N makes its folder, typed text waits for the folder's edit box. Otherwise
-    /// letters typed on the list jump to a name (<see cref="JumpToTypedName"/>).
+    /// While Ctrl+Shift+N makes its folder (or Ctrl + S saves its image), typed text waits for the
+    /// item's edit box. Otherwise letters typed on the list jump to a name (<see cref="JumpToTypedName"/>).
     /// </summary>
     private void OnPreviewTextInput(object sender, TextCompositionEventArgs e)
     {
-        if (_creatingFolder && !_rename.IsOpen)
+        if (_creatingItem && !_rename.IsOpen)
         {
             _typeAhead.Append(e.Text);
             e.Handled = true;
@@ -2048,8 +2074,8 @@ public partial class MainWindow : Window, IMainView, ICardHost
         return true;
     }
 
-    /// <summary>A name is edited, or a folder made for its edit box, or a committed name handled: an activation's reload waits.</summary>
-    private bool IsNameBusy => _rename.IsOpen || _creatingFolder || _committingRename;
+    /// <summary>A name is edited, or an item made for its edit box, or a committed name handled: an activation's reload waits.</summary>
+    private bool IsNameBusy => _rename.IsOpen || _creatingItem || _committingRename;
 
     bool IMainView.IsNameBusy => IsNameBusy;
 

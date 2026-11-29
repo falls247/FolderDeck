@@ -16,6 +16,7 @@ public enum ShortcutId
     Delete,
     Rename,
     NewFolder,
+    SaveClipboardImage,
     Undo,
     Redo,
     Properties,
@@ -79,6 +80,7 @@ public static class ShortcutCatalog
             new("Delete / Ctrl + D", "削除（ごみ箱へ移動。確認あり）", ShortcutId.Delete), // HandleSelectionKey: Key.Delete / Ctrl + D → DeleteAsync
             new("F2", "名前の変更（複数の選択では連番を付ける）", ShortcutId.Rename), // HandleSelectionKey: Key.F2 → BeginRename
             new("Ctrl + Shift + N", "新しいフォルダー（名前の入力欄が開く）", ShortcutId.NewFolder), // OnPreviewKeyDown switch: Key.N → CreateFolderAndRenameAsync
+            new("Ctrl + S", "クリップボードの画像を表示中のフォルダに PNG で保存（名前の入力欄が開く）", ShortcutId.SaveClipboardImage), // OnPreviewKeyDown switch: Key.S → SaveClipboardImageFromKeysAsync
             new("Ctrl + Z", "元に戻す（このアプリで行ったファイル操作）", ShortcutId.Undo), // HandleSelectionKey: Ctrl + Z → UndoAsync
             new("Ctrl + Y / Ctrl + Shift + Z", "やり直し", ShortcutId.Redo), // same branch → RedoAsync
             new("Shift + F10 / アプリケーション キー", "選択した項目のメニュー（選択がないときは表示中のフォルダのメニュー）"), // HandleSelectionKey: Key.Apps / Shift + F10 → ShowMenuFromKeys

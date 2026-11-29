@@ -3163,6 +3163,102 @@ public sealed partial class MainViewModel : ObservableObject
         await ReloadAndSelectArrivedAsync(folder, result);
     }
 
+    /// <summary>Longer than a file list's read: a browser renders a large image only when it is asked for it.</summary>
+    private static readonly TimeSpan ClipboardImageReadTimeout = TimeSpan.FromSeconds(5);
+
+    /// <summary>A save of the clipboard image into <paramref name="folder"/> can start now (the clipboard offers an image).</summary>
+    public bool CanSaveClipboardImage(string? folder) => folder is not null && !_fileOpBusy && ShellClipboard.HasImage();
+
+    /// <summary>
+    /// Ctrl + S and the blank area's 「クリップボードの画像を保存」: saves the clipboard's image as
+    /// 「クリップボードの画像 yyyy-MM-dd HHmmss.png」 in <paramref name="folder"/> (null: none on
+    /// screen, said on the message line). The PNG is made in a temporary folder and copied in by
+    /// <see cref="FileTransfer"/> (the shell's dialogs, never an overwrite), then the list is read
+    /// again and the file selected. Returns its card for the edit box, or null (no image, a running
+    /// file operation, a failure: said on the message line; the user went elsewhere meanwhile).
+    /// </summary>
+    public async Task<CardViewModel?> SaveClipboardImageAsync(string? folder)
+    {
+        if (folder is null)
+        {
+            Message.Info(HasTab && ActivePane.FolderTargetPath is not null && ActivePane.IsLoading
+                ? "フォルダの読み込みが終わってから保存してください。"
+                : "この一覧には画像を保存できません。");
+            return null;
+        }
+
+        using var op = TryBeginFileOp();
+        if (op is null)
+        {
+            return null;
+        }
+
+        View?.CloseCascade();
+        Message.ClearPersistent();
+        var read = await ShellClipboard.ReadImageAsync(ClipboardImageReadTimeout);
+        switch (read.Status)
+        {
+            case ClipboardImageStatus.Ok:
+                break;
+            case ClipboardImageStatus.None:
+                Message.Info("クリップボードに画像がありません。");
+                return null;
+            case ClipboardImageStatus.Busy:
+                Message.Error("クリップボードを読み取れませんでした（ほかのアプリがクリップボードを使っています）。");
+                return null;
+            case ClipboardImageStatus.TooLarge:
+                Message.Error("クリップボードの画像が大きすぎます（256 MB まで）。");
+                return null;
+            default:
+                Message.Error("クリップボードの画像を読み取れませんでした（対応していない形式です）。");
+                return null;
+        }
+
+        if (!await SourceProbe.FolderExistsAsync(folder, TargetCheckTimeout))
+        {
+            Message.Error($"画像の保存先のフォルダが見つかりません：{folder}");
+            return null;
+        }
+
+        var (temp, error) = await ClipboardImageFile.WriteTempPngAsync(read, folder, DateTime.Now);
+        if (temp is null)
+        {
+            Message.Error($"画像を保存できませんでした：{error ?? "不明なエラー"}");
+            return null;
+        }
+
+        TransferResult result;
+        try
+        {
+            // Renamed by the shell, never replaced, when a file took the name meanwhile.
+            result = await FileTransfer.RunAsync([new TransferItem(temp, TransferKind.Copy, CopyReason.Requested, RenameOnCollision: true)], folder, View?.WindowHandle ?? 0);
+        }
+        finally
+        {
+            _ = Task.Run(() => ClipboardImageFile.DeleteTemp(temp));
+            op.Dispose(); // before the edit box opens, as for a new folder
+        }
+
+        if (result.Items.FirstOrDefault(i => i.Fresh)?.NewPath is not { } made)
+        {
+            if (result.Outcome == TransferOutcome.Canceled)
+            {
+                Message.Info("画像の保存を中止しました。");
+            }
+            else
+            {
+                Message.Error($"画像を保存できませんでした：{result.Error ?? "不明なエラー"}");
+            }
+
+            return null;
+        }
+
+        RecordFileOp(FileOpStep.ImageSaved(made));
+        Message.Success($"「{PathTools.DisplayName(folder)}」に画像を保存しました：{Path.GetFileName(made)}");
+        await ReloadAfterFileChangeAsync();
+        return SelectInShownFolder(folder, made);
+    }
+
     private enum TransferGesture
     {
         Paste,
