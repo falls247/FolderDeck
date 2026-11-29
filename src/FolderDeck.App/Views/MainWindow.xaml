@@ -203,14 +203,20 @@
                                 <TextBlock Text="&#xE721;" FontFamily="{StaticResource Font.Icons}" FontSize="12" VerticalAlignment="Center" Margin="0,0,6,0"
                                            Foreground="{DynamicResource Brush.Accent}" />
                                 <TextBlock Text="{Binding ActivePane.SearchText}" MaxWidth="180" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
+                                <TextBlock Text="本文" FontSize="11" Margin="6,0,0,0" VerticalAlignment="Center" Foreground="{DynamicResource Brush.Accent}"
+                                           Visibility="{Binding SearchContents, Converter={StaticResource BoolToVis}}" />
                                 <Button Style="{StaticResource Btn.TabClose}" Margin="4,0,0,0" ToolTip="検索を解除" AutomationProperties.Name="検索を解除" Click="OnSearchClearClick" />
                             </StackPanel>
                         </Border>
-                        <Border x:Name="SearchBox" Width="220" Visibility="Collapsed" CornerRadius="6" BorderThickness="1" Padding="6,0,0,0"
+                        <Border x:Name="SearchBox" Width="260" Visibility="Collapsed" CornerRadius="6" BorderThickness="1" Padding="6,0,0,0"
                                 BorderBrush="{DynamicResource Brush.Accent}" Background="{DynamicResource Brush.Surface}">
                             <DockPanel>
                                 <TextBlock DockPanel.Dock="Left" Text="&#xE721;" FontFamily="{StaticResource Font.Icons}" FontSize="12" VerticalAlignment="Center"
                                            Foreground="{DynamicResource Brush.Muted}" />
+                                <!-- 本文: also the text of Office documents and PDFs (setting search_contents); no focus, so the box stays open -->
+                                <ToggleButton DockPanel.Dock="Right" Style="{StaticResource Toggle.Inline}" Content="本文" Margin="2,0,3,0"
+                                              IsChecked="{Binding SearchContents, Mode=TwoWay}" AutomationProperties.Name="本文も検索"
+                                              ToolTip="Word・Excel・PowerPoint・PDF の本文も検索（範囲は設定の「検索の範囲」に従う）" />
                                 <TextBox x:Name="SearchEdit" Style="{StaticResource AddressBox}" Height="24" AutomationProperties.Name="検索"
                                          PreviewKeyDown="OnSearchKeyDown" LostKeyboardFocus="OnSearchLostFocus" TextChanged="OnSearchTextChanged" />
                             </DockPanel>

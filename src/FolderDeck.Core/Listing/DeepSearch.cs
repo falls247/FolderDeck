@@ -56,7 +56,7 @@ public static class DeepSearch
             return DeepSearchEnd.Complete;
         }
 
-        var sink = new Sink(root, onFound);
+        var sink = new Sink(path => IsDeepBelow(root, path), onFound);
         using var stop = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         var token = stop.Token;
         var indexTask = index is null
@@ -172,7 +172,7 @@ public static class DeepSearch
         return parent.Length > 0 && !PathTools.PathEquals(parent, root) && PathTools.IsSameOrUnder(path, root);
     }
 
-    private static IReadOnlyList<FsEntry> Children(IFileSystem fs, string folder, ListingFilter filter, CancellationToken ct)
+    internal static IReadOnlyList<FsEntry> Children(IFileSystem fs, string folder, ListingFilter filter, CancellationToken ct)
     {
         try
         {
@@ -185,12 +185,12 @@ public static class DeepSearch
     }
 
     /// <summary>The listing filter for one entry (what <see cref="IFileSystem.EnumerateDirectory"/> skips).</summary>
-    private static bool Passes(in FsEntry entry, ListingFilter filter) =>
+    internal static bool Passes(in FsEntry entry, ListingFilter filter) =>
         ((filter & ListingFilter.Hidden) != 0 || (entry.Attributes & (FileAttributes.Hidden | FileAttributes.System)) == 0)
         && ((filter & ListingFilter.DotNames) != 0 || !entry.Name.StartsWith('.'));
 
     /// <summary>No folder between the root and the item starts with a dot unless dot names are shown (the walk would not enter it).</summary>
-    private static bool PassesNames(string root, string path, ListingFilter filter)
+    internal static bool PassesNames(string root, string path, ListingFilter filter)
     {
         if ((filter & ListingFilter.DotNames) != 0)
         {
@@ -201,8 +201,8 @@ public static class DeepSearch
         return !rel.Split(Path.DirectorySeparatorChar).Any(part => part.StartsWith('.'));
     }
 
-    /// <summary>Collects the found items without duplicates and hands them over in batches.</summary>
-    private sealed class Sink(string root, Action<IReadOnlyList<FsEntry>> onFound)
+    /// <summary>Collects the found items (those <paramref name="accepts"/> takes) without duplicates and hands them over in batches.</summary>
+    internal sealed class Sink(Func<string, bool> accepts, Action<IReadOnlyList<FsEntry>> onFound)
     {
         private readonly object _gate = new();
         private readonly HashSet<string> _seen = new(PathTools.Comparer);
@@ -220,12 +220,21 @@ public static class DeepSearch
             }
         }
 
+        /// <summary>The item was handed over already (or is waiting in the batch).</summary>
+        public bool Contains(string path)
+        {
+            lock (_gate)
+            {
+                return _seen.Contains(path);
+            }
+        }
+
         public void Add(in FsEntry entry)
         {
             List<FsEntry>? ready = null;
             lock (_gate)
             {
-                if (_seen.Count >= MaxResults || !IsDeepBelow(root, entry.FullPath) || !_seen.Add(entry.FullPath))
+                if (_seen.Count >= MaxResults || !accepts(entry.FullPath) || !_seen.Add(entry.FullPath))
                 {
                     return;
                 }

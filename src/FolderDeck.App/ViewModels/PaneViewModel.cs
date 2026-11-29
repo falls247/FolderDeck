@@ -354,7 +354,7 @@ public sealed partial class PaneViewModel : ObservableObject
     /// </summary>
     public bool CanReorder => !IsLoading && (IsFixedTab
         ? IsTop && _baseIsTop
-        : OrderFolder is not null && _deepRoot is null && _deepCards.Count == 0);
+        : OrderFolder is not null && _deepRoot is null && _deepCards.Count == 0 && _contentRoot is null && _contentCards.Count == 0);
 
     /// <summary>
     /// The folder whose drag order (card_order.json) this pane shows and saves: a folder tab's
@@ -448,6 +448,7 @@ public sealed partial class PaneViewModel : ObservableObject
     {
         _loadCts?.Cancel();
         CancelDeepSearch(); // a closed tab keeps its Location: nothing else would stop the search of its subfolders
+        CancelContentSearch();
     }
 
     /// <summary>
@@ -562,7 +563,11 @@ public sealed partial class PaneViewModel : ObservableObject
         _ = CaptureIdentityAsync(Location, path);
         if (IsSearching)
         {
-            _ = Dispatcher.CurrentDispatcher.BeginInvoke(() => UpdateDeepSearch(restart: true)); // once the load is over (TransferTargetPath)
+            _ = Dispatcher.CurrentDispatcher.BeginInvoke(() =>
+            {
+                UpdateDeepSearch(restart: true); // once the load is over (TransferTargetPath)
+                UpdateContentSearch(restart: true);
+            });
         }
 
         return LoadOutcome.Ok;
@@ -859,13 +864,30 @@ public sealed partial class PaneViewModel : ObservableObject
 
     /// <summary>The count beside the address bar: while searching, the matches of all items.</summary>
     public string ShownCountText => !IsSearching ? CountText
-        : _deepRoot is null ? $"一致 {Cards.Count:N0} / {_orderedCards.Count:N0}"
-        : $"一致 {Cards.Count:N0}（サブフォルダを含む{(IsDeepSearching ? "・検索中…" : _deepEnd == DeepSearchEnd.Limit ? $"・上限 {DeepSearch.MaxResults:N0} 件" : string.Empty)}）";
+        : _deepRoot is null && _contentRoot is null ? $"一致 {Cards.Count:N0} / {_orderedCards.Count:N0}"
+        : $"一致 {Cards.Count:N0}（{string.Join("・", SearchNotes())}）";
+
+    /// <summary>What the count tells of the running searches of the subfolders and of the contents.</summary>
+    private IEnumerable<string> SearchNotes()
+    {
+        if (_deepRoot is not null)
+        {
+            yield return "サブフォルダを含む" + (IsDeepSearching ? "・検索中…" : _deepEnd == DeepSearchEnd.Limit ? $"・上限 {DeepSearch.MaxResults:N0} 件" : string.Empty);
+        }
+
+        if (_contentRoot is not null)
+        {
+            yield return IsContentSearching
+                ? (_contentCts is null ? "本文を検索します…" : $"本文を検索中… {_contentProgress.Checked:N0} / {_contentProgress.Candidates:N0}")
+                : _contentEnd == DeepSearchEnd.Limit ? $"本文・上限 {DeepSearch.MaxResults:N0} 件" : "本文を含む";
+        }
+    }
 
     /// <summary>The text over an empty list: while searching with no match, that nothing matched.</summary>
     public string? ShownEmptyText =>
         IsSearching && Cards.Count == 0 && IsDeepSearching ? "サブフォルダを検索しています…"
-        : IsSearching && Cards.Count == 0 && (_orderedCards.Count > 0 || _deepRoot is not null) ? $"「{SearchText.Trim()}」に一致する項目はありません。"
+        : IsSearching && Cards.Count == 0 && IsContentSearching ? "本文を検索しています…"
+        : IsSearching && Cards.Count == 0 && (_orderedCards.Count > 0 || _deepRoot is not null || _contentRoot is not null) ? $"「{SearchText.Trim()}」に一致する項目はありません。"
         : EmptyText;
 
     // ---- the search of the subfolders (setting search_scope = recursive) ----------------------
@@ -977,31 +999,43 @@ public sealed partial class PaneViewModel : ObservableObject
         var added = new List<CardViewModel>(batch.Count);
         foreach (var e in batch)
         {
-            string rel = Path.GetRelativePath(root, e.FullPath);
-            var card = new CardViewModel(_services, e.FullPath, e.IsDirectory ? CardKind.Folder : CardKind.File,
-                e.IsDirectory ? location with { Rel = PathTools.JoinRel(location.Rel, rel) } : null, ItemContext.InnerCard, e.Name)
-            {
-                OwnerTab = Kind,
-                IsPinned = pins.Contains(e.FullPath),
-                SubText = Path.GetDirectoryName(rel), // the folder it is in, below the shown one
-            };
-            card.ModifiedUtc = e.LastWriteTimeUtc;
-            if (!e.IsDirectory)
-            {
-                card.Length = e.Length;
-            }
-
-            added.Add(card);
+            added.Add(NewSearchCard(e, root, location, pins, Path.GetDirectoryName(Path.GetRelativePath(root, e.FullPath)))); // the folder it is in, below the shown one
         }
 
         // Only the batch is sorted; the matches so far are sorted already and the two are merged (a
         // stable sort of the whole list would give the same order: on a tie the earlier match first).
-        _deepCards = MergeDeep(_deepCards, added
-            .OrderBy(c => c.SubText ?? string.Empty, NaturalComparer.Instance)
-            .ThenBy(c => c.Name, NaturalComparer.Instance)
-            .ToList());
+        _deepCards = MergeDeep(_deepCards, SortedBatch(added));
+        ShowSearchBatch();
+    }
 
-        // The folder's own matches are those of the last Show: the batch does not change them.
+    /// <summary>A card of a match found by a search of the subfolders or of the contents.</summary>
+    private CardViewModel NewSearchCard(in FsEntry e, string root, NavLocation location, PathSet pins, string? subText)
+    {
+        string rel = Path.GetRelativePath(root, e.FullPath);
+        var card = new CardViewModel(_services, e.FullPath, e.IsDirectory ? CardKind.Folder : CardKind.File,
+            e.IsDirectory ? location with { Rel = PathTools.JoinRel(location.Rel, rel) } : null, ItemContext.InnerCard, e.Name)
+        {
+            OwnerTab = Kind,
+            IsPinned = pins.Contains(e.FullPath),
+            SubText = subText,
+        };
+        card.ModifiedUtc = e.LastWriteTimeUtc;
+        if (!e.IsDirectory)
+        {
+            card.Length = e.Length;
+        }
+
+        return card;
+    }
+
+    private static List<CardViewModel> SortedBatch(List<CardViewModel> added) => added
+        .OrderBy(c => c.SubText ?? string.Empty, NaturalComparer.Instance)
+        .ThenBy(c => c.Name, NaturalComparer.Instance)
+        .ToList();
+
+    /// <summary>Shows a batch of a search; the folder's own matches are those of the last Show: the batch does not change them.</summary>
+    private void ShowSearchBatch()
+    {
         if (AroundDeepBatch is { } around)
         {
             around(() => Show(_orderedCards, reuseDirect: true));
@@ -1048,6 +1082,175 @@ public sealed partial class PaneViewModel : ObservableObject
     /// <c>MainViewModel</c>: the items view rebuilds its rows, the scroll position is put back).
     /// </summary>
     public Action<Action>? AroundDeepBatch { get; set; }
+
+    // ---- the search of the contents (setting search_contents, the 本文 switch) ----------------------
+
+    /// <summary>The texts read, shared by every pane: searching again with other words does not read the files again.</summary>
+    private static readonly ContentTextCache s_contentCache = new();
+
+    /// <summary>Typing waits this long before the contents are searched (reading is heavy; Enter starts at once).</summary>
+    private static readonly TimeSpan ContentSearchDelay = TimeSpan.FromMilliseconds(600);
+
+    /// <summary>The documents whose text matches, sorted like <see cref="_deepCards"/> (after them in <see cref="Cards"/>).</summary>
+    private IReadOnlyList<CardViewModel> _contentCards = [];
+
+    /// <summary>The running (or finished) search of the contents: its folder, words, scope and cancellation; null when none.</summary>
+    private string? _contentRoot;
+    private string? _contentQuery;
+    private bool _contentRecursive;
+    private CancellationTokenSource? _contentCts;
+    private DeepSearchEnd? _contentEnd;
+    private ContentSearchProgress _contentProgress;
+    private DispatcherTimer? _contentTimer;
+
+    /// <summary>The documents are still being read (the count says so).</summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(ShownCountText), nameof(ShownEmptyText))]
+    private bool _isContentSearching;
+
+    /// <summary>
+    /// Starts, keeps or stops the search of the contents for what the search box holds: it runs while
+    /// the box has words, the 本文 switch is on and a folder is on screen, in the folder only or in its
+    /// subfolders too as <c>search_scope</c> says. It starts <see cref="ContentSearchDelay"/> after the
+    /// last change, or at once with <paramref name="now"/> (Enter). <paramref name="restart"/>: the
+    /// folder was listed again or the settings changed.
+    /// </summary>
+    public void UpdateContentSearch(bool restart = false, bool now = false)
+    {
+        var settings = _services.Stores.Settings.Current;
+        string? root = DeepSearchRoot;
+        string query = SearchText.Trim();
+        bool recursive = settings.SearchesRecursively;
+        bool wanted = root is not null && IsSearching && settings.SearchContents && ContentMatch.Terms(query).Length > 0;
+        bool same = wanted && _contentRoot is not null && PathTools.PathEquals(root, _contentRoot) && query == _contentQuery && recursive == _contentRecursive;
+        if (same && !restart)
+        {
+            if (now && _contentTimer?.IsEnabled == true)
+            {
+                StartContentSearch();
+            }
+
+            return; // the same search waits, runs or ran already
+        }
+
+        bool hadCards = _contentCards.Count > 0 || _contentRoot is not null;
+        CancelContentSearch();
+        if (wanted)
+        {
+            _contentRoot = root;
+            _contentQuery = query;
+            _contentRecursive = recursive;
+            IsContentSearching = true;
+            if (now)
+            {
+                StartContentSearch();
+            }
+            else
+            {
+                _contentTimer ??= NewContentTimer();
+                _contentTimer.Start();
+            }
+        }
+
+        if (hadCards || wanted)
+        {
+            Show(_orderedCards);
+        }
+    }
+
+    private DispatcherTimer NewContentTimer()
+    {
+        var timer = new DispatcherTimer { Interval = ContentSearchDelay };
+        timer.Tick += (_, _) => StartContentSearch();
+        return timer;
+    }
+
+    private void StartContentSearch()
+    {
+        _contentTimer?.Stop();
+        if (_contentRoot is not { } root || _contentQuery is not { } query || _contentCts is not null)
+        {
+            return;
+        }
+
+        var cts = new CancellationTokenSource();
+        _contentCts = cts;
+        _ = RunContentSearchAsync(root, query, _contentRecursive, cts);
+    }
+
+    private void CancelContentSearch()
+    {
+        _contentTimer?.Stop();
+        _contentCts?.Cancel();
+        _contentCts = null;
+        _contentRoot = null;
+        _contentQuery = null;
+        _contentEnd = null;
+        _contentProgress = default;
+        _contentCards = [];
+        IsContentSearching = false;
+    }
+
+    private async Task RunContentSearchAsync(string root, string query, bool recursive, CancellationTokenSource cts)
+    {
+        var dispatcher = Dispatcher.CurrentDispatcher;
+        var filter = _services.Listings.Filter;
+        var fs = _services.FileSystem;
+        var pins = PinSet();
+        var location = Location;
+        long started = Environment.TickCount64;
+        try
+        {
+            var end = await Task.Run(() => ContentSearch.RunAsync(
+                fs, root, recursive, query, filter, WindowsSearchIndex.FindContents, DocumentText.Read, s_contentCache,
+                batch => dispatcher.BeginInvoke(() => AddContentCards(cts, location, root, batch, pins)),
+                progress => dispatcher.BeginInvoke(() =>
+                {
+                    if (ReferenceEquals(cts, _contentCts))
+                    {
+                        _contentProgress = progress;
+                        OnPropertyChanged(nameof(ShownCountText));
+                    }
+                }),
+                cts.Token));
+            if (ReferenceEquals(cts, _contentCts))
+            {
+                _contentEnd = end;
+                IsContentSearching = false;
+                AppLog.Info($"Content search: {_contentCards.Count} matches of {_contentProgress.Candidates} documents in {root} ({(recursive ? "recursive" : "folder")}) in {Environment.TickCount64 - started} ms ({end})");
+            }
+        }
+        catch (OperationCanceledException)
+        {
+        }
+        catch (Exception ex)
+        {
+            AppLog.Warn($"Content search of {root} failed", ex);
+            if (ReferenceEquals(cts, _contentCts))
+            {
+                IsContentSearching = false;
+            }
+        }
+    }
+
+    /// <summary>A batch of documents whose text matches (UI thread); dropped when another search took its place.</summary>
+    private void AddContentCards(CancellationTokenSource cts, NavLocation location, string root, IReadOnlyList<FsEntry> batch, PathSet pins)
+    {
+        if (!ReferenceEquals(cts, _contentCts) || Location != location)
+        {
+            return;
+        }
+
+        var added = new List<CardViewModel>(batch.Count);
+        foreach (var e in batch)
+        {
+            string? folder = Path.GetDirectoryName(Path.GetRelativePath(root, e.FullPath));
+            added.Add(NewSearchCard(e, root, location, pins, string.IsNullOrEmpty(folder) ? "本文に一致" : $"{folder} ・本文に一致"));
+        }
+
+        _contentCards = MergeDeep(_contentCards, SortedBatch(added));
+        ShowSearchBatch();
+    }
 
     /// <summary>The given order becomes the base (manual) order: after a drop (top level or a folder tab's folder).</summary>
     public void SetBaseOrder(IReadOnlyList<CardViewModel> order)
@@ -1193,7 +1396,9 @@ public sealed partial class PaneViewModel : ObservableObject
             (_direct, _directSource, _directQuery, _directFilter) = (direct, ordered, SearchText, filter);
         }
 
-        Cards = _deepCards.Count == 0 ? direct : [.. direct, .. _deepCards]; // the subfolders' matches after the folder's own
+        Cards = _deepCards.Count == 0 && _contentCards.Count == 0 ? direct
+            : _contentCards.Count == 0 ? [.. direct, .. _deepCards] // the subfolders' matches after the folder's own
+            : WithContentMatches([.. direct, .. _deepCards]);
 
         // The selection keeps the items still shown (a reload, a re-sort, the filter); new card
         // instances get their flags here, since a prune that removes nothing raises nothing.
@@ -1209,6 +1414,14 @@ public sealed partial class PaneViewModel : ObservableObject
         UpdateTopSummary();
         OnPropertyChanged(nameof(ShownCountText));
         OnPropertyChanged(nameof(ShownEmptyText));
+    }
+
+    /// <summary>The matches by name, then the documents whose text matches that are not among them.</summary>
+    private List<CardViewModel> WithContentMatches(List<CardViewModel> byName)
+    {
+        var shown = new HashSet<string>(byName.Select(c => c.Path), PathTools.Comparer);
+        byName.AddRange(_contentCards.Where(c => !shown.Contains(c.Path)));
+        return byName;
     }
 
     /// <summary>
@@ -1244,6 +1457,7 @@ public sealed partial class PaneViewModel : ObservableObject
         {
             Show(_orderedCards); // the running load shows through the search when it finishes
             UpdateDeepSearch();
+            UpdateContentSearch();
         }
     }
 
@@ -1371,6 +1585,7 @@ public sealed partial class PaneViewModel : ObservableObject
         _loadedLocation = null; // nothing of the new location is listed yet
         Selection.Clear();
         CancelDeepSearch(); // a search of the subfolders belongs to the folder it started from
+        CancelContentSearch();
         if (!_keepSearch && SearchText.Length > 0)
         {
             // As in Explorer, a search belongs to the folder it was typed in.

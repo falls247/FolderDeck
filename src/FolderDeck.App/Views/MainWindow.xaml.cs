@@ -2684,7 +2684,13 @@ public partial class MainWindow : Window, IMainView, ICardHost
             case Key.Enter:
             case Key.Down:
                 e.Handled = true; // the matches are shown: the keys go to the list
+                var tab = _searchTab;
                 EndSearch();
+                if (e.Key == Key.Enter)
+                {
+                    tab?.UpdateContentSearch(now: true); // the contents are searched without the pause
+                }
+
                 break;
             case Key.Escape:
                 e.Handled = true; // like Explorer: the search goes away, the whole list is back

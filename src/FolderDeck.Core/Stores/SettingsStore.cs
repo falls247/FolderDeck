@@ -478,6 +478,12 @@ public sealed class AppSettings
     public bool SearchesRecursively => SearchScope == SearchScopeRecursive;
 
     /// <summary>
+    /// The search of a folder also looks in the text of Office documents and PDFs (the 本文 switch
+    /// of the search box, see <see cref="Listing.ContentSearch"/>), where <see cref="SearchScope"/> says. Off by default.
+    /// </summary>
+    public bool SearchContents { get; set; }
+
+    /// <summary>
     /// タブバーの重複を許可する: opening a folder (a 登録フォルダ, a drive, the cascade opened from them) always
     /// opens a new folder tab. Off by default: a folder tab that already shows that folder is shown instead.
     /// </summary>
