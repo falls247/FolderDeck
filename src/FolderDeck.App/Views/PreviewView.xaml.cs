@@ -1,6 +1,7 @@
 using System.ComponentModel;
 using System.Globalization;
 using System.Windows;
+using System.Windows.Automation;
 using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Media;
@@ -60,16 +61,38 @@ public partial class PreviewView : UserControl
     /// <summary>The text lines scroll (<see cref="BeginReading"/>).</summary>
     private bool _reading;
 
+    /// <summary>Held by F3 (<see cref="BeginHold"/>): the keys and a press on the lines belong to the search.</summary>
+    private bool _held;
+
+    /// <summary>The frame grew by the search row once (<see cref="BeginHold"/>); it keeps that height after.</summary>
+    private bool _searchRoom;
+
+    /// <summary>The search box, only while it is open (<see cref="OpenSearch"/>): in the tree only then (overview §7).</summary>
+    private TextBox? _searchBox;
+
+    /// <summary>The search row over the lines: SearchRow's height and gap below it (PreviewView.xaml).</summary>
+    private const double SearchRowHeight = 26 + 4;
+
     public PreviewView()
     {
         InitializeComponent();
         AddHandler(MouseWheelEvent, new MouseWheelEventHandler((_, e) => e.Handled = true), handledEventsToo: true);
         Card.MouseLeftButtonDown += (_, e) =>
         {
+            if (_held && RenameEditor.IsWithin(e.OriginalSource as DependencyObject, LinesClip) && !IsOnScrollBar(e.OriginalSource))
+            {
+                // held: a press on the lines goes back to the search box (the title and the info line still open the file)
+                _pressed = false;
+                e.Handled = true;
+                SearchRequested?.Invoke(this);
+                return;
+            }
+
             // a double click must not open twice; a press on the lines' scroll bar only scrolls
             _pressed = e.ClickCount == 1 && !IsOnScrollBar(e.OriginalSource);
             _pressedAt = e.GetPosition(Card);
         };
+        Card.PreviewKeyDown += OnHeldKeyDown;
         Card.MouseLeftButtonUp += (_, e) =>
         {
             if (_pressed)
@@ -146,6 +169,236 @@ public partial class PreviewView : UserControl
 
     /// <summary>How close (in heights of the shown lines) to the end of the lines asks for more.</summary>
     private const double NearEndScreens = 2;
+
+    /// <summary>Held: the text in the search box changed (typed, pasted, an IME's commit or composition).</summary>
+    public event Action<string>? SearchChanged;
+
+    /// <summary>Held: Enter / F3 in the search box, true with Shift (the previous match).</summary>
+    public event Action<bool>? SearchStepRequested;
+
+    /// <summary>Held: F3 or a press on the lines with the search box closed (it opens again), or a press on the lines (the box takes the keys again).</summary>
+    public event Action<PreviewView>? SearchRequested;
+
+    /// <summary>Held: Esc closed the search box (the hold stays; the keys stay in the card).</summary>
+    public event Action? SearchClosed;
+
+    /// <summary>Held: Esc with the search box closed: the hold ends and the preview closes.</summary>
+    public event Action? HoldReleaseRequested;
+
+    /// <summary>Held: Alt + F4 in the preview, which means the main window's.</summary>
+    public event Action? CloseWindowRequested;
+
+    /// <summary>The search box is open (<see cref="OpenSearch"/>).</summary>
+    public bool IsSearchOpen => _searchBox is not null;
+
+    /// <summary>What the search says beside its box: wrapped around, not found, reading on.</summary>
+    public string SearchStatus
+    {
+        set => SearchStatusText.Text = value;
+    }
+
+    /// <summary>
+    /// F3 held the preview (after <see cref="BeginReading"/>, which fixed the frame's height): the
+    /// keys and a press on the lines go to the search from now on. The frame grows once by the search
+    /// row, up to the most the lines may take, so the row never hides the lines of a short file; at
+    /// the most, the lines give the row their room instead. Done before the box takes the keyboard
+    /// (CascadeController places the card at its new size first).
+    /// </summary>
+    public void BeginHold()
+    {
+        _held = true;
+        Card.Focusable = true; // the keys (Esc, F3) still reach the card after the box closes
+        Card.FocusVisualStyle = null; // no dotted frame round the card when the keys come back to it
+        if (!_searchRoom && !double.IsNaN(LinesFrame.Height))
+        {
+            _searchRoom = true;
+            LinesFrame.Height = Math.Max(LinesFrame.Height, Math.Min(LinesFrame.Height + SearchRowHeight, LinesClip.MaxHeight - LinesFrame.Margin.Top - LinesFrame.Margin.Bottom));
+        }
+    }
+
+    /// <summary>The hold ended: the search box goes, and the card no longer takes the keyboard.</summary>
+    public void EndHold()
+    {
+        _held = false;
+        CloseSearch();
+        Card.Focusable = false;
+    }
+
+    /// <summary>
+    /// Opens the search box over the lines with <paramref name="text"/> selected (the query of the
+    /// last search). It is created here and taken out of the tree again by <see cref="CloseSearch"/>:
+    /// an input box left in the layout keeps talking to the IME (overview §7). It takes the keyboard
+    /// only once laid out (<see cref="FocusSearch"/>, called by CascadeController).
+    /// </summary>
+    public void OpenSearch(string text)
+    {
+        if (_searchBox is null)
+        {
+            var box = new TextBox
+            {
+                MaxLength = 200, // a line shows at most 200 characters (TextPreview)
+                FontSize = 12,
+                Padding = new Thickness(6, 1, 6, 1),
+                Tag = "プレビュー内を検索",
+            };
+            box.SetResourceReference(StyleProperty, "Input");
+            box.SetResourceReference(BackgroundProperty, "Overlay.Hover");
+            box.SetResourceReference(ForegroundProperty, "Overlay.Text");
+            box.SetResourceReference(TextBox.CaretBrushProperty, "Overlay.Text");
+            box.SetResourceReference(BorderBrushProperty, "Overlay.Divider");
+            AutomationProperties.SetName(box, "プレビュー内を検索");
+            box.TextChanged += OnSearchTextChanged;
+            _searchBox = box;
+            SearchSlot.Child = box;
+            SearchRow.Visibility = Visibility.Visible;
+        }
+
+        _searchBox.TextChanged -= OnSearchTextChanged;
+        _searchBox.Text = text;
+        _searchBox.SelectAll();
+        _searchBox.TextChanged += OnSearchTextChanged;
+    }
+
+    /// <summary>Gives the keyboard to the search box (or, closed, to the card); false when it did not take it.</summary>
+    public bool FocusSearch()
+    {
+        UIElement target = _searchBox ?? (UIElement)Card;
+        target.Focus();
+        return target.IsKeyboardFocusWithin;
+    }
+
+    /// <summary>Takes the search box out of the tree (the row collapses; the frame keeps its height).</summary>
+    public void CloseSearch()
+    {
+        if (_searchBox is not { } box)
+        {
+            return;
+        }
+
+        if (box.IsKeyboardFocusWithin && _held)
+        {
+            Card.Focus(); // the keys stay in the preview (Esc again ends the hold)
+        }
+
+        box.TextChanged -= OnSearchTextChanged;
+        _searchBox = null;
+        SearchSlot.Child = null;
+        SearchRow.Visibility = Visibility.Collapsed;
+        SearchStatusText.Text = string.Empty;
+    }
+
+    /// <summary>Scrolls the lines so that line <paramref name="index"/> shows (the current match's).</summary>
+    public void ScrollToLine(int index)
+    {
+        if (FindChild<VirtualizingStackPanel>(LinesList) is { } panel && index >= 0 && index < LinesList.Items.Count)
+        {
+            panel.BringIndexIntoViewPublic(index);
+        }
+    }
+
+    private void OnSearchTextChanged(object sender, TextChangedEventArgs e)
+    {
+        if (sender is TextBox box)
+        {
+            SearchChanged?.Invoke(box.Text);
+        }
+    }
+
+    /// <summary>
+    /// The keys of a held preview, in the box and on the card (RenameEditor's pattern: an IME's keys
+    /// come as ImeProcessed and are left to it; a held Esc ends one step, not two).
+    /// </summary>
+    private void OnHeldKeyDown(object sender, KeyEventArgs e)
+    {
+        if (!_held)
+        {
+            return;
+        }
+
+        bool shift = (e.KeyboardDevice.Modifiers & ModifierKeys.Shift) != 0;
+        switch (e.Key)
+        {
+            case Key.Escape when e.IsRepeat:
+                e.Handled = true;
+                break;
+            case Key.Escape:
+                e.Handled = true;
+                if (_searchBox is not null)
+                {
+                    CloseSearch();
+                    SearchClosed?.Invoke();
+                }
+                else
+                {
+                    HoldReleaseRequested?.Invoke();
+                }
+
+                break;
+            case Key.Enter or Key.F3 when _searchBox is not null:
+                e.Handled = true;
+                SearchStepRequested?.Invoke(shift);
+                break;
+            case Key.Enter or Key.F3:
+                e.Handled = true;
+                SearchRequested?.Invoke(this);
+                break;
+            case Key.Up or Key.Down or Key.PageUp or Key.PageDown:
+                e.Handled = true;
+                ScrollLines(e.Key);
+                break;
+            case Key.Tab:
+                e.Handled = true; // no focus moves out of the preview
+                break;
+            case Key.System when e.SystemKey == Key.F4:
+                e.Handled = true;
+                CloseWindowRequested?.Invoke();
+                break;
+        }
+    }
+
+    private void ScrollLines(Key key)
+    {
+        if (LinesList.Template?.FindName("PART_Scroll", LinesList) is not ScrollViewer scroll)
+        {
+            return;
+        }
+
+        switch (key)
+        {
+            case Key.Up:
+                scroll.LineUp();
+                break;
+            case Key.Down:
+                scroll.LineDown();
+                break;
+            case Key.PageUp:
+                scroll.PageUp();
+                break;
+            default:
+                scroll.PageDown();
+                break;
+        }
+    }
+
+    private static T? FindChild<T>(DependencyObject parent)
+        where T : DependencyObject
+    {
+        for (int i = 0; i < VisualTreeHelper.GetChildrenCount(parent); i++)
+        {
+            var child = VisualTreeHelper.GetChild(parent, i);
+            if (child is T found)
+            {
+                return found;
+            }
+
+            if (FindChild<T>(child) is { } deeper)
+            {
+                return deeper;
+            }
+        }
+
+        return null;
+    }
 
     /// <summary>
     /// The text starts reading on: its frame keeps the height it shows now (so the card neither grows

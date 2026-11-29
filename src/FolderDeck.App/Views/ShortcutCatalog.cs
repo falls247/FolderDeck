@@ -113,7 +113,7 @@ public static class ShortcutCatalog
         ]),
         new("検索・アドレス",
         [
-            new("Ctrl + F / Ctrl + E / F3", "一覧を名前で検索（検索の入力欄へ）", ShortcutId.Search), // OnPreviewKeyDown switch: F / E / F3 → BeginSearch
+            new("Ctrl + F / Ctrl + E / F3", "一覧を名前で検索（検索の入力欄へ。テキストのプレビューを出しているときの F3 はプレビューの中を検索）", ShortcutId.Search), // OnPreviewKeyDown switch: F / E / F3 → BeginSearch (F3 on a text preview: CascadeController.HandleKey first → TryHoldPreview)
             new("文字を続けて入力 / 日本語を確定", "一覧で：検索の入力欄を開いて打った文字で検索（今の検索と置き換え）"), // MainWindow.HandleTypedName → BeginSearchWith
             new("Enter / ↓", "検索の入力欄：一覧へ戻る（検索はそのまま）"), // MainWindow.OnSearchKeyDown
             new("Esc", "検索の入力欄：検索を解除"), // same handler
@@ -131,6 +131,10 @@ public static class ShortcutCatalog
             new("←", "1 つ前の一覧へ戻る（キーで開いた最初の一覧では一覧を閉じる）"), // HandleKey: Left → CloseFrom; level 0 opened by keys → CloseAll
             new("Enter", "選んだ行を開く"), // HandleKey: Enter → OnRowClicked
             new("Esc", "いちばん奥の一覧を閉じる"), // HandleKey: Escape → CloseDeepest
+            new("F3", "テキストのプレビュー：プレビューを固定してその中を検索（検索の入力欄へ）"), // CascadeController.HandleKey: F3 → TryHoldPreview → BeginHold
+            new("Enter / F3・Shift + Enter / Shift + F3", "プレビューの検索：次 / 前の一致へ（見つからなければ続きを読み込んで探す）"), // PreviewView.OnHeldKeyDown → SearchStepRequested → PreviewSearch.StepAsync
+            new("↑ ↓ / PageUp / PageDown", "プレビューの検索：行をスクロール"), // same handler → ScrollLines
+            new("Esc", "プレビューの検索：検索の入力欄を閉じる（もう一度で固定を解いてプレビューを閉じる）"), // same handler → CloseSearch, then HoldReleaseRequested → ClosePreview
         ]),
         new("その他",
         [

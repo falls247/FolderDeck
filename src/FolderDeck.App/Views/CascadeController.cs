@@ -109,7 +109,7 @@ public sealed class CascadeController
     private int _graceLevel = -1;
     private int _keyLevel = -1;
     private bool _menuOpen;
-    /// <summary>Nothing opens on hover: during a drag, Explorer's menu or a name's edit box (always <see cref="AnySuspension"/>).</summary>
+    /// <summary>Nothing opens on hover: during a drag, Explorer's menu, a name's edit box or a held preview (always <see cref="AnySuspension"/>).</summary>
     private bool _suspended;
     private bool _dragging;
 
@@ -118,6 +118,21 @@ public sealed class CascadeController
 
     /// <summary>Explorer's own menu is open (see <see cref="SetNativeMenuOpen"/>): the cascade is frozen.</summary>
     private bool _nativeMenu;
+
+    /// <summary>The preview is held by F3 and searched in (see <see cref="BeginHold"/>): the cascade is frozen.</summary>
+    private bool _holding;
+
+    /// <summary>
+    /// The held preview's search box is being given the keyboard (<see cref="FocusHeld"/>): the main
+    /// window's Deactivated raised inside that call is the popup taking the activation, not a leave.
+    /// </summary>
+    private bool _focusingHeldPreview;
+
+    /// <summary>A held preview that just handed the activation back to the main window (<see cref="EndHold"/>), until the dispatcher is idle.</summary>
+    private nint _handBack;
+
+    /// <summary>What was searched in the last held preview: the next one's box starts with it.</summary>
+    private string _lastPreviewQuery = string.Empty;
 
     /// <summary>
     /// A CloseAll arrived while the native menu was being prepared and the window was still active
@@ -190,7 +205,35 @@ public sealed class CascadeController
     public bool IsHoverPending => _overlayTimer.IsEnabled || _openTimer.IsEnabled || _previewTimer.IsEnabled;
 
     /// <summary>For the <c>display:</c> log line: what is open and what would keep <see cref="CloseAll"/> from closing it.</summary>
-    public string DiagnosticState => $"cascade open {IsOpen}, levels {_levels.Count}, nativeMenu {_nativeMenu}, dragging {_dragging}";
+    public string DiagnosticState => $"cascade open {IsOpen}, levels {_levels.Count}, nativeMenu {_nativeMenu}, dragging {_dragging}, held {_holding}";
+
+    /// <summary>A preview is held by F3 (its search box has the keys): typing on the list does nothing meanwhile.</summary>
+    public bool IsPreviewHeld => _holding;
+
+    /// <summary>The held preview's search box is taking the keyboard right now (the main window's Deactivated is not a leave).</summary>
+    public bool IsFocusingHeldPreview => _focusingHeldPreview;
+
+    /// <summary>
+    /// <paramref name="hwnd"/> is the held preview's window (or one that just handed the activation
+    /// back): the main window's activation moving to or from it is not a leave or a return
+    /// (MainWindow's Deactivated / Activated, with MainWindowHook.DeactivatedTo / ActivatedFrom).
+    /// </summary>
+    public bool IsHeldPreviewWindow(nint hwnd) =>
+        hwnd != 0 && ((_preview is { IsHeld: true } p && p.Hwnd == hwnd) || hwnd == _handBack);
+
+    /// <summary>
+    /// The main window was activated from the held preview (a click in it, or the hand-back of
+    /// <see cref="EndHold"/>): the hold ends, and the hover rules apply again (the pointer is in the
+    /// main window, so the preview closes unless it goes back to it).
+    /// </summary>
+    public void OnActivatedFromHeldPreview()
+    {
+        if (_preview is { IsHeld: true } p)
+        {
+            EndHold(p, activateWindow: false);
+            Restart(_exitTimer);
+        }
+    }
 
     /// <summary>
     /// A drag started (a card, a row or a preview): the whole cascade disappears at once and nothing
@@ -215,6 +258,11 @@ public sealed class CascadeController
     /// </summary>
     public void BeginDrag()
     {
+        if (_preview is { IsHeld: true } held)
+        {
+            EndHold(held, activateWindow: true); // no hold lives through a drag
+        }
+
         _dragging = true;
         _suspended = AnySuspension;
         StopTimers();
@@ -263,7 +311,7 @@ public sealed class CascadeController
         _suspended = AnySuspension;
     }
 
-    private bool AnySuspension => _dragging || _nativeMenu || _editing;
+    private bool AnySuspension => _dragging || _nativeMenu || _editing || _holding;
 
     /// <summary>
     /// Explorer's own menu (「その他のメニュー（Windows）」) opens or closes. It runs on another thread
@@ -600,6 +648,11 @@ public sealed class CascadeController
     /// </summary>
     public void CloseCardCascade()
     {
+        if (_holding)
+        {
+            return; // the held preview's box has the keys: the list moving or reloading under it does not take it away
+        }
+
         if (_anchorItem is not { OutlivesContent: true })
         {
             CloseAll();
@@ -614,6 +667,11 @@ public sealed class CascadeController
     /// </summary>
     public void CloseForSelectionKeys()
     {
+        if (_holding)
+        {
+            return; // Shift is part of the held preview's keys (Shift + Enter / F3)
+        }
+
         if (IsOpen && (_card is not null || _anchorItem is { YieldsToModifiers: true }))
         {
             CloseAll();
@@ -740,9 +798,9 @@ public sealed class CascadeController
     private void OnOverlayTimer()
     {
         _overlayTimer.Stop();
-        if (_nativeMenu)
+        if (_nativeMenu || _holding)
         {
-            return; // frozen under Explorer's menu
+            return; // frozen under Explorer's menu or a held preview
         }
 
         if ((_pendingCard is not null || _pendingAnchor is not null) && IsHeadingForAnyChild())
@@ -931,9 +989,9 @@ public sealed class CascadeController
 
     private void OnRowHovered(Level level, EntryRowViewModel? row)
     {
-        if (!_levels.Contains(level))
+        if (!_levels.Contains(level) || _holding)
         {
-            return;
+            return; // gone, or frozen under a held preview
         }
 
         if (PointerRestsSinceKeys())
@@ -1004,9 +1062,9 @@ public sealed class CascadeController
     private void OnOpenTimer()
     {
         _openTimer.Stop();
-        if (_nativeMenu)
+        if (_nativeMenu || _holding)
         {
-            return; // frozen under Explorer's menu
+            return; // frozen under Explorer's menu or a held preview
         }
 
         if (_pendingOpen is not { } p)
@@ -1046,9 +1104,9 @@ public sealed class CascadeController
     private void OnGraceTimer()
     {
         _graceTimer.Stop();
-        if (_nativeMenu)
+        if (_nativeMenu || _holding)
         {
-            return; // frozen under Explorer's menu
+            return; // frozen under Explorer's menu or a held preview
         }
 
         int index = _graceLevel;
@@ -1077,9 +1135,9 @@ public sealed class CascadeController
     private void OnExitTimer()
     {
         _exitTimer.Stop();
-        if (_nativeMenu)
+        if (_nativeMenu || _holding)
         {
-            return; // frozen under Explorer's menu
+            return; // frozen under Explorer's menu or a held preview
         }
 
         if (_menuOpen)
@@ -1595,6 +1653,11 @@ public sealed class CascadeController
 
     private void SchedulePreview(Level level, EntryRowViewModel row, bool byKey, TimeSpan delay)
     {
+        if (_holding)
+        {
+            return; // the held preview stays
+        }
+
         _pendingPreview = new PendingPreview(level.Index, row, byKey);
         _previewTimer.Interval = delay;
         Restart(_previewTimer);
@@ -1603,9 +1666,9 @@ public sealed class CascadeController
     private void OnPreviewTimer()
     {
         _previewTimer.Stop();
-        if (_nativeMenu)
+        if (_nativeMenu || _holding)
         {
-            return; // frozen under Explorer's menu
+            return; // frozen under Explorer's menu or a held preview
         }
 
         if (_pendingPreview is not { } p)
@@ -1640,9 +1703,9 @@ public sealed class CascadeController
     private void OnPreviewCloseTimer()
     {
         _previewCloseTimer.Stop();
-        if (_nativeMenu)
+        if (_nativeMenu || _holding)
         {
-            return; // frozen under Explorer's menu
+            return; // frozen under Explorer's menu or a held preview
         }
 
         if (_preview is not { } preview || preview.View.IsMouseOver)
@@ -1697,6 +1760,208 @@ public sealed class CascadeController
         p.Model.IsReading = true;
         p.Reading = new PreviewReading(p.Row.Path, p.Model, p.Model.Excerpt!, () => ReferenceEquals(_preview, p), p.Cts.Token);
         p.Reading.Want(p.Model.Lines!.Count + PreviewReading.PrefetchLines);
+    }
+
+    // ---- holding a text preview and searching in it (F3) --------------------------------------
+    //
+    // F3 on a text preview holds it: nothing of the cascade opens, switches or closes on hover, and
+    // a search box in the preview takes the keyboard (Option 1: a real TextBox, so an IME composes in
+    // place). The popup has to take the activation for that, so the main window's Deactivated and
+    // Activated are told apart from a real leave and return: IsFocusingHeldPreview (the synchronous
+    // focus call) and IsHeldPreviewWindow (the window the activation went to or came from). What
+    // still closes it all goes through CloseAll / ClosePreview, which end the hold first: Esc twice,
+    // a click in the main window (OnActivatedFromHeldPreview, then the hover rules), another app
+    // (App.Deactivated), a tab switch or navigation, the window moving or resizing, a display
+    // change, a name's edit box, a drag, a click on the title. If the box cannot take the keyboard
+    // in practice (the activation's side effects), the fallback keeps the focus in the main window
+    // and feeds its keys to the same PreviewSearch: only this section, MainWindow's two input
+    // handlers and PreviewView's box change.
+
+    /// <summary>
+    /// F3 with a preview open: a held one gets its search box back; a shown text one is held; one
+    /// still loading a text file is held once the text is there (or never, when none comes). False
+    /// for anything else (a picture, a document, a sheet, no preview): F3 searches the list.
+    /// </summary>
+    private bool TryHoldPreview()
+    {
+        if (_preview is not { } p || _dragging || _nativeMenu || _editing)
+        {
+            return false;
+        }
+
+        if (p.IsHeld)
+        {
+            OpenHeldSearch(p);
+            return true;
+        }
+
+        if (p.Row.PreviewKind != PreviewKind.Text || !p.IsRevealed)
+        {
+            return false;
+        }
+
+        if (p.Model.HasLines)
+        {
+            BeginHold(p);
+            return true;
+        }
+
+        if (p.Model is { IsLoading: true, Content: PreviewContent.None })
+        {
+            p.HoldWhenLoaded = true;
+            return true;
+        }
+
+        return false;
+    }
+
+    /// <summary>The text F3 waited for is laid out: hold it, if nothing changed meanwhile.</summary>
+    private void HoldWhenShown(Preview p)
+    {
+        if (ReferenceEquals(_preview, p) && !p.IsHeld && p.IsRevealed && p.Model.HasLines && !_dragging && !_nativeMenu && !_editing)
+        {
+            BeginHold(p);
+        }
+    }
+
+    /// <summary>
+    /// Holds <paramref name="p"/>: every hover timer stops and nothing opens on hover
+    /// (<see cref="AnySuspension"/>), the lines read on and scroll (<see cref="BeginReading"/>, which
+    /// fixes the card's height), and the search box opens with the last query. It takes the keyboard
+    /// once laid out, after the card has been placed at its new size (<see cref="FocusHeld"/>).
+    /// </summary>
+    private void BeginHold(Preview p)
+    {
+        StopTimers();
+        _holding = true;
+        _suspended = AnySuspension;
+        p.IsHeld = true;
+        p.Hwnd = PresentationSource.FromVisual(p.View) is HwndSource source ? source.Handle : 0;
+        if (p.Reading is null)
+        {
+            BeginReading(p);
+        }
+
+        p.Search ??= new PreviewSearch(p.Model, p.View, () => p.Reading, () => ReferenceEquals(_preview, p) && p.IsHeld, _lastPreviewQuery);
+        p.View.BeginHold();
+        OpenHeldSearch(p);
+    }
+
+    /// <summary>Opens the held preview's search box (when closed) and gives it the keyboard once laid out.</summary>
+    private void OpenHeldSearch(Preview p)
+    {
+        if (p.View.IsSearchOpen)
+        {
+            FocusHeld(p);
+            return;
+        }
+
+        p.View.OpenSearch(_lastPreviewQuery);
+        _window.Dispatcher.BeginInvoke(DispatcherPriority.Loaded, () => FocusHeld(p)); // a box not yet measured takes no focus
+    }
+
+    /// <summary>
+    /// Gives the held preview's search box the keyboard. Focusing it activates the popup, inside this
+    /// call (same thread): the main window's Deactivated it raises is told apart by
+    /// <see cref="IsFocusingHeldPreview"/>. A popup that did not take it is activated directly once.
+    /// </summary>
+    private void FocusHeld(Preview p)
+    {
+        if (!ReferenceEquals(_preview, p) || !p.IsHeld)
+        {
+            return;
+        }
+
+        _focusingHeldPreview = true;
+        try
+        {
+            if (!p.View.FocusSearch() && !(p.Hwnd != 0 && ShellInterop.ActivateOwnWindow(p.Hwnd) && p.View.FocusSearch()))
+            {
+                AppLog.Warn($"Preview hold: the search box did not take the keyboard (foreground {ShellInterop.GetForegroundWindow()}, popup {p.Hwnd}).");
+            }
+        }
+        finally
+        {
+            _focusingHeldPreview = false;
+        }
+    }
+
+    /// <summary>
+    /// Ends the hold of <paramref name="p"/> (once: also called again by the Activated its hand-back
+    /// raises). The search box goes and the hover rules apply again. With
+    /// <paramref name="activateWindow"/>, the main window takes the activation back, but only when
+    /// the popup has it: never from another app the user went to (Alt + Tab).
+    /// </summary>
+    private void EndHold(Preview p, bool activateWindow)
+    {
+        if (!p.IsHeld)
+        {
+            return;
+        }
+
+        p.IsHeld = false;
+        _holding = false;
+        _suspended = AnySuspension;
+        if (p.Search is { } search)
+        {
+            _lastPreviewQuery = search.Query;
+            search.Clear();
+        }
+
+        bool popupActive = activateWindow && p.Hwnd != 0 && ShellInterop.GetForegroundWindow() == p.Hwnd;
+        p.View.EndHold();
+        if (popupActive)
+        {
+            _handBack = p.Hwnd; // the Activated this raises is not a return to the app (IsHeldPreviewWindow)
+            _window.Activate();
+            RenameEditor.FocusWindowItself(_window);
+            _window.Dispatcher.BeginInvoke(DispatcherPriority.ContextIdle, () => _handBack = 0);
+        }
+    }
+
+    /// <summary>The held preview's events: its search box, its keys and what they end.</summary>
+    private void WireHold(Preview preview)
+    {
+        var view = preview.View;
+        view.SearchChanged += text => preview.Search?.SetQuery(text);
+        view.SearchStepRequested += back =>
+        {
+            if (preview.Search is { } search)
+            {
+                _ = search.StepAsync(back);
+            }
+        };
+        view.SearchRequested += _ =>
+        {
+            if (ReferenceEquals(_preview, preview) && preview.IsHeld)
+            {
+                OpenHeldSearch(preview);
+            }
+        };
+        view.SearchClosed += () =>
+        {
+            if (preview.Search is { } search)
+            {
+                _lastPreviewQuery = search.Query;
+                search.Clear();
+            }
+        };
+        view.HoldReleaseRequested += () =>
+        {
+            if (ReferenceEquals(_preview, preview))
+            {
+                ClosePreview(); // ends the hold first (the main window takes the keys back); the lists stay, as for Esc
+                if (IsOpen)
+                {
+                    Restart(_exitTimer); // the hover rules again
+                }
+            }
+        };
+        view.CloseWindowRequested += () =>
+        {
+            CloseAll();
+            ShellInterop.PostSysCommandClose(new WindowInteropHelper(_window).Handle); // Alt + F4 as on the main window (常駐モード too)
+        };
     }
 
     private void OpenPreview(Level parent, EntryRowViewModel row)
@@ -1806,11 +2071,20 @@ public sealed class CascadeController
             Restart(_exitTimer);
         };
         view.NearEnd += _ => preview.Reading?.Want((preview.Model.Lines?.Count ?? 0) + PreviewReading.PrefetchLines);
+        WireHold(preview);
         TrackPointer(view);
         view.Clicked += _ => OnPreviewClicked(preview);
         view.ContextMenuRequested += _ => ShowMenu(preview.Item, view.CardElement);
         view.DragRequested += _ => DragOut(row, preview.Item, "preview");
-        view.CardElement.SizeChanged += (_, _) => PositionPreview(preview, reveal: false);
+        view.CardElement.SizeChanged += (_, _) =>
+        {
+            // never move a held preview whose box has the keyboard (overview §7: a focused input box
+            // that moves keeps the IME asking for its layout); before that, BeginHold's growth is placed
+            if (!preview.IsHeld || !view.IsKeyboardFocusWithin)
+            {
+                PositionPreview(preview, reveal: false);
+            }
+        };
 
         // Rough position first, exact position once the popup has a size (as in OpenFlyout).
         double scale = monitor.Scale;
@@ -1896,7 +2170,13 @@ public sealed class CascadeController
 
                 if (ShowExcerpt(preview.Model, excerpt))
                 {
-                    if (excerpt is TextExcerpt && preview.View.IsMouseOver)
+                    if (excerpt is TextExcerpt { IsEmpty: false } && preview.HoldWhenLoaded)
+                    {
+                        // F3 came before the text: hold it once it is laid out (BeginReading measures it)
+                        preview.HoldWhenLoaded = false;
+                        _ = _window.Dispatcher.BeginInvoke(DispatcherPriority.Loaded, () => HoldWhenShown(preview));
+                    }
+                    else if (excerpt is TextExcerpt && preview.View.IsMouseOver)
                     {
                         Restart(_previewReadTimer); // the pointer came before the text: the wait starts now
                     }
@@ -1981,6 +2261,10 @@ public sealed class CascadeController
             {
                 FailPreview(preview, null);
             }
+        }
+        finally
+        {
+            preview.HoldWhenLoaded = false; // no text came (a picture, a note, a failure): the F3 did nothing
         }
     }
 
@@ -2110,6 +2394,9 @@ public sealed class CascadeController
             return;
         }
 
+        // Before the popup goes: destroying the active window first would hand the activation to
+        // whatever window comes next in the z-order, maybe another app's.
+        EndHold(preview, activateWindow: true);
         _preview = null;
         MarkSource(preview, false);
         preview.Dispose();
@@ -2299,6 +2586,11 @@ public sealed class CascadeController
     /// <summary>Handles ↑ ↓ → ← Enter Esc while the cascade is open.</summary>
     public bool HandleKey(Key key)
     {
+        if (key == Key.F3 && TryHoldPreview())
+        {
+            return true; // F3 on a text preview searches in it, not the list (the window's F3 → BeginSearch otherwise)
+        }
+
         if (_levels.Count == 0)
         {
             // At most a preview beside an anchor: Esc closes it (← too when the keys opened it, as
@@ -2580,9 +2872,11 @@ public sealed class CascadeController
 
     private void OnForegroundTimer()
     {
-        if (_nativeMenu)
+        if (_nativeMenu || _holding)
         {
-            _foregroundTimer.Stop(); // frozen under Explorer's menu, which has the foreground
+            // frozen under Explorer's menu, which has the foreground, or a held preview, which takes
+            // it (leaving it for another app is App.Deactivated)
+            _foregroundTimer.Stop();
             return;
         }
 
@@ -2683,6 +2977,18 @@ public sealed class CascadeController
 
         /// <summary>A text preview that reads on and scrolls (set once, by <see cref="BeginReading"/>).</summary>
         public PreviewReading? Reading { get; set; }
+
+        /// <summary>Held by F3 (<see cref="BeginHold"/> to <see cref="EndHold"/>).</summary>
+        public bool IsHeld { get; set; }
+
+        /// <summary>F3 came while the text was still loading: it is held once shown (LoadPreviewAsync), or never.</summary>
+        public bool HoldWhenLoaded { get; set; }
+
+        /// <summary>The popup's window (read when held): what the main window's activation goes to and comes from meanwhile.</summary>
+        public nint Hwnd { get; set; }
+
+        /// <summary>The search in the held preview (created by the first hold).</summary>
+        public PreviewSearch? Search { get; set; }
 
         public int TargetX { get; set; }
 

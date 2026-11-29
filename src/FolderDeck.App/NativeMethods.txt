@@ -28,6 +28,7 @@ GetWindowRect
 SetWindowPos
 AllowSetForegroundWindow
 SetForegroundWindow
+SetActiveWindow
 ShowWindow
 IsIconic
 GetShortPathName

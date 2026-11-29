@@ -58,6 +58,9 @@ internal sealed class PreviewReading
     private long _bytes;
     private int _target;
     private bool _pumping;
+
+    /// <summary>The reading under way (<see cref="_pumping"/>), for <see cref="ReadOnAsync"/> to wait on.</summary>
+    private Task _pump = Task.CompletedTask;
     private bool _capped;
 
     public PreviewReading(string path, PreviewViewModel model, TextExcerpt excerpt, Func<bool> isCurrent, CancellationToken token)
@@ -77,14 +80,27 @@ internal sealed class PreviewReading
 
     private int Loaded => _model.Lines?.Count ?? 0;
 
+    /// <summary>The file goes on past the lines shown, and no limit or failure stopped the reading.</summary>
+    public bool CanReadOn => _next is not null && !_capped;
+
     /// <summary>Reads on until at least <paramref name="lines"/> lines are shown (or the end, or a limit).</summary>
     public void Want(int lines)
     {
         _target = Math.Max(_target, Math.Min(lines, MaxLines));
         if (!_pumping && _next is not null && Loaded < _target)
         {
-            _ = PumpAsync();
+            _pump = PumpAsync();
         }
+    }
+
+    /// <summary>
+    /// Reads on by <see cref="PrefetchLines"/> more lines and waits until that is done (or stopped):
+    /// a search in the preview that ran out of loaded lines (PreviewSearch). Never throws.
+    /// </summary>
+    public Task ReadOnAsync()
+    {
+        Want(Loaded + PrefetchLines);
+        return _pumping ? _pump : Task.CompletedTask;
     }
 
     private async Task PumpAsync()

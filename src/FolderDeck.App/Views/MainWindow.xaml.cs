@@ -68,6 +68,9 @@ public partial class MainWindow : Window, IMainView, ICardHost
     /// <summary>Window messages the app reacts to (a drive came or went); created once the window has its handle.</summary>
     private MainWindowHook? _hook;
 
+    /// <summary>The last Activated came from the held preview (F3): the hook's Activated after it (OnHookActivated) does nothing.</summary>
+    private bool _activatedFromHeldPreview;
+
     /// <summary>
     /// When the drives were last read because the window was activated (<see cref="Environment.TickCount64"/>).
     /// Starts at the creation of the window: the list is read at startup anyway.
@@ -192,8 +195,15 @@ public partial class MainWindow : Window, IMainView, ICardHost
             _menus.ShowRegisteredPane(row, element);
         };
 
-        // §9.6 rule 5: these close every flyout at once (Popups are topmost windows).
-        Deactivated += (_, _) => _cascade.CloseAll();
+        // §9.6 rule 5: these close every flyout at once (Popups are topmost windows). Not when the
+        // activation goes to the held preview (F3: its search box takes the keyboard).
+        Deactivated += (_, _) =>
+        {
+            if (!_cascade.IsFocusingHeldPreview && !_cascade.IsHeldPreviewWindow(_hook?.DeactivatedTo ?? 0))
+            {
+                _cascade.CloseAll();
+            }
+        };
         LocationChanged += (_, _) => _cascade.CloseAll();
         SizeChanged += (_, _) => _cascade.CloseAll();
         StateChanged += (_, _) => _cascade.CloseAll();
@@ -201,9 +211,19 @@ public partial class MainWindow : Window, IMainView, ICardHost
 
         SourceInitialized += (_, _) => _theme.ApplyTitleBar(this);
         SourceInitialized += (_, _) => WatchWindowMessages();
-        Activated += OnActivatedReadDrives;
         Activated += (_, _) =>
         {
+            // Back from the held preview (a click here, or its hand-back): not a return to the app,
+            // so nothing is read again; the hold ends.
+            if (_cascade.IsHeldPreviewWindow(_hook?.ActivatedFrom ?? 0))
+            {
+                _activatedFromHeldPreview = true;
+                _cascade.OnActivatedFromHeldPreview();
+                return;
+            }
+
+            OnActivatedReadDrives();
+
             // A cut of ours may have been pasted in Explorer. Not under a name being edited (see _activationPending).
             if (IsNameBusy)
             {
@@ -2048,14 +2068,14 @@ public partial class MainWindow : Window, IMainView, ICardHost
     /// letter again) moves the cursor to the next item whose name starts with it, as in Explorer, and
     /// selects it alone; a different letter within a second, or committed Japanese, opens the search
     /// box with all the text typed (<see cref="BeginSearchWith"/>). Not in a text box or a list with
-    /// its own search, not while a name is edited, a marquee runs or a menu has the keys, nor for
+    /// its own search, not while a name is edited, a marquee runs, a menu has the keys or a preview is held (F3), nor for
     /// Ctrl / Alt chords. Only committed text reaches TextInput (an IME's composition raises
     /// TextInputUpdate, and its keys arrive as ImeProcessed), so a converted word comes as a whole.
     /// Returns true when the text was used.
     /// </summary>
     private bool HandleTypedName(string text)
     {
-        if (!_vm.HasTab || IsNameBusy || ActiveList.IsMarqueeRunning || IsMenuTakingKeys()
+        if (!_vm.HasTab || IsNameBusy || ActiveList.IsMarqueeRunning || IsMenuTakingKeys() || _cascade.IsPreviewHeld
             || Keyboard.FocusedElement is TextBoxBase or Selector
             || (Keyboard.Modifiers & (ModifierKeys.Control | ModifierKeys.Alt)) != 0)
         {
@@ -2344,7 +2364,7 @@ public partial class MainWindow : Window, IMainView, ICardHost
     /// to the window is when the list is brought up to date, at most once in 5 s. Only new drives
     /// and drives that were not usable are asked again (F5 asks all of them).
     /// </summary>
-    private void OnActivatedReadDrives(object? sender, EventArgs e)
+    private void OnActivatedReadDrives()
     {
         long now = Environment.TickCount64;
         if (now - _drivesReadAt < DrivesActivationIntervalMs)
@@ -2479,6 +2499,12 @@ public partial class MainWindow : Window, IMainView, ICardHost
     /// </summary>
     private void OnHookActivated()
     {
+        if (_activatedFromHeldPreview)
+        {
+            _activatedFromHeldPreview = false; // this activation came from the held preview (Activated above): the window is in front already
+            return;
+        }
+
         if (_displayChangedAt is not { } changedAt || Environment.TickCount64 - changedAt > RaiseAfterDisplayChangeMs)
         {
             return;

@@ -13,7 +13,8 @@ namespace FolderDeck.Shell;
 /// (<c>WM_CLIPBOARDUPDATE</c>, for the 貼り付け state and the cut marks) and a volume arrived or went
 /// away (<c>WM_DEVICECHANGE</c>, for the PC section), the monitors or the work area changed
 /// (<c>WM_DISPLAYCHANGE</c>, <c>WM_SETTINGCHANGE</c> with <c>SPI_SETWORKAREA</c>) and the window was
-/// activated (<c>WM_ACTIVATE</c>, for the check after a display change). Construct it once the window has its handle
+/// activated (<c>WM_ACTIVATE</c>, for the check after a display change, and which window it came from or
+/// went to: <see cref="ActivatedFrom"/>, <see cref="DeactivatedTo"/>). Construct it once the window has its handle
 /// (<c>SourceInitialized</c>) and dispose it when the window closes, both on the UI thread. The
 /// events are raised on the UI thread, never from inside the window procedure.
 /// </summary>
@@ -99,6 +100,17 @@ public sealed class MainWindowHook : IDisposable
     /// without /F). 常駐モード hides the window only for the user's.
     /// </summary>
     public bool IsUserClose => _sysCloseAt is { } at && Environment.TickCount64 - at < UserCloseWindowMs;
+
+    /// <summary>
+    /// The window that lost the activation when this one last got it (Windows may give 0),
+    /// from WM_ACTIVATE. Recorded inside the window procedure, before WPF raises Window.Activated
+    /// (its own hook comes after this one), so the Activated handlers can read it: a held preview
+    /// handing the keyboard back is not a return to the app (CascadeController.IsHeldPreviewWindow).
+    /// </summary>
+    public nint ActivatedFrom { get; private set; }
+
+    /// <summary>The window that got the activation when this one last lost it (Windows may give 0); as <see cref="ActivatedFrom"/>, for Window.Deactivated.</summary>
+    public nint DeactivatedTo { get; private set; }
 
     public void Dispose()
     {
@@ -190,7 +202,12 @@ public sealed class MainWindowHook : IDisposable
             // Posted: a handler that moves the window in the z-order must not run inside the
             // activation (it would come before WPF's own Activated handlers).
             case WM_ACTIVATE when ((long)wParam & 0xFFFF) != WA_INACTIVE:
+                ActivatedFrom = lParam;
                 _window.Dispatcher.BeginInvoke(DispatcherPriority.Input, () => RaiseActivated());
+                break;
+
+            case WM_ACTIVATE:
+                DeactivatedTo = lParam;
                 break;
         }
 

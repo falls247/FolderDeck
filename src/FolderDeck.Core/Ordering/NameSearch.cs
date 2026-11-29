@@ -11,7 +11,8 @@ namespace FolderDeck.Core.Ordering;
 /// </summary>
 public static class NameSearch
 {
-    private const CompareOptions Options = CompareOptions.IgnoreCase | CompareOptions.IgnoreWidth | CompareOptions.IgnoreKanaType;
+    /// <summary>How names are compared; shared with the search inside a text preview (<see cref="FolderDeck.Core.Listing.TextFind"/>).</summary>
+    internal const CompareOptions Options = CompareOptions.IgnoreCase | CompareOptions.IgnoreWidth | CompareOptions.IgnoreKanaType;
 
     private static readonly char[] Separators = [' ', '　', '\t'];
 
