@@ -36,7 +36,12 @@ public interface IMainView
     /// <summary>Scrolls <paramref name="pane"/>'s view while it is on screen (once it is laid out); nothing otherwise.</summary>
     void ScrollTo(PaneViewModel pane, double offset);
 
-    bool Confirm(string title, string body, string? path, string primaryText, bool danger);
+    /// <summary>
+    /// Asks before an action: true when <paramref name="primaryText"/> was chosen. <paramref name="danger"/> draws it red and,
+    /// unless <paramref name="focusPrimary"/>, focuses キャンセル (Enter alone does not confirm); <paramref name="focusPrimary"/>
+    /// focuses the action instead (Enter confirms), for one that can be undone (ごみ箱に移動).
+    /// </summary>
+    bool Confirm(string title, string body, string? path, string primaryText, bool danger, bool focusPrimary = false);
 
     /// <summary>Asks for a name (a 登録ペイン's): the trimmed text, or null when cancelled.</summary>
     string? AskName(string title, string body, string initial);
@@ -2167,7 +2172,7 @@ public sealed partial class MainViewModel : ObservableObject
         }
 
         var (body, paths) = DeleteConfirmText(items);
-        bool ok = View?.Confirm("ごみ箱に移動しますか？", body, paths, "ごみ箱に移動", danger: true) ?? false;
+        bool ok = View?.Confirm("ごみ箱に移動しますか？", body, paths, "ごみ箱に移動", danger: true, focusPrimary: true) ?? false;
         if (!ok)
         {
             return;

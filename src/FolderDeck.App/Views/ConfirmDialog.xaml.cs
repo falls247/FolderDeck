@@ -5,7 +5,7 @@ namespace FolderDeck.Views;
 /// <summary>Themed confirmation (登録解除, 実行形式, 履歴のクリア…).</summary>
 public partial class ConfirmDialog : Window
 {
-    public ConfirmDialog(string title, string body, string? path, string primaryText, bool danger)
+    public ConfirmDialog(string title, string body, string? path, string primaryText, bool danger, bool focusPrimary = false)
     {
         InitializeComponent();
         Title = title;
@@ -26,10 +26,11 @@ public partial class ConfirmDialog : Window
             PrimaryButton.Style = (Style)FindResource("Btn.Danger");
         }
 
-        // Risky actions start with the safe choice focused; Enter alone never confirms them.
+        // Risky actions start with the safe choice focused; Enter alone never confirms them. One that can be
+        // undone (focusPrimary: ごみ箱に移動, Ctrl + Z brings it back) starts on the action, red all the same.
         Loaded += (_, _) =>
         {
-            if (danger)
+            if (danger && !focusPrimary)
             {
                 CancelButton.Focus();
             }

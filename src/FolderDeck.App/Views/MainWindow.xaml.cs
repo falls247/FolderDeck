@@ -3789,10 +3789,10 @@ public partial class MainWindow : Window, IMainView, ICardHost
 
     public nint WindowHandle => new WindowInteropHelper(this).Handle;
 
-    public bool Confirm(string title, string body, string? path, string primaryText, bool danger)
+    public bool Confirm(string title, string body, string? path, string primaryText, bool danger, bool focusPrimary = false)
     {
         _cascade.CloseAll();
-        var dialog = new ConfirmDialog(title, body, path, primaryText, danger) { Owner = this };
+        var dialog = new ConfirmDialog(title, body, path, primaryText, danger, focusPrimary) { Owner = this };
         _modalDepth++;
         try
         {
