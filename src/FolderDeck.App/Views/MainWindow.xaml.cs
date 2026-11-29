@@ -3191,6 +3191,11 @@ public partial class MainWindow : Window, IMainView, ICardHost
         screen.ReleasedOffsets = null;
         foreach (var view in screen.Views.Values)
         {
+            // The lists scroll by pixels and their rows are made anew: laid out at the old offset with
+            // no row measured yet, the panel guesses the rows' height and lands a row off. From the top
+            // (as a new view starts) the rows are measured first and the offset given back is exact.
+            view.CardGrid.ScrollTo(0);
+            view.DetailsList.ScrollTo(0);
             view.CardGrid.ClearValue(CardGrid.ItemsProperty);
             view.DetailsList.ClearValue(DetailsListView.ItemsProperty);
         }
