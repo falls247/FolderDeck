@@ -93,6 +93,20 @@ public partial class DetailsListView : UserControl, IItemsView
         nameof(ExtraColumns), typeof(IReadOnlyList<string>), typeof(DetailsListView),
         new PropertyMetadata(null, (d, _) => ((DetailsListView)d).UpdateColumns()));
 
+    public static readonly DependencyProperty WidenedColumnProperty = DependencyProperty.Register(
+        nameof(WidenedColumn), typeof(string), typeof(DetailsListView),
+        new PropertyMetadata(null, (d, _) => ((DetailsListView)d).UpdateColumns()));
+
+    /// <summary>
+    /// The column the user widened last (<c>details_widened_column</c>), or null: when the list is too narrow,
+    /// it keeps its width and the columns right of it give way first (<see cref="DetailsColumns.Arrange"/>).
+    /// </summary>
+    public string? WidenedColumn
+    {
+        get => (string?)GetValue(WidenedColumnProperty);
+        set => SetValue(WidenedColumnProperty, value);
+    }
+
     /// <summary>The extra columns shown (ids of <see cref="DetailsPropertyColumns"/>), after サイズ.</summary>
     public IReadOnlyList<string>? ExtraColumns
     {
@@ -239,7 +253,7 @@ public partial class DetailsListView : UserControl, IItemsView
 
     /// <summary>
     /// The stored widths of the columns, 名前 included (<see cref="DetailsColumns"/> keys). They are
-    /// drawn through <see cref="DetailsColumns.Fit"/>, so a narrow window shows them smaller
+    /// drawn through <see cref="DetailsColumns.Arrange"/>, so a narrow window shows them smaller
     /// without changing what is stored.
     /// </summary>
     public IReadOnlyDictionary<string, double>? Columns
@@ -365,7 +379,7 @@ public partial class DetailsListView : UserControl, IItemsView
         var extras = ExtraColumns ?? [];
         double available = ActualWidth - HorizontalChrome - end;
         var layout = available > 0
-            ? DetailsColumns.Arrange(available, widths, extras)
+            ? DetailsColumns.Arrange(available, widths, extras, priority: _resize?.Key ?? WidenedColumn)
             : new DetailsColumnLayout(DetailsColumns.Normalize(widths), new HashSet<string>()); // not laid out yet
         var shown = layout.Widths;
 
@@ -427,12 +441,14 @@ public partial class DetailsListView : UserControl, IItemsView
     /// <summary>
     /// A grip is dragged. Each grip sits on the right edge of a column and resizes that column (the
     /// one on its left), as in Explorer: the columns to its left do not move, so the grip follows the
-    /// pointer. Only the dragged column and the empty space right of the last column change; the
-    /// column grows at most into that space (when there is none, another column such as 名前 has to
-    /// be narrowed first). The new width is measured from the width as shown and the pointer
-    /// against the list (which does not move), and is reported once at the end.
+    /// pointer. Only the dragged column's stored width changes. It can grow past the empty space right of
+    /// the last column, up to the right edge of the list: the dragged column is the priority of
+    /// <see cref="DetailsColumns.Arrange"/>, so the columns right of it are drawn narrower, then hidden
+    /// (their stored widths stay, and come back when the column is narrowed or the list grows). The new
+    /// width is measured from the width as shown and the pointer against the list (which does not move),
+    /// and is reported once at the end (and the column becomes <see cref="WidenedColumn"/> when it grew).
     /// While dragging, the list is drawn exactly as it will be once the width is stored: the stored
-    /// widths with only the dragged one replaced, through <see cref="DetailsColumns.Fit"/>. So when
+    /// widths with only the dragged one replaced, through <see cref="DetailsColumns.Arrange"/>. So when
     /// the window is too narrow for the stored widths (名前 shown narrower than stored), narrowing
     /// another column gives the space back to 名前 first and the grip stays put until 名前 is back to
     /// its stored width; the other stored widths are never changed by a drag.
@@ -458,8 +474,11 @@ public partial class DetailsListView : UserControl, IItemsView
 
         if (shown.TryGetValue(key, out double start))
         {
-            double filler = Math.Max(0, ActualWidth - HorizontalChrome - Metrics.EndWidth.Value - shown.Values.Sum());
-            double maxWidth = Math.Min(DetailsColumns.MaxOf(key), Math.Max(start, Math.Floor(start + filler)));
+            // Up to the right edge of the list: the columns left of the dragged one stay as shown
+            // (Normalize gives the keys in display order; a hidden column is not in shown), the ones right of it give way (Arrange's priority).
+            double left = DetailsColumns.Normalize(null).Keys.TakeWhile(k => k != key).Sum(k => shown.GetValueOrDefault(k));
+            double room = ActualWidth - HorizontalChrome - Metrics.EndWidth.Value - left;
+            double maxWidth = Math.Min(DetailsColumns.MaxOf(key), Math.Max(start, Math.Floor(room)));
             var stored = DetailsColumns.Normalize(Columns ?? DetailsColumns.Defaults);
             _resize = new ColumnResize(key, start, Mouse.GetPosition(this).X, maxWidth, stored[key], stored);
         }
@@ -581,7 +600,7 @@ public partial class DetailsListView : UserControl, IItemsView
         /// <summary>Pointer position (list coordinates) when the grip was pressed.</summary>
         public double StartX { get; } = startX;
 
-        /// <summary>The widest the column may get: its start width plus the empty space right of the last column.</summary>
+        /// <summary>The widest the column may get: up to the right edge of the list (the columns right of it give way).</summary>
         public double MaxWidth { get; } = maxWidth;
 
         /// <summary>The stored width of the dragged column when the drag began (an unmoved grip reports nothing).</summary>
@@ -589,7 +608,7 @@ public partial class DetailsListView : UserControl, IItemsView
 
         /// <summary>
         /// The stored widths (normalized) when the drag began, with the dragged column's changing; drawn
-        /// through <see cref="DetailsColumns.Fit"/> like the stored ones, so the preview matches the result.
+        /// through <see cref="DetailsColumns.Arrange"/> like the stored ones, so the preview matches the result.
         /// </summary>
         public Dictionary<string, double> Widths { get; } = widths;
     }

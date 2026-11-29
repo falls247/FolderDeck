@@ -163,6 +163,13 @@ public sealed partial class MainViewModel : ObservableObject
     private IReadOnlyDictionary<string, double> _detailsColumns = DetailsColumnRules.Defaults;
 
     /// <summary>
+    /// The column of the details list widened last (<c>details_widened_column</c>, a <c>DetailsColumns</c> key, or null):
+    /// it keeps its width in a narrow list, the columns right of it give way. Set by <see cref="SetDetailsColumnWidth"/>.
+    /// </summary>
+    [ObservableProperty]
+    private string? _detailsWidenedColumn;
+
+    /// <summary>
     /// The extra columns shown in the details list (<c>details_extra_columns</c>, ids of
     /// <see cref="DetailsPropertyColumns"/>), chosen in the header's menu. Replaced by <see cref="SetDetailsColumnShown"/>.
     /// </summary>
@@ -188,6 +195,7 @@ public sealed partial class MainViewModel : ObservableObject
         _sidebarWidth = settings.SidebarWidth;
         _isSidebarCollapsed = settings.SidebarCollapsed;
         _detailsColumns = DetailsColumnRules.Normalize(settings.DetailsColumns);
+        _detailsWidenedColumn = DetailsColumnRules.NormalizeKey(settings.DetailsWidenedColumn);
         _detailsExtraColumns = DetailsPropertyColumns.NormalizeShown(settings.DetailsExtraColumns);
         QuickSection = NewSection(SidebarSections.Quick, "クイック アクセス", settings);
         RegisteredSection = NewSection(SidebarSections.Registered, "登録フォルダ", settings);
@@ -1515,8 +1523,15 @@ public sealed partial class MainViewModel : ObservableObject
             return;
         }
 
+        // A column made wider becomes the one that keeps its width in a narrow list; narrowing one changes nothing there.
+        string? widened = normalized[key] > DetailsColumns[key] ? key : DetailsWidenedColumn;
         DetailsColumns = normalized;
-        _services.Stores.Settings.Update(s => s.DetailsColumns = new Dictionary<string, double>(normalized));
+        DetailsWidenedColumn = widened;
+        _services.Stores.Settings.Update(s =>
+        {
+            s.DetailsColumns = new Dictionary<string, double>(normalized);
+            s.DetailsWidenedColumn = widened;
+        });
     }
 
     [RelayCommand]

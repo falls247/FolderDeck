@@ -329,6 +329,13 @@ public sealed class AppSettings
     public Dictionary<string, double>? DetailsColumns { get; set; }
 
     /// <summary>
+    /// The column of the details list the user widened last (a <see cref="Layout.DetailsColumns"/> key), or null:
+    /// when the list is too narrow for the stored widths, it keeps its width and the columns right of it give way
+    /// first (<see cref="Layout.DetailsColumns.Arrange"/>). An unknown key loads as null.
+    /// </summary>
+    public string? DetailsWidenedColumn { get; set; }
+
+    /// <summary>
     /// The extra columns shown in the details view (ids of <see cref="Layout.DetailsPropertyColumns"/>,
     /// chosen with the header's right-click menu). Empty by default: only the four base columns.
     /// </summary>
@@ -836,6 +843,7 @@ public sealed class AppSettings
         CardSize = ClampCardSize(CardSize);
         CardShape = CardShapes.ToSetting(CardShapes.FromSetting(CardShape));
         DetailsColumns = Layout.DetailsColumns.Normalize(DetailsColumns);
+        DetailsWidenedColumn = Layout.DetailsColumns.NormalizeKey(DetailsWidenedColumn);
         DetailsExtraColumns = Layout.DetailsPropertyColumns.NormalizeShown(DetailsExtraColumns);
         Theme = AppThemes.ToSetting(AppThemes.FromSetting(Theme));
         TextScale = ClampTextScale(TextScale);

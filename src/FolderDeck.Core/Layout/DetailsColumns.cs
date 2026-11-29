@@ -126,7 +126,23 @@ public static class DetailsColumns
 
         // 名前 shrinks to minName before the others give anything (it never grows here).
         double nameFloor = Math.Min(result[Name], Math.Max(0, minName));
-        double budget = available - nameFloor;
+        double sum = ShrinkInProportion(result, resizable, available - nameFloor);
+        double room = available - sum;
+        if (room < result[Name])
+        {
+            result[Name] = Math.Max(nameFloor, Math.Floor(room));
+        }
+
+        return result;
+    }
+
+    /// <summary>
+    /// Shrinks the columns <paramref name="resizable"/> of <paramref name="result"/> in proportion to what each
+    /// has above <see cref="Min"/> until they take at most <paramref name="budget"/> (never below <see cref="Min"/>,
+    /// rounded down to whole pixels); returns the width they take.
+    /// </summary>
+    private static double ShrinkInProportion(Dictionary<string, double> result, IReadOnlyList<string> resizable, double budget)
+    {
         double sum = 0;
         double totalSlack = 0;
         foreach (string key in resizable)
@@ -149,13 +165,7 @@ public static class DetailsColumns
             }
         }
 
-        double room = available - sum;
-        if (room < result[Name])
-        {
-            result[Name] = Math.Max(nameFloor, Math.Floor(room));
-        }
-
-        return result;
+        return sum;
     }
 
     /// <summary>
@@ -174,20 +184,73 @@ public static class DetailsColumns
     /// which is then wider than the list and clipped), and the rest is fitted. A hidden column is 0 wide
     /// in the result. For display only, as <c>Fit</c>: the stored widths, and the columns, come back
     /// when the list grows again.
+    /// <para>
+    /// <paramref name="priority"/> (the column the user widened last, <see cref="Stores.AppSettings.DetailsWidenedColumn"/>,
+    /// or the one being dragged) keeps its stored width as long as it can: when the stored widths do not fit, the
+    /// shown columns right of it give way first (in proportion down to <see cref="Min"/>, then hidden in
+    /// <see cref="HideOrder"/>) and the columns left of it do not move, so a widened column pushes the
+    /// columns after it into less room instead of being held back by them. Only when it and the columns
+    /// left of it do not fit even alone do those give way as without a priority (名前 first, then the
+    /// others, the priority column among them). Null, or a column that is not shown: no priority.
+    /// </para>
     /// </summary>
     public static DetailsColumnLayout Arrange(
-        double available, IReadOnlyDictionary<string, double> widths, IReadOnlyCollection<string> shownExtras, double minName = NameMin)
+        double available, IReadOnlyDictionary<string, double> widths, IReadOnlyCollection<string> shownExtras,
+        double minName = NameMin, string? priority = null)
     {
         var stored = Normalize(widths);
+        var hidden = new HashSet<string>(StringComparer.Ordinal);
         if (!double.IsFinite(available) || !double.IsFinite(minName))
         {
-            return new DetailsColumnLayout(stored, new HashSet<string>(StringComparer.Ordinal));
+            return new DetailsColumnLayout(stored, hidden);
         }
 
         var shown = Resizable.Concat(DetailsPropertyColumns.All.Select(c => c.Id).Where(shownExtras.Contains)).ToList();
-        var hidden = new HashSet<string>(StringComparer.Ordinal);
+        IReadOnlyList<string> order = HideOrder(shownExtras);
+        if (priority is not null && (priority == Name || shown.Contains(priority))
+            && stored[Name] + shown.Sum(k => stored[k]) > available)
+        {
+            // Display order is 名前 then the shown others, so the index of the priority splits them.
+            List<string> all = [Name, .. shown];
+            int at = all.IndexOf(priority);
+            var right = all.Skip(at + 1).ToList();
+            double fixedWidth = all.Take(at + 1).Sum(k => stored[k]);
+            foreach (string key in order.Where(right.Contains).ToList())
+            {
+                if (fixedWidth + (right.Count * Min) <= available)
+                {
+                    break;
+                }
+
+                right.Remove(key);
+                hidden.Add(key);
+            }
+
+            if (fixedWidth <= available)
+            {
+                ShrinkInProportion(stored, right, available - fixedWidth);
+                return Hide(stored, hidden);
+            }
+
+            // Not even the priority column and the ones left of it fit: they give way as without a priority.
+            shown = [.. all.Take(at + 1).Where(k => k != Name)];
+            order = [.. order.Where(shown.Contains)];
+        }
+
+        return ArrangeShown(available, stored, shown, order, hidden, minName);
+    }
+
+    /// <summary>
+    /// The fitting of <see cref="Arrange"/> without a priority over 名前 and <paramref name="shown"/>:
+    /// columns are hidden in <paramref name="order"/> (added to <paramref name="hidden"/>) until 名前 at its
+    /// floor and the rest at <see cref="Min"/> fit, and the rest is fitted.
+    /// </summary>
+    private static DetailsColumnLayout ArrangeShown(
+        double available, Dictionary<string, double> stored, List<string> shown, IReadOnlyList<string> order,
+        HashSet<string> hidden, double minName)
+    {
         double nameFloor = Math.Min(stored[Name], Math.Max(0, minName));
-        foreach (string key in HideOrder(shownExtras))
+        foreach (string key in order)
         {
             if (nameFloor + (shown.Count * Min) <= available)
             {
@@ -198,7 +261,12 @@ public static class DetailsColumns
             hidden.Add(key);
         }
 
-        var result = FitColumns(available, stored, shown, minName);
+        return Hide(FitColumns(available, stored, shown, minName), hidden);
+    }
+
+    /// <summary>The layout of <paramref name="result"/> with the <paramref name="hidden"/> columns 0 wide.</summary>
+    private static DetailsColumnLayout Hide(Dictionary<string, double> result, HashSet<string> hidden)
+    {
         foreach (string key in hidden)
         {
             result[key] = 0;
@@ -206,6 +274,12 @@ public static class DetailsColumns
 
         return new DetailsColumnLayout(result, hidden);
     }
+
+    /// <summary>
+    /// The known column key <paramref name="key"/> stands for (matched as in <see cref="Normalize"/>), or null:
+    /// what <c>details_widened_column</c> holds after loading.
+    /// </summary>
+    public static string? NormalizeKey(string? key) => KnownKey(key);
 
     private static string? KnownKey(string? key)
     {
