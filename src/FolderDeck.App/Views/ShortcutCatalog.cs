@@ -67,7 +67,7 @@ public static class ShortcutCatalog
             new("Ctrl + Shift + 移動キー", "起点からの範囲を選択に追加"), // same branch, select: false + extend
             new("Space", "現在の項目を選択（フォルダでは中身の一覧を開く / 閉じる。Ctrl + 移動キーで動かしたあとは、その項目も選択に加える / 外す）"), // HandleSelectionKey: Key.Space → IsCtrlMoveMode / OpenCascadeFromKeys / SelectAtCursor
             new("Ctrl + Space", "現在の項目の選択を切り替え"), // same branch, toggle
-            new("文字キー", "名前がその文字で始まる次の項目へ（1 秒以内に続けて入力すると 1 つの名前として探す）"), // MainWindow.OnPreviewTextInput → JumpToTypedName
+            new("文字キー", "名前がその文字で始まる次の項目へ（同じ文字を続けると順にたどる。1 秒以内に別の文字を続けるか日本語を確定すると、打った文字で検索の入力欄を開く）"), // MainWindow.OnPreviewTextInput → HandleTypedName (TypeAhead.Decide) → MoveCursorToName / BeginSearchWith
             new("Ctrl + A", "すべて選択"), // HandleSelectionKey: Ctrl + A / C / X / V switch
             new("Esc", "選択を解除"), // HandleSelectionKey: Key.Escape → ClearSelection
         ]),
@@ -114,6 +114,7 @@ public static class ShortcutCatalog
         new("検索・アドレス",
         [
             new("Ctrl + F / Ctrl + E / F3", "一覧を名前で検索（検索の入力欄へ）", ShortcutId.Search), // OnPreviewKeyDown switch: F / E / F3 → BeginSearch
+            new("文字を続けて入力 / 日本語を確定", "一覧で：検索の入力欄を開いて打った文字で検索（今の検索と置き換え）"), // MainWindow.HandleTypedName → BeginSearchWith
             new("Enter / ↓", "検索の入力欄：一覧へ戻る（検索はそのまま）"), // MainWindow.OnSearchKeyDown
             new("Esc", "検索の入力欄：検索を解除"), // same handler
             new("Ctrl + L / Alt + D / F4", "アドレス欄にパスを入力", ShortcutId.Address), // OnPreviewKeyDown switch: L / Alt + D / F4 → BeginAddressEdit
