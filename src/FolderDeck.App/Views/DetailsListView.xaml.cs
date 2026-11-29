@@ -197,7 +197,11 @@ public partial class DetailsListView : UserControl, IItemsView
         };
         _scroller = new ItemsViewScroll(
             RowsHost,
-            scrolled: () => Scrolled?.Invoke(this, EventArgs.Empty));
+            scrolled: () =>
+            {
+                ScrollHover.Scrolled(); // the rows crossed meanwhile wait for the scrolling to stop
+                Scrolled?.Invoke(this, EventArgs.Empty);
+            });
         _reorder = new ReorderDragController(
             this,
             () => _scroller.Viewer,

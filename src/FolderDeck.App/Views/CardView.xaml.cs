@@ -112,6 +112,15 @@ public partial class CardView : UserControl
         _hoverShadow.Freeze();
         _pointer = new ItemPointerTracker(this, () => _vm, IsOnOverlay);
 
+        // The hint (クリックで開く / ダブルクリックで開く) follows the setting as it is when the tip opens.
+        ToolTipOpening += (_, _) =>
+        {
+            if (_vm is { } vm)
+            {
+                SetCurrentValue(ToolTipProperty, vm.ToolTipText);
+            }
+        };
+
         // Tunnelling, handled or not: a right press anywhere on the card (also on an overlay row,
         // which handles it) starts afresh.
         AddHandler(PreviewMouseRightButtonDownEvent, new MouseButtonEventHandler((_, _) => _pointer.RightDown()), handledEventsToo: true);
@@ -133,6 +142,20 @@ public partial class CardView : UserControl
     protected override void OnMouseEnter(MouseEventArgs e)
     {
         base.OnMouseEnter(e);
+        if (!ScrollHover.Defer(this, EnterNow))
+        {
+            EnterNow();
+        }
+    }
+
+    /// <summary>The hover look and the cascade's hover; while the grid scrolls, only once it stops (<see cref="ScrollHover"/>).</summary>
+    private void EnterNow()
+    {
+        if (!IsMouseOver)
+        {
+            return; // scrolled away from under the pointer meanwhile
+        }
+
         UpdateHot();
         Host?.CardMouseEnter(this);
     }
@@ -140,6 +163,7 @@ public partial class CardView : UserControl
     protected override void OnMouseLeave(MouseEventArgs e)
     {
         base.OnMouseLeave(e);
+        ScrollHover.Cancel(this);
         _pointer.Leave(e); // left the card with the button held: that is a drag too
         UpdateHot();
         Host?.CardMouseLeave(this);

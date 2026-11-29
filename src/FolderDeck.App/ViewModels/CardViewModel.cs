@@ -287,10 +287,17 @@ public sealed partial class CardViewModel : ObservableObject
     /// <summary>サイズ column: whole kilobytes as in Explorer; empty for a folder and while the size is not known.</summary>
     public string SizeColumnText => IsFile && Length is { } l ? DetailsText.FileSizeKb(l) : string.Empty;
 
+    /// <summary>
+    /// ダブルクリックで開く (<see cref="AppSettings.OpenOnDoubleClick"/>), for the click the hint names: set by
+    /// <see cref="MainViewModel"/> at startup and after the settings' OK. The views build the tool tip when it
+    /// opens (<c>ToolTipOpening</c>), so a change shows on the next tip without touching every card.
+    /// </summary>
+    public static bool OpensOnDoubleClick { get; set; } = true;
+
     public string ActionText => Kind switch
     {
-        CardKind.Folder => "クリックでこのフォルダに移動",
-        CardKind.File => "クリックで開く",
+        CardKind.Folder => OpensOnDoubleClick ? "ダブルクリックでこのフォルダに移動" : "クリックでこのフォルダに移動",
+        CardKind.File => OpensOnDoubleClick ? "ダブルクリックで開く" : "クリックで開く",
         CardKind.Missing => "フォルダが見つかりません",
         _ => "応答がありません",
     };

@@ -41,6 +41,15 @@ public partial class DetailsRowView : UserControl
         BuildExtraCells();
         _pointer = new ItemPointerTracker(this, () => _vm);
 
+        // The hint (クリックで開く / ダブルクリックで開く) follows the setting as it is when the tip opens.
+        ToolTipOpening += (_, _) =>
+        {
+            if (_vm is { } vm)
+            {
+                SetCurrentValue(ToolTipProperty, vm.ToolTipText);
+            }
+        };
+
         // Tunnelling, handled or not: every press on the row counts, also one on its buttons.
         AddHandler(
             PreviewMouseRightButtonDownEvent,
@@ -142,7 +151,16 @@ public partial class DetailsRowView : UserControl
 
     private void OnNameEnter(object sender, MouseEventArgs e)
     {
-        if (_vm is { } vm && ReferenceEquals(sender, CascadeAnchor))
+        if (!ScrollHover.Defer(sender, () => EnterNameNow(sender)))
+        {
+            EnterNameNow(sender);
+        }
+    }
+
+    /// <summary>The cascade's hover of the name; while the list scrolls, only once it stops (<see cref="ScrollHover"/>).</summary>
+    private void EnterNameNow(object sender)
+    {
+        if (_vm is { } vm && sender is FrameworkElement { IsMouseOver: true } && ReferenceEquals(sender, CascadeAnchor))
         {
             CardView.Host?.RowMouseEnter(CascadeAnchor, vm);
         }
@@ -150,6 +168,7 @@ public partial class DetailsRowView : UserControl
 
     private void OnNameLeave(object sender, MouseEventArgs e)
     {
+        ScrollHover.Cancel(sender);
         if (!ReferenceEquals(sender, CascadeAnchor))
         {
             return;

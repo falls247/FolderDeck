@@ -128,7 +128,11 @@ public partial class CardGrid : UserControl, IItemsView
         // the grid scrolling, or the wheel over the overlay would close it (ItemsViewScroll checks).
         _scroller = new ItemsViewScroll(
             RowsHost,
-            scrolled: () => Scrolled?.Invoke(this, EventArgs.Empty));
+            scrolled: () =>
+            {
+                ScrollHover.Scrolled(); // the cards crossed meanwhile wait for the scrolling to stop
+                Scrolled?.Invoke(this, EventArgs.Empty);
+            });
         _reorder = new ReorderDragController(
             this,
             () => _scroller.Viewer,

@@ -407,6 +407,7 @@ public sealed partial class MainViewModel : ObservableObject
         SyncView(() => CardSize = settings.CardSize); // the selected tab's follows below
         CropCardThumbnails = settings.CropCardThumbnails;
         ShowCardPreviews = settings.ShowCardPreviews;
+        CardViewModel.OpensOnDoubleClick = settings.OpenOnDoubleClick;
         SyncCardShape(CardShapes.FromSetting(settings.CardShape)); // the selected tab's follows below
         _lastSortMode = CardSortModes.FromSetting(settings.LastSortMode);
         SidebarWidth = settings.SidebarWidth;
@@ -4295,6 +4296,7 @@ public sealed partial class MainViewModel : ObservableObject
         var after = Settings;
         CropCardThumbnails = after.CropCardThumbnails;
         ShowCardPreviews = after.ShowCardPreviews;
+        CardViewModel.OpensOnDoubleClick = after.OpenOnDoubleClick;
         if (before.Theme != after.Theme)
         {
             View?.ApplyTheme(AppThemes.FromSetting(after.Theme));
