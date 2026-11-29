@@ -2,7 +2,7 @@
 
 - 作成日：2026-11-29
 - 対象：FolderDeck v0.8.1（`feat/preview-info-group-close` 7419219。`main` は 0b3075b）
-- 状態：未実装。§5 の差分はすべて**提案差分**（実装済み差分ではない）。対象が大きいものは変更対象と方針だけを書く
+- 状態：実装済み（§10）。§5 の差分は**提案差分**で、実装との違いは §10。対象が大きいものは変更対象と方針だけを書く
 - 作業ブランチ（案）：段階ごとに切る（§8）。`chore/remove-dead-code`、`perf/auto-refresh-alloc`、`perf/card-grid-row-reuse`、`perf/hidden-screen-memory`、`refactor/reorder-drag`、`refactor/shell-fileop-helpers`
 - 元：2026-11-28 の敵対的レビュー。不具合 4 件は [SOW_20261129_review_defect_fixes.md](SOW_20261129_review_defect_fixes.md)（以下「不具合の SOW」）で扱い、本 SOW はその §3.2 の対象外にしたものを扱う
 
@@ -423,7 +423,31 @@ Core に入る変更は M1 だけ。ほかは App 層で、自動テストがな
 
 ## 10. 実装結果
 
-未実装。実装後に、段階ごとに、実装したもの・提案差分との違い・計測の前後の値・見送ったものと理由・手動確認の結果を書く。
+2026-11-29 に段階 1〜6 をすべて実装（`fix/review-defects` 上。段階ごとに実装 → 敵対的レビュー → 指摘の検証・修正）。
+
+**全体**：§6.2 の計測と §6.3 の手動確認は未実施。M7 など「計測で差が出なければ入れない」項目も計測なしで入れた（戻すかは計測後に判断）。`dotnet build` 警告 0・エラー 0、`--filter Listing|Marquee` 16 件合格、`--data-dir` の別データで起動して 10 秒後のログにエラーなし。テストは変更 1 件（`ListingTests` の変化なしの検証。属性だけ違う場合の `Reusable` も空に）、追加 0 件。
+
+| 段階 | 項目 | 提案差分との違い・確認の結果 |
+|---|---|---|
+| 1 | C1 | 提案どおり。`rg -w` で参照 0 を再確認。`DeleteObject` を外しても CsWin32 が `DeleteObjectHBITMAPSafeHandle` を生成するのでビルドは通る（実行時は未確認） |
+| 1 | C2 | 提案どおり |
+| 2 | M1 | `_shownListing` の読み手は `Path` と `Entries` の比較だけで、新しい属性を読む箇所はない → 一覧を替えない方を採用 |
+| 2 | M5 | `Produce` は `_extensionIcons` より先にシェル（THUMBNAILONLY）を呼ぶ。順序を替えると動画などのサムネイルを失うので、`_cache.Set` を省く代わりに、バイトを数えない別の LRU `_sharedIcons`（4096 件）へ入れる。判定は `_extensionIcons` の保持するインスタンスとの参照の一致（時間切れの代わりのアイコンは従来の LRU へ）。`_extensionIcons` は `GetOrAdd` に替え、競合で別のインスタンスができないようにした |
+| 2 | M4 | `ImageDecoder.ToMemory` と同じ形（`fixed` + 長さ指定の `BitmapSource.Create`）。走査の境界を `pixels.Length` から `stride * height` に変更 |
+| 2 | M7 | 辞書は `Ordinal`（`ExtensionOf` が小文字化済み）、上限 1024 種類 |
+| 3 | R1 | 変わる行が 64 行を超えるとき・列の数が変わったときは、新しいコレクションで `ItemsSource` を 1 回で替える（今と同じ費用）。`Items` が null・0 件も同じ経路 |
+| 3 | R2 | 計測なしで 1〜3 を実装。絞り込みの結果の再利用は検索のバッチの経路だけ。早い戻りは `Prune` を飛ばすだけ（`ApplyItemFlags` は切り取りの印と `SelectionText` に要る） |
+| 4 | M2 | `Items` にローカル値の null を入れて行を外す方式（推定：`Collapsed` でも子は同期で外れ、`Unloaded` は次の描画で届く。実機未確認）。フォールバック（12 → 6）は使っていない。既存の自動更新のタイマーは設定でオフになるので相乗りせず、期限の来る画面があるときだけ動く `_keptCardsTimer` を新設。`TakeApart` はビューを外したあとに `GiveCardsBack` を呼ぶ |
+| 4 | M3・M6 | 提案どおり。出し直したとき表示中なら何もしない防御を追加。`--background` の起動（`PrewarmHidden`）でも 5 分のタイマーを掛ける |
+| 5 | C3 | `Views/ReorderDragController.cs` と、スクロール・範囲選択の補助 `Views/ItemsViewScroll.cs` に分けた。違い（自動スクロールの帯 56 / 40、印の太さ、`HitTestInsertion`、`MeasureMarquee`）は引数とビュー側に残した |
+| 6 | C4 | `ExplorerTabs.Release`（握りつぶす例外が違う）、`ShellContextMenu` のキャンセル判定（意味が違う）、`RecycleBin.ErrorCancelled`（シンクが使う）は残した |
+| 6 | C5 | `NewOperation` は設定に失敗したときだけ自分で解放して再送出。`RecycleBin.Move` を `Perform` に替えたので、キャンセル例外が出たのに全件がごみ箱に入った場合は `Canceled` になる（起こりにくい端の場合） |
+| 6 | C7 | 途中で解除していた 5 か所は `op.Dispose()` を同じ位置に置いた。ダイアログより前の事前チェックは `if (_fileOpBusy)` のまま |
+| 6 | C8 | `MainViewModel.AutoRefresh.cs`、`MainViewModel.Follow.cs` へ移動。カードの大きさ・形・列・サイドバーの幅のメンバーは `MainViewModel.cs` に残した。移動だけのコミットは分けていない |
+
+見送り：C6（§3.2 どおり。1 クラスでの試行もしていない）。
+
+**残る確認**：§6.2 の計測、§6.3 の手動確認（段階 3〜6）。とくに M2 の `Unloaded` が届くか、M4 のサムネイルの色・向き、C5 のごみ箱への削除と元に戻す。
 
 ## ADR-1（提案）：隠した画面はビューを残し、カードの持ち物だけを手放す
 
