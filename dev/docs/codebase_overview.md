@@ -216,7 +216,7 @@ App
 | | `DataStores.cs` | 7 つのストアの束（登録ペインは `Panes`）。`All` / `LoadAll` / `FlushAll` |
 | | `Models.cs` | ドメインの record と JSON の DTO（登録ペインは `RegisteredPane` と `RegisteredPanesDocument` / `RegisteredPaneDto`） |
 | | `RegisteredPanesStore.cs` | `registered_panes.json`（登録ペイン）。`Panes` / `Find` / `Add(name, layout, active)` / `Overwrite`（中身が同じなら保存しない・`updated_at` も変えない）/ `Rename` / `Remove` / `Reorder`（今は UI から呼ばない）/ `Repath`（タブの葉の `root` / `path` を `PathRebase.RebaseLocation` で付け替える）。木は `PaneLayoutSettings.NormalizeSaved` を通した書く形で持ち、渡すのはいつもコピー。読み込みで正しくない要素は飛ばす |
-| | `RegisteredFoldersStore.cs` | `registered_folders.json`（imgtool と同じ形式）。`Register` / `RegisterMany` / `Remove` / `Reorder`。配列の順がサイドバーの並び。フォルダの識別子 `file_id`（`SetFileId`）と、名前の変更・移動への追従 `Repath`（その下の登録フォルダも。重複は作らない） |
+| | `RegisteredFoldersStore.cs` | `registered_folders.json`。`Register` / `RegisterMany` / `Remove` / `Reorder`。配列の順がサイドバーの並び。フォルダの識別子 `file_id`（`SetFileId`）と、名前の変更・移動への追従 `Repath`（その下の登録フォルダも。重複は作らない） |
 | | `HistoryStore.cs` | `history.json`（利用記録）。`Record` / `Remove` / `Clear` |
 | | `PinStore.cs` | `pins.json`。`Pin` / `Unpin` / `IsPinned`、`Changed` イベント |
 | | `ExcludedStore.cs` | `excluded.json`（最近の履歴から外した項目） |
@@ -610,7 +610,7 @@ F3 の固定と検索：`MainWindow.OnPreviewKeyDown` → `HandleKey` の先頭�
   - タブごとの表示モードと並び方（`open_tabs[].card_shape` / `sort_mode`）は、`Normalize` の最後の `NormalizeTabViews` が埋める（`card_shape` と `sort_modes` を正規化した**あと**に呼ぶ。順序に意味がある）。キーのない要素（以前の版のファイル）はルートの `card_shape` と、その種類の `sort_modes` を使う。`last_sort_mode` がなければ選択中のタブの並び方（タブがなければ `sort_modes.folder`）。不明な値は `FromSetting` が既定（`portrait` / `manual`）に揃える。以前の版の exe は知らないキーを落として書き戻すので、そのあと新しい版で開くともう一度この移行が走る（タブごとの値は失われるが壊れない。`version` は 2 のまま）。`sort_modes` は以前の版のために書き続ける。
   - タブ列だけの印 `open_tabs[].shortened`（短縮表示）と `pane_groups[].collapsed`（グループの折りたたみ）は、どちらも true のときだけ書く（`bool?` + `WhenWritingNull`。false は `NormalizeTabViews` / `NormalizePaneGroups` が null にする）。`OpenTabSetting.Clone` / `PaneGroupSetting.Clone` はメンバーを 1 つずつ写し、`NormalizePaneGroups` は `new PaneGroupSetting { … }` で作り直すので、メンバーを足したら 3 か所とも写す（足し忘れると読み込みや `Current` のコピーのたびに消える）。`shortened` は `SaveState` の射影でだけ付け、`TabSetting` には入れない（`TabSetting` は登録ペインの `SavedLayout` でも使うので、入れると registered_panes.json と自動記録の比較 `SameContent` に混ざる）。キーのない以前の版のファイルは展開・短縮なし。以前の版の exe はキーを捨てて書き戻す。
 - `details_columns`（詳細表示の列の幅）は `Normalize` が `DetailsColumns.Normalize` に通し、いつも `name` / `modified` / `type` / `size` の 4 つだけにする（無いキーは既定値、範囲外は名前 120〜2000・ほか 48〜600 に収める、知らないキーは捨てる）。
-- `registered_folders.json` は imgtool と同じ形式のまま保つ（登録ペインは別のファイル `registered_panes.json`）。
+- 登録ペインは `registered_folders.json` に入れず、別のファイル `registered_panes.json` に保存する。
 - `card_order.json` の `folders`（フォルダのタブのドラッグ順）は `version` 1 のまま足したキー。読み込みの検証（`Recent` / `Frequent` が null でない）に入れない（キーの無い以前の版のファイルを壊れた扱いにしない）。以前の版の exe は読み飛ばすが、保存すると消える（仕様に明記済み、SOW_20261129_folder_manual_order の ADR-1）。`StoreBase.SaveNow` は `Gate` の中で `Serialize` するので、UI スレッドの `GetFolder`（読み込み・自動更新のたび）が待たないよう合計 30,000 件の上限がある。中のリストはその場で書き換えず差し替え、`GetFolder` はコピーを返す。
 - ストア以外に、画像サムネイルのキャッシュ `thumbs\`（`ThumbDiskCache`、[§3.2](#32-カードの段階読み込み741)）がある。消えても作り直すだけのデータで、`DataStores` には入らない。
 
