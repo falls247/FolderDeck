@@ -1140,6 +1140,60 @@ public sealed partial class MainViewModel : ObservableObject
         SaveLocations();
     }
 
+    /// <summary>「右側のタブを閉じる」 is possible: some tab is on the right of <paramref name="tab"/>.</summary>
+    public bool HasTabsRightOf(TabLayoutViewModel tab)
+    {
+        int index = Tabs.IndexOf(tab);
+        return index >= 0 && index < Tabs.Count - 1;
+    }
+
+    /// <summary>
+    /// 「右側のタブを閉じる」: closes every tab on the right of <paramref name="keep"/> on the strip (each
+    /// as closed by ×: recorded for 閉じたタブを開き直す). A tab of a group takes its pane with it; a
+    /// group left with one pane ends. When the shown tab was closed (or the group on screen ended with
+    /// an empty pane active), <paramref name="keep"/> is shown.
+    /// </summary>
+    public async Task CloseTabsRightOfAsync(TabLayoutViewModel keep)
+    {
+        int index = Tabs.IndexOf(keep);
+        if (index < 0 || index >= Tabs.Count - 1)
+        {
+            return;
+        }
+
+        var closing = Tabs.Skip(index + 1).ToList();
+        bool onScreen = closing.Any(t => IsVisible(t.ActivePane));
+        bool selectedCloses = closing.Contains(SelectedTab);
+        bool keepOnScreen = keep.IsOnScreen;
+        if (onScreen || selectedCloses)
+        {
+            View?.CloseCascade();
+            Message.ClearPersistent();
+        }
+
+        foreach (var shown in VisiblePanes)
+        {
+            shown.SavedScrollOffset = View?.GetScrollOffset(shown) ?? 0; // the panes that stay, and the tabs recorded as closed
+        }
+
+        foreach (var tab in closing)
+        {
+            RemoveFromStrip(tab); // its pane leaves its group
+        }
+
+        bool lostEmpty = IsEmptyPane(ActivePane) && !IsBlankPane && _shownGroup?.Layout.Contains(ActivePane) != true;
+        if (selectedCloses || lostEmpty)
+        {
+            await ShowTabAsync(keep, stayedOnScreen: keepOnScreen && IsVisible(keep.ActivePane));
+        }
+        else if (onScreen)
+        {
+            ActivateOnScreen(null);
+        }
+
+        SaveLocations();
+    }
+
     /// <summary>A tab was dragged to <paramref name="newIndex"/> of the strip.</summary>
     public void MoveTab(TabLayoutViewModel tab, int newIndex)
     {

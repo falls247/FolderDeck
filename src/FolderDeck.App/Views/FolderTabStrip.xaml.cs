@@ -1043,6 +1043,9 @@ public partial class FolderTabStrip : UserControl
         var others = new MenuItem { Header = "ほかのタブを閉じる", IsEnabled = vm.Tabs.Count > 1 };
         others.Click += (_, _) => _ = vm.CloseOtherTabsAsync(tab);
         menu.Items.Add(others);
+        var right = new MenuItem { Header = "右側のタブを閉じる", IsEnabled = vm.HasTabsRightOf(tab) };
+        right.Click += (_, _) => _ = vm.CloseTabsRightOfAsync(tab);
+        menu.Items.Add(right);
         if (vm.IsInGroup(tab))
         {
             // As a click on the group's bar (which is narrow).
