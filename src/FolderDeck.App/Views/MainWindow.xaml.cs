@@ -6,6 +6,7 @@ using System.Windows.Interop;
 using System.Windows.Media;
 using System.Windows.Threading;
 using FolderDeck.Core.Infrastructure;
+using FolderDeck.Core.Input;
 using FolderDeck.Core.Layout;
 using FolderDeck.Core.Ordering;
 using FolderDeck.Core.Paths;
@@ -56,6 +57,17 @@ public partial class MainWindow : Window, IMainView, ICardHost
     /// null for one item. Taken when the name is committed, dropped when the box is cancelled.
     /// </summary>
     private IReadOnlyList<string>? _renameBatch;
+
+    /// <summary>
+    /// The slow second click on the selected item's name (Explorer's way into its edit box): the item
+    /// selected alone and the armed rename. Its timer waits the double-click time after that click.
+    /// </summary>
+    private readonly SlowClickRename _slowRename = new();
+
+    private DispatcherTimer? _slowRenameTimer;
+
+    /// <summary>The pane whose selection <see cref="_slowRename"/> follows (the active one).</summary>
+    private PaneViewModel? _selectionWatched;
 
     private readonly System.Text.StringBuilder _typeAhead = new();
 
@@ -134,10 +146,16 @@ public partial class MainWindow : Window, IMainView, ICardHost
                 MarkActivePane();
                 EndAddressEdit(); // the path in the box is the other pane's
                 WatchCrumbs(vm.ActivePane); // the other pane's crumbs replace these
+
+                // Another tab or pane: its kept selection was not picked just now, so the first click there
+                // selects anew (no edit box for a click that only comes back to it).
+                CancelSlowRename(forget: true);
+                WatchSelection(vm.ActivePane);
             }
         };
         BuildPanes();
         WatchCrumbs(vm.ActivePane);
+        WatchSelection(vm.ActivePane);
 
         // A closed tab's kept views go with it, not at the next change of the screen (they hold its cards).
         vm.Tabs.CollectionChanged += (_, e) =>
@@ -199,6 +217,7 @@ public partial class MainWindow : Window, IMainView, ICardHost
         // activation goes to the held preview (F3: its search box takes the keyboard).
         Deactivated += (_, _) =>
         {
+            CancelSlowRename(forget: true); // the click that brings the window back only selects
             if (!_cascade.IsFocusingHeldPreview && !_cascade.IsHeldPreviewWindow(_hook?.DeactivatedTo ?? 0))
             {
                 _cascade.CloseAll();
@@ -213,6 +232,10 @@ public partial class MainWindow : Window, IMainView, ICardHost
         SourceInitialized += (_, _) => WatchWindowMessages();
         Activated += (_, _) =>
         {
+            // What was selected while the window was inactive (a drop or paste from another app, a reload's prune)
+            // is not a first click: the click that brings the window back only selects (before the press, WM_ACTIVATE).
+            _slowRename.Forget();
+
             // Back from the held preview (a click here, or its hand-back): not a return to the app,
             // so nothing is read again; the hold ends.
             if (_cascade.IsHeldPreviewWindow(_hook?.ActivatedFrom ?? 0))
@@ -239,7 +262,11 @@ public partial class MainWindow : Window, IMainView, ICardHost
             _vm.StopAutoRefresh();
             _hook?.Dispose();
         };
-        PreviewMouseWheel += (_, _) => NoteInput();
+        PreviewMouseWheel += (_, _) =>
+        {
+            NoteInput();
+            CancelSlowRename();
+        };
 
         // A pointer on its way to a click counts as input (the list must not move under it). Only a
         // real move: WPF raises a MouseMove of its own when the layout under a still pointer changes.
@@ -618,6 +645,7 @@ public partial class MainWindow : Window, IMainView, ICardHost
     private void OnPreviewKeyDown(object sender, KeyEventArgs e)
     {
         NoteInput();
+        CancelSlowRename(); // a key while the slow second click waits: no edit box under it
         if (e.Key == Key.Tab)
         {
             _staleButton = null; // Tab goes to the controls on purpose: a button it lands on takes Space again
@@ -704,10 +732,10 @@ public partial class MainWindow : Window, IMainView, ICardHost
                 e.Handled = true;
                 _vm.GoUpCommand.Execute(null);
                 break;
-            case Key.L when Keyboard.Modifiers == ModifierKeys.Control && _vm.HasTab:
-            case Key.D when Keyboard.Modifiers == ModifierKeys.Alt && _vm.HasTab:
-            case Key.F4 when Keyboard.Modifiers == ModifierKeys.None && _vm.HasTab:
-                e.Handled = true; // like Explorer: the address bar's path, selected
+            case Key.L when Keyboard.Modifiers == ModifierKeys.Control:
+            case Key.D when Keyboard.Modifiers == ModifierKeys.Alt:
+            case Key.F4 when Keyboard.Modifiers == ModifierKeys.None:
+                e.Handled = true; // like Explorer: the address bar's path, selected (empty with no folder: no tab, an empty pane)
                 BeginAddressEdit();
                 break;
             case Key.F when Keyboard.Modifiers == ModifierKeys.Control && _vm.HasTab:
@@ -855,6 +883,7 @@ public partial class MainWindow : Window, IMainView, ICardHost
     private void OnPreviewMouseDown(object sender, MouseButtonEventArgs e)
     {
         NoteInput();
+        CancelSlowRename(); // any press (a double click, a drag, a menu, another item); before the early returns below
         _typedName.Clear(); // a click ends the typed name, as a key move does
         _vm.HideKeyboardCursor(); // the cursor's frame is for the keys only (a click moves the cursor itself)
         _cascade.WindowPressed(e.OriginalSource as DependencyObject); // a list the keys opened closes on a press outside it
@@ -1132,6 +1161,19 @@ public partial class MainWindow : Window, IMainView, ICardHost
 
                 break;
             case Key.V:
+                if (!_vm.HasTab && !ShellClipboard.HasFiles() && ShellClipboard.HasText())
+                {
+                    // no folder to paste into (no tab, an empty pane, the blank page of ＋): a copied path goes to
+                    // the address bar, for Enter to open (nothing opens or runs on the paste itself)
+                    BeginAddressEdit();
+                    if (IsAddressEditing)
+                    {
+                        AddressEdit.Paste(); // the box's own paste: replaces the selection (all of the box), the caret at its end
+                    }
+
+                    break;
+                }
+
                 if (_vm.PasteFolderOf(null) is { } folder)
                 {
                     _ = _vm.PasteAsync(folder);
@@ -1965,11 +2007,25 @@ public partial class MainWindow : Window, IMainView, ICardHost
     /// A click with Ctrl and / or Shift selects (Ctrl flips the item, Shift takes the range, both add
     /// the range); a plain click clears the selection and opens the item. With the setting
     /// ダブルクリックで開く a plain click selects the item alone and a double click opens it (the
-    /// item stays selected, as in Explorer, and a program runs without 実行形式の確認).
+    /// item stays selected, as in Explorer, and a program runs without 実行形式の確認). Then a plain
+    /// click on the name of the item selected alone, slower than a double click, opens its edit box
+    /// once the double-click time passes without another press (<see cref="SlowClickRename"/>).
     /// </summary>
-    public void ItemClick(CardViewModel vm, FrameworkElement element, ModifierKeys modifiers, bool doubleClick)
+    public void ItemClick(CardViewModel vm, FrameworkElement element, ModifierKeys modifiers, bool doubleClick, ItemPress press)
     {
         _cascade.CloseAll();
+
+        // Decided before the click selects: by the selection as it was when the press came.
+        bool plain = (modifiers & (ModifierKeys.Control | ModifierKeys.Shift)) == 0 && _vm.OpensOnDoubleClick;
+        bool renames = _vm.HasTab && _slowRename.Click(
+            _vm.ActivePane,
+            vm.Path,
+            press,
+            plain,
+            doubleClick,
+            soleSelection: _vm.IsSoleSelection(vm),
+            canRename: MainViewModel.CanRename(vm.ToItemRef()),
+            ItemPointerTracker.DoubleClickTime);
         if (_vm.ClickSelect(vm, modifiers))
         {
             return;
@@ -1984,6 +2040,10 @@ public partial class MainWindow : Window, IMainView, ICardHost
             else
             {
                 _vm.SelectOnly(vm);
+                if (renames)
+                {
+                    RestartSlowRename();
+                }
             }
 
             return;
@@ -1999,18 +2059,94 @@ public partial class MainWindow : Window, IMainView, ICardHost
 
     // ---- the name's edit box (F2, 名前の変更, 新しいフォルダー) -------------------------------------
 
+    /// <summary>The slow second click on a name armed the rename: the edit box waits the double-click time (a press meanwhile is a double click).</summary>
+    private void RestartSlowRename()
+    {
+        if (_slowRenameTimer is null)
+        {
+            _slowRenameTimer = new DispatcherTimer(DispatcherPriority.Input, Dispatcher)
+            {
+                Interval = TimeSpan.FromMilliseconds(ItemPointerTracker.DoubleClickTime),
+            };
+            _slowRenameTimer.Tick += (_, _) => OnSlowRenameDue();
+        }
+
+        _slowRenameTimer.Stop();
+        _slowRenameTimer.Start();
+    }
+
+    /// <summary>
+    /// Drops an armed slow-click rename (a press, a key, the wheel, a scroll); <paramref name="forget"/>:
+    /// also the item selected alone, so the next click selects anew (another pane, the window deactivated).
+    /// Never from NoteInput: a real move of the pointer runs it, and moving does not cancel (as in Explorer).
+    /// </summary>
+    private void CancelSlowRename(bool forget = false)
+    {
+        _slowRenameTimer?.Stop();
+        if (forget)
+        {
+            _slowRename.Forget();
+        }
+        else
+        {
+            _slowRename.Cancel();
+        }
+    }
+
+    /// <summary>Follows the selection of the active pane: an item selected alone by any means (keys, a marquee, Ctrl + click) is the selected item of the slow second click.</summary>
+    private void WatchSelection(PaneViewModel pane)
+    {
+        if (_selectionWatched is { } old)
+        {
+            old.Selection.Changed -= OnWatchedSelectionChanged;
+        }
+
+        _selectionWatched = pane;
+        pane.Selection.Changed += OnWatchedSelectionChanged;
+    }
+
+    private void OnWatchedSelectionChanged()
+    {
+        if (_selectionWatched is { } pane)
+        {
+            var selection = pane.Selection;
+            _slowRename.NoteSelected(pane, selection.Count == 1 ? selection.Snapshot().Keys.First() : null);
+        }
+    }
+
+    /// <summary>
+    /// No press came within the double-click time after the slow second click: the edit box opens,
+    /// if nothing changed meanwhile (the item is still shown and selected alone, nothing else is being
+    /// edited or held). Says nothing when it cannot.
+    /// </summary>
+    private void OnSlowRenameDue()
+    {
+        _slowRenameTimer?.Stop();
+        if (_slowRename.Take() is not { } path
+            || !IsActive || IsNameBusy || IsAddressEditing || IsSearchEditing
+            || IsMenuTakingKeys() || _cascade.IsPreviewHeld || ActiveList.IsMarqueeRunning
+            || Mouse.LeftButton == MouseButtonState.Pressed || Mouse.RightButton == MouseButtonState.Pressed
+            || _vm.ShownCard(path) is not { } card || !_vm.IsSoleSelection(card))
+        {
+            return;
+        }
+
+        BeginRename(card, quiet: true);
+    }
+
     /// <summary>
     /// Opens the edit box over <paramref name="card"/>'s name (scrolled into view first), with
     /// <paramref name="text"/> or its name. Nothing opens for a card that cannot be renamed now
     /// (said on the message line) or that the shown view does not have. With a <paramref name="batch"/>
-    /// of several paths (F2 on a selection) the committed name renames all of them.
+    /// of several paths (F2 on a selection) the committed name renames all of them. <paramref name="quiet"/>:
+    /// nothing is said when the box cannot open (the slow second click on a name).
     /// </summary>
-    private void BeginRename(CardViewModel card, string? text = null, string? typeAhead = null, IReadOnlyList<string>? batch = null)
+    private void BeginRename(CardViewModel card, string? text = null, string? typeAhead = null, IReadOnlyList<string>? batch = null, bool quiet = false)
     {
         // The card shown now for the same item: a card held since a menu opened, or from before a
         // reload, has been replaced by an equal one.
         card = _vm.ShownCard(card.Path) ?? card;
-        if (_rename.IsOpen || !_vm.CanStartRename(card))
+        if (_rename.IsOpen || !_vm.CanStartRename(card, say: !quiet))
         {
             return;
         }
@@ -2818,11 +2954,12 @@ public partial class MainWindow : Window, IMainView, ICardHost
 
     /// <summary>
     /// Opens the address bar's edit box with the shown folder's path, all of it selected: typing
-    /// replaces it, Ctrl+C (or the box's menu) copies it. At a top list the box starts empty.
+    /// replaces it, Ctrl+C (or the box's menu) copies it. At a top list, with no tab or in an empty pane
+    /// the box starts empty (a typed folder opens in a folder tab: MainViewModel.GoToAddressAsync).
     /// </summary>
     private void BeginAddressEdit()
     {
-        if (!_vm.HasTab || _rename.IsOpen || ActiveList.IsMarqueeRunning)
+        if (_rename.IsOpen || ActiveList.IsMarqueeRunning)
         {
             return;
         }
@@ -3633,9 +3770,17 @@ public partial class MainWindow : Window, IMainView, ICardHost
         };
 
         // A list's scrolling only concerns what hangs on its own items.
-        view.CardGrid.Scrolled += (_, _) => _cascade.CloseCardCascade();
+        view.CardGrid.Scrolled += (_, _) =>
+        {
+            _cascade.CloseCardCascade();
+            CancelSlowRename(); // the name moved from under the click
+        };
         view.CardGrid.CardSizeStepRequested += step => _vm.StepCardSize(view.Pane, step); // the pane under the wheel, active or not
-        view.DetailsList.Scrolled += (_, _) => _cascade.CloseCardCascade();
+        view.DetailsList.Scrolled += (_, _) =>
+        {
+            _cascade.CloseCardCascade();
+            CancelSlowRename();
+        };
 
         // The press on a column title made the pane active (PaneView.ActivationRequested): its sort mode changes.
         view.DetailsList.HeaderClicked += column => _vm.SetSortMode(CardSortModes.Next(_vm.ActivePane.SortMode, column));

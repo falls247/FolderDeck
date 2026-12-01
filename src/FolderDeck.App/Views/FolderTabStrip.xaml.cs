@@ -1,5 +1,6 @@
 using System.Collections.Specialized;
 using System.ComponentModel;
+using System.Globalization;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
@@ -52,6 +53,12 @@ public partial class FolderTabStrip : UserControl
     /// <summary>The press was on the bar over a pane group: the drag moves the whole group (<see cref="MoveGroupTowards"/>).</summary>
     private bool _groupDrag;
 
+    /// <summary>The press was on a group's bar: released without a drag, it collapses or expands the group (<see cref="EndPress"/>).</summary>
+    private bool _pressOnBar;
+
+    /// <summary>The press was on a name in a collapsed group's item: released without a drag, it shows that tab (else the group's active one).</summary>
+    private bool _pressOnName;
+
     /// <summary>The picture under the pointer while a drag runs.</summary>
     private DragGhost? _ghost;
 
@@ -92,7 +99,9 @@ public partial class FolderTabStrip : UserControl
             _selectOnRelease = false;
             _shownAtPress = null;
             _groupDrag = false;
+            _pressOnBar = _pressOnName = false;
             UpdateHotGroup(null);
+            QueueFit(); // a drag held the widths
         };
         Tabs.PreviewMouseDown += OnMouseDown;
         Tabs.MouseRightButtonUp += OnRightUp;
@@ -118,12 +127,17 @@ public partial class FolderTabStrip : UserControl
                 e.Handled = true;
             }
         };
-        Scroller.ScrollChanged += (_, _) =>
+        Scroller.ScrollChanged += (_, e) =>
         {
             _pendingOffset = null;
             UpdateArrows();
             TabsShifted?.Invoke(); // scrolled, or a title got wider or narrower: the tabs moved under the pointer
+            if (e.ExtentWidthChange != 0 || e.ViewportWidthChange != 0)
+            {
+                QueueFit(); // a tab got wider or narrower (a new tab is laid out, a group collapsed, …)
+            }
         };
+        SizeChanged += (_, _) => QueueFit();
         LeftArrow.Click += (_, _) => Step(-1);
         RightArrow.Click += (_, _) => Step(1);
         Loaded += (_, _) => AttachWheelHook();
@@ -170,7 +184,7 @@ public partial class FolderTabStrip : UserControl
         {
             foreach (var tab in _vm.Tabs)
             {
-                if (EdgesOf(tab) is { } edges && edges.Right > offset + view + 0.5)
+                if (!tab.IsCollapsedHidden && EdgesOf(tab) is { } edges && edges.Right > offset + view + 0.5) // a collapsed group's other tabs have no width
                 {
                     ScrollTo(edges.Right - view);
                     return;
@@ -183,7 +197,7 @@ public partial class FolderTabStrip : UserControl
         {
             for (int i = _vm.Tabs.Count - 1; i >= 0; i--)
             {
-                if (EdgesOf(_vm.Tabs[i]) is { } edges && edges.Left < offset - 0.5)
+                if (!_vm.Tabs[i].IsCollapsedHidden && EdgesOf(_vm.Tabs[i]) is { } edges && edges.Left < offset - 0.5)
                 {
                     ScrollTo(edges.Left);
                     return;
@@ -287,10 +301,19 @@ public partial class FolderTabStrip : UserControl
             _vm.PropertyChanged += OnVmPropertyChanged;
             _vm.Tabs.CollectionChanged += OnTabsChanged;
         }
+
+        WatchTabs();
+        QueueFit();
     }
 
     private void OnVmPropertyChanged(object? sender, PropertyChangedEventArgs e)
     {
+        if (e.PropertyName is nameof(MainViewModel.AutoShortenTabs) or nameof(MainViewModel.ShortTabChars)
+            or nameof(MainViewModel.SelectedTab) or nameof(MainViewModel.IsBlankPane))
+        {
+            QueueFit();
+        }
+
         if (e.PropertyName == nameof(MainViewModel.SelectedTab))
         {
             RevealSelected();
@@ -304,22 +327,193 @@ public partial class FolderTabStrip : UserControl
 
     private void OnTabsChanged(object? sender, NotifyCollectionChangedEventArgs e)
     {
+        WatchTabs();
+        QueueFit();
         RevealSelected();
         TabsShifted?.Invoke(); // a tab was added, closed or moved
     }
 
-    /// <summary>Scrolls the strip so the shown tab is in view (after layout: a new tab has no element yet).</summary>
+    /// <summary>
+    /// Scrolls the strip so the shown tab is in view (after layout: a new tab has no element yet). A tab of a
+    /// collapsed group is not on the strip: its group's item is brought into view instead.
+    /// </summary>
     private void RevealSelected()
     {
         Dispatcher.BeginInvoke(DispatcherPriority.Loaded, () =>
         {
-            if (_vm?.SelectedTab is { IsPlaceholder: false } tab && !_moving
+            if (_vm?.SelectedTab is { IsPlaceholder: false } selected && !_moving
+                && (selected.IsCollapsedHidden ? _vm.Tabs.FirstOrDefault(t => t.IsCollapsedHead && t.CollapsedMembers.Contains(selected)) ?? selected : selected) is var tab
                 && Tabs.ItemContainerGenerator.ContainerFromItem(tab) is FrameworkElement container)
             {
                 container.BringIntoView();
             }
         });
     }
+
+    // ---- 自動タブ短縮: tabs that do not fit the strip are shortened (AppSettings.AutoShortenTabs) ----
+
+    /// <summary>The numbers of the tab template (FolderTabStrip.xaml): keep them in step with it (TabContent's margin, Glyph and its margin, TitleText's margin, CloseButton, Tab's MinWidth / MaxWidth).</summary>
+    private const double TabPadding = 10 + 4, GlyphGap = 7, TitleGap = 4, CloseWidth = 22, TabMinWidth = 76, TabMaxWidth = 200;
+
+    /// <summary>The tab template's text (TitleText: 13 DIP; the shown tab's is SemiBold).</summary>
+    private const double TitleFontSize = 13;
+
+    /// <summary>Fewer tabs are shortened only once the room is this much more than they need (no back and forth while the window is resized).</summary>
+    private const double AutoShortenHysteresis = 24;
+
+    private bool _fitQueued;
+
+    /// <summary>The tabs whose title and marks <see cref="OnTabPropertyChanged"/> follows (<see cref="WatchTabs"/>).</summary>
+    private readonly HashSet<TabLayoutViewModel> _watched = [];
+
+    /// <summary>
+    /// Judges 自動タブ短縮 again once the layout is done. Asked for by whatever changes the tabs' widths or the
+    /// room (a tab added, closed, renamed, shown, collapsed; the strip resized; the setting) — not on
+    /// LayoutUpdated, which comes for every layout of the whole window. Several asks make one judgement.
+    /// </summary>
+    private void QueueFit()
+    {
+        if (_fitQueued)
+        {
+            return;
+        }
+
+        _fitQueued = true;
+        Dispatcher.BeginInvoke(DispatcherPriority.Loaded, () =>
+        {
+            _fitQueued = false;
+            ApplyAutoShorten();
+        });
+    }
+
+    /// <summary>Follows the tabs on the strip: the ones added are watched, the ones gone no longer.</summary>
+    private void WatchTabs()
+    {
+        var tabs = _vm?.Tabs.ToHashSet() ?? [];
+        foreach (var tab in _watched.Where(t => !tabs.Contains(t)).ToList())
+        {
+            tab.PropertyChanged -= OnTabPropertyChanged;
+            _watched.Remove(tab);
+        }
+
+        foreach (var tab in tabs)
+        {
+            if (_watched.Add(tab))
+            {
+                tab.PropertyChanged += OnTabPropertyChanged;
+            }
+        }
+    }
+
+    /// <summary>
+    /// What changes a tab's width as 自動タブ短縮 counts it: its name (an auto-shortened tab whose name changes
+    /// may keep its width, so the strip's extent does not tell), and what makes it a tab that is not shortened.
+    /// </summary>
+    private void OnTabPropertyChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        if (e.PropertyName is nameof(TabLayoutViewModel.Title) or nameof(TabLayoutViewModel.IsSelected)
+            or nameof(TabLayoutViewModel.IsOnScreen) or nameof(TabLayoutViewModel.IsShortened)
+            or nameof(TabLayoutViewModel.IsCollapsedHead) or nameof(TabLayoutViewModel.IsCollapsedHidden)
+            or nameof(TabLayoutViewModel.IsGroupStart) or nameof(TabLayoutViewModel.IsGroupEnd))
+        {
+            QueueFit();
+        }
+    }
+
+    /// <summary>
+    /// 自動タブ短縮: while the tabs do not fit, the tabs that are not on screen (not the shown one, nor the other
+    /// tabs of the group on screen: switching panes in it must not move the strip), not shortened by hand and
+    /// not in a collapsed group are shortened, the one that saves the most first, until the rest fits
+    /// (<see cref="TabAutoShorten.Pick"/>). Neither the room nor the widths it counts depend on what is
+    /// shortened now, so the answer does not flip back and forth; it waits while a drag runs (its end asks
+    /// again). Off: no tab stays auto-shortened. Not saved.
+    /// </summary>
+    private void ApplyAutoShorten()
+    {
+        if (_vm is null || _moving || (_pressed is not null && Mouse.LeftButton == MouseButtonState.Pressed))
+        {
+            return; // a drag, or a press that may become one, keeps the widths (its end asks again)
+        }
+
+        var tabs = _vm.Tabs;
+        if (!_vm.AutoShortenTabs)
+        {
+            foreach (var tab in tabs)
+            {
+                tab.IsAutoShortened = false;
+            }
+
+            return;
+        }
+
+        if (!IsLoaded || ActualWidth <= 0)
+        {
+            return; // laid out later: SizeChanged asks again
+        }
+
+        // The strip fills what the window leaves it; ◀ / ▶ are left out (they show only while the tabs do not fit).
+        double room = ActualWidth
+            - (BlankTab.IsVisible ? BlankTab.ActualWidth + BlankTab.Margin.Left + BlankTab.Margin.Right : 0)
+            - (AddPaneButton.ActualWidth + AddPaneButton.Margin.Left + AddPaneButton.Margin.Right);
+        double pixelsPerDip = System.Windows.Media.VisualTreeHelper.GetDpi(this).PixelsPerDip;
+        double glyph = TextWidth("\uE8B7", (System.Windows.Media.FontFamily)FindResource("Font.Icons"), FontWeights.Normal, pixelsPerDip); // Glyph (a folder)
+        var fits = tabs.Select(tab => FitOf(tab, glyph, pixelsPerDip)).ToList();
+        int before = tabs.Where((tab, i) => tab.IsAutoShortened && fits[i].CanShorten).Count();
+        var picked = TabAutoShorten.Pick(fits, room, before, AutoShortenHysteresis);
+        bool changed = false;
+        for (int i = 0; i < tabs.Count; i++)
+        {
+            changed |= tabs[i].IsAutoShortened != picked[i];
+            tabs[i].IsAutoShortened = picked[i];
+        }
+
+        if (changed)
+        {
+            RevealSelected(); // after the new widths are laid out: the shown tab stays in view
+        }
+    }
+
+    /// <summary>
+    /// A tab's width for <see cref="ApplyAutoShorten"/>, margins included. A tab that may be shortened: its whole
+    /// and its shortened name measured with the template's numbers (not its element's width, which is the one of
+    /// its state now). A collapsed group's item and a tab shortened by hand: their element's width (auto does not
+    /// change them). The shown tab and the others on screen: their whole width (they are never auto-shortened).
+    /// </summary>
+    private TabFit FitOf(TabLayoutViewModel tab, double glyph, double pixelsPerDip)
+    {
+        if (tab.IsCollapsedHidden)
+        {
+            return new TabFit(0, 0, false); // no width: its group's item stands for it
+        }
+
+        if (tab.IsCollapsedHead || tab.IsShortened)
+        {
+            double now = EdgesOf(tab) is { } edges ? edges.Right - edges.Left : 0;
+            return new TabFit(now, now, false);
+        }
+
+        double margin = (tab.IsGroupStart ? 4 : 0) + (tab.IsGroupEnd ? 5 : 1);
+        var weight = tab.IsSelected ? FontWeights.SemiBold : FontWeights.Normal;
+        double full = Math.Clamp(TabPadding + glyph + GlyphGap + TextWidth(tab.Title, FontFamily, weight, pixelsPerDip) + TitleGap + CloseWidth,
+            TabMinWidth, TabMaxWidth) + margin;
+        bool fixedWidth = tab.IsSelected || tab.IsOnScreen;
+        if (fixedWidth)
+        {
+            return new TabFit(full, full, false);
+        }
+
+        // Shortened and not shown: no ×; short_tab_chars 0: the icon only (the glyph's gap is the title's).
+        double shortened = Math.Min(TabMaxWidth, TabPadding + glyph
+            + (TabLayoutViewModel.ShortLength > 0 ? GlyphGap + TextWidth(tab.ShortTitle, FontFamily, weight, pixelsPerDip) + TitleGap : TitleGap)) + margin;
+        return new TabFit(full, Math.Min(full, shortened), true);
+    }
+
+    private static double TextWidth(string text, System.Windows.Media.FontFamily family, FontWeight weight, double pixelsPerDip) =>
+        string.IsNullOrEmpty(text)
+            ? 0
+            : Math.Ceiling(new System.Windows.Media.FormattedText(text, CultureInfo.CurrentUICulture, FlowDirection.LeftToRight,
+                new System.Windows.Media.Typeface(family, FontStyles.Normal, weight, FontStretches.Normal), TitleFontSize,
+                System.Windows.Media.Brushes.Black, pixelsPerDip).WidthIncludingTrailingWhitespace);
 
     // ---- hover: a tab that is not shown is a cascade anchor (MainWindow) ----
 
@@ -345,6 +539,7 @@ public partial class FolderTabStrip : UserControl
         if (_pressed is not null && !_moving && e.LeftButton == MouseButtonState.Released)
         {
             _pressed = null; // released outside the strip: no button up / lost capture reached Tabs
+            QueueFit(); // the press held the auto-shortening's answer
         }
 
         if (_quietAt is { } at)
@@ -408,7 +603,12 @@ public partial class FolderTabStrip : UserControl
         _moving = false;
         _overPanes = false;
         Interacted?.Invoke();
-        _groupDrag = tab.IsGrouped && OnGroupHandle(e.OriginalSource);
+        bool onBar = tab.IsGrouped && OnGroupHandle(e.OriginalSource);
+        bool inCollapsed = InCollapsedItem(tab, e.OriginalSource);
+        _pressOnBar = onBar;
+        _pressOnName = inCollapsed && IsIn(e.OriginalSource, "Segment");
+        // A collapsed group is one item: pressed anywhere, it drags the whole group (a click picks a tab on release).
+        _groupDrag = onBar || inCollapsed;
         _shownAtPress = null;
         bool offScreen = !tab.IsOnScreen && !ReferenceEquals(tab, _vm.SelectedTab);
         if (_groupDrag)
@@ -521,6 +721,39 @@ public partial class FolderTabStrip : UserControl
 
         return false;
     }
+
+    /// <summary>
+    /// The element pressed is (in) the element named <paramref name="name"/> of a tab's template, its inner
+    /// templates too (the collapsed item's names: <see cref="OnGroupHandle"/> stops at the first ContentPresenter,
+    /// so it cannot be used there); the walk ends at the tab's root.
+    /// </summary>
+    private static bool IsIn(object? source, string name)
+    {
+        for (var node = source as DependencyObject; node is not null; node = System.Windows.Media.VisualTreeHelper.GetParent(node))
+        {
+            if (node is FrameworkElement element)
+            {
+                if (element.Name == name)
+                {
+                    return true;
+                }
+
+                if (element.Name == "Tab")
+                {
+                    return false;
+                }
+            }
+        }
+
+        return false;
+    }
+
+    /// <summary>
+    /// The press is on a collapsed group's item: <paramref name="tab"/> (from <see cref="TabAt"/>) is the item's
+    /// tab, or the tab of the name pressed (another tab of the group, not on the strip itself).
+    /// </summary>
+    private static bool InCollapsedItem(TabLayoutViewModel tab, object? source) =>
+        tab.IsCollapsedHead || tab.IsCollapsedHidden || IsIn(source, "CollapsedPanel");
 
     /// <summary>The see-through picture of the dragged tab (or of the whole group for a drag by its bar).</summary>
     private void StartGhost(TabLayoutViewModel tab)
@@ -661,7 +894,10 @@ public partial class FolderTabStrip : UserControl
         bool moving = _moving;
         bool select = _selectOnRelease;
         bool group = _groupDrag;
+        bool onBar = _pressOnBar;
+        bool onName = _pressOnName;
         var tab = _pressed;
+        _pressOnBar = _pressOnName = false;
         _moving = false; // before the capture goes: LostMouseCapture must not end the drag a second time
         _pressed = null;
         _selectOnRelease = false;
@@ -669,6 +905,7 @@ public partial class FolderTabStrip : UserControl
         EndDragVisuals();
         _groupDrag = false;
         UpdateHotGroup(null); // the next move marks the bar under the pointer again
+        QueueFit(); // a drag held the widths; a click may have shown another tab or collapsed a group
         if (tab is null || _vm is null)
         {
             return;
@@ -684,9 +921,23 @@ public partial class FolderTabStrip : UserControl
 
         if (!moving)
         {
-            if (select)
+            if (group && onBar)
             {
-                _vm.SelectTabCommand.Execute(tab);
+                // A click on a group's bar collapses or expands it (the tab is not picked, the screen stays).
+                _vm.ToggleGroupCollapsed(tab);
+                RevealSelected();
+            }
+            else if (select)
+            {
+                // On a collapsed group's item: a name shows its tab, the rest of the item the group (its active pane stays).
+                if (group && !onName && InCollapsedItem(tab, null))
+                {
+                    _ = _vm.ShowCollapsedGroupAsync(tab);
+                }
+                else
+                {
+                    _vm.SelectTabCommand.Execute(tab);
+                }
             }
 
             return;
@@ -722,13 +973,21 @@ public partial class FolderTabStrip : UserControl
         RevealSelected();
     }
 
-    /// <summary>Middle click closes the tab under the pointer.</summary>
+    /// <summary>
+    /// Middle click closes the tab under the pointer. Not on a collapsed group's item (TabAt gives the name's
+    /// tab there: which tab would close is unclear; the menu closes the group).
+    /// </summary>
     private void OnMouseDown(object sender, MouseButtonEventArgs e)
     {
         _quietAt = e.GetPosition(this);
         if (e.ChangedButton == MouseButton.Middle && TabAt(e.OriginalSource) is { } tab && _vm is not null)
         {
             e.Handled = true;
+            if (InCollapsedItem(tab, e.OriginalSource))
+            {
+                return;
+            }
+
             Interacted?.Invoke();
             _vm.CloseTabCommand.Execute(tab);
         }
@@ -750,6 +1009,11 @@ public partial class FolderTabStrip : UserControl
         var duplicate = new MenuItem { Header = "タブを複製", IsEnabled = MainViewModel.CanDuplicate(tab) };
         duplicate.Click += (_, _) => _ = vm.DuplicateTabAsync(tab);
         menu.Items.Add(duplicate);
+
+        // 短縮表示: the name cut to 短縮タブに表示する文字数 (the tooltip keeps the full path).
+        var shorten = new MenuItem { Header = tab.IsShortened ? "短縮表示を解除" : "タブを短縮表示" };
+        shorten.Click += (_, _) => vm.ToggleTabShortened(tab);
+        menu.Items.Add(shorten);
 
         // Panes: any tab splits (it is shown first; the new pane is empty); a tab goes into the active
         // pane of the group (the one on screen, else the one shown last); a tab of the group on screen
@@ -781,6 +1045,14 @@ public partial class FolderTabStrip : UserControl
         menu.Items.Add(others);
         if (vm.IsInGroup(tab))
         {
+            // As a click on the group's bar (which is narrow).
+            var collapse = new MenuItem { Header = vm.IsGroupCollapsed(tab) ? "グループを展開" : "グループを折りたたむ" };
+            collapse.Click += (_, _) =>
+            {
+                vm.ToggleGroupCollapsed(tab);
+                RevealSelected();
+            };
+            menu.Items.Add(collapse);
             var closeGroup = new MenuItem { Header = "現在のグループを閉じる" };
             closeGroup.Click += (_, _) => _ = vm.CloseGroupOfAsync(tab);
             menu.Items.Add(closeGroup);

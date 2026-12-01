@@ -5,6 +5,7 @@ using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Media.Animation;
 using System.Windows.Media.Effects;
+using FolderDeck.Core.Input;
 using FolderDeck.Shell;
 using FolderDeck.ViewModels;
 
@@ -40,9 +41,11 @@ public interface ICardHost
     /// The item was clicked (decided on the release), with <paramref name="modifiers"/> held.
     /// <paramref name="doubleClick"/>: the second click of a double click on the same item, only
     /// reported while <see cref="OpensOnDoubleClick"/> (otherwise the second press of a double click
-    /// is no click at all, so the item does not open twice).
+    /// is no click at all, so the item does not open twice). <paramref name="press"/>: whether the
+    /// press was on the item's name, its click count and time and that of the press before it on the
+    /// same element (a slow second click on the name renames the selected item: <see cref="SlowClickRename"/>).
     /// </summary>
-    void ItemClick(CardViewModel vm, FrameworkElement element, ModifierKeys modifiers, bool doubleClick);
+    void ItemClick(CardViewModel vm, FrameworkElement element, ModifierKeys modifiers, bool doubleClick, ItemPress press);
 
     /// <summary>Items open on a double click (setting ダブルクリックで開く); read at every press.</summary>
     bool OpensOnDoubleClick { get; }
@@ -110,7 +113,7 @@ public partial class CardView : UserControl
     {
         InitializeComponent();
         _hoverShadow.Freeze();
-        _pointer = new ItemPointerTracker(this, () => _vm, IsOnOverlay);
+        _pointer = new ItemPointerTracker(this, () => _vm, IsOnOverlay, IsOnName);
 
         // The hint (クリックで開く / ダブルクリックで開く) follows the setting as it is when the tip opens.
         ToolTipOpening += (_, _) =>
@@ -215,6 +218,9 @@ public partial class CardView : UserControl
     /// <summary>A press on the rows of the overlay belongs to their list.</summary>
     private bool IsOnOverlay(DependencyObject? source) =>
         CurrentOverlay is not null && FindAncestor<OverlayView>(source) is not null;
+
+    /// <summary>A press on the name (the footer's two lines): a slow second click there renames the selected item.</summary>
+    private bool IsOnName(DependencyObject? source) => RenameEditor.IsWithin(source, NameText);
 
     /// <summary>
     /// The card's width and the height of its thumbnail row come from the grid's metrics through

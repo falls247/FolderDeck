@@ -39,7 +39,7 @@ public partial class DetailsRowView : UserControl
     {
         InitializeComponent();
         BuildColumns();
-        _pointer = new ItemPointerTracker(this, () => _vm);
+        _pointer = new ItemPointerTracker(this, () => _vm, onName: IsOnName);
 
         // The hint (クリックで開く / ダブルクリックで開く) follows the setting as it is when the tip opens.
         ToolTipOpening += (_, _) =>
@@ -97,7 +97,7 @@ public partial class DetailsRowView : UserControl
             RowGrid.ColumnDefinitions.Insert(FirstMovableColumn + p, definition);
         }
 
-        var cells = new Dictionary<string, TextBlock>(StringComparer.Ordinal)
+        var cells = new Dictionary<string, FrameworkElement>(StringComparer.Ordinal)
         {
             [DetailsColumns.Modified] = ModifiedCell,
             [DetailsColumns.Type] = TypeCell,
@@ -106,6 +106,12 @@ public partial class DetailsRowView : UserControl
         var cellStyle = (Style)Resources["Cell"];
         foreach (var column in DetailsPropertyColumns.All)
         {
+            if (column.IsSyncMark)
+            {
+                cells[column.Id] = BuildSyncMarkCell(column, listView);
+                continue;
+            }
+
             var shown = new DataTrigger { Binding = new Binding($"Metrics.Slots[{column.Id}].IsShown") { RelativeSource = listView }, Value = true };
             shown.Setters.Add(new Setter(VisibilityProperty, Visibility.Visible));
             shown.Setters.Add(new Setter(TextBlock.TextProperty, new Binding($"Props[{column.Id}]")));
@@ -125,6 +131,33 @@ public partial class DetailsRowView : UserControl
                 FallbackValue = FirstMovableColumn + p, // the default order until the row is in a list
             });
         }
+    }
+
+    /// <summary>
+    /// The 状態 column's cell: the item's cloud sync mark (<see cref="CardViewModel.SyncMark"/>, the overlay's mark
+    /// without its empty margin) at the size of the row's icon, bound only while the column is shown.
+    /// </summary>
+    private Image BuildSyncMarkCell(DetailsPropertyColumn column, RelativeSource listView)
+    {
+        var shown = new DataTrigger { Binding = new Binding($"Metrics.Slots[{column.Id}].IsShown") { RelativeSource = listView }, Value = true };
+        shown.Setters.Add(new Setter(VisibilityProperty, Visibility.Visible));
+        shown.Setters.Add(new Setter(Image.SourceProperty, new Binding(nameof(CardViewModel.SyncMark))));
+        var style = new Style(typeof(Image));
+        style.Setters.Add(new Setter(VisibilityProperty, Visibility.Collapsed));
+        style.Triggers.Add(shown);
+        var cell = new Image
+        {
+            Style = style,
+            Width = 16,
+            Height = 16,
+            Margin = new Thickness(8, 0, 0, 0),
+            HorizontalAlignment = HorizontalAlignment.Left,
+            VerticalAlignment = VerticalAlignment.Center,
+            IsHitTestVisible = false,
+        };
+        System.Windows.Media.RenderOptions.SetBitmapScalingMode(cell, System.Windows.Media.BitmapScalingMode.HighQuality);
+        RowGrid.Children.Add(cell);
+        return cell;
     }
 
     protected override void OnMouseLeave(MouseEventArgs e)
@@ -166,6 +199,9 @@ public partial class DetailsRowView : UserControl
     /// the hover events; only the anchor's count.
     /// </summary>
     public FrameworkElement CascadeAnchor => CardView.Host?.CascadeOnNameColumn == true ? NameColumn : NameCell;
+
+    /// <summary>A press on the name's text (not its icon, the 📌 or the other columns): a slow second click there renames the selected item.</summary>
+    private bool IsOnName(DependencyObject? source) => RenameEditor.IsWithin(source, NameText);
 
     private void OnNameEnter(object sender, MouseEventArgs e)
     {
@@ -244,6 +280,8 @@ public partial class DetailsRowView : UserControl
         }
 
         (e.OldValue as CardViewModel)?.CancelPropertyReads(); // a recycled row: the old item's reads are not wanted
+        (e.OldValue as CardViewModel)?.HideOverlay();
+        (e.NewValue as CardViewModel)?.ShowOverlay();
 
         _pointer.ItemChanged();
         _vm = e.NewValue as CardViewModel;

@@ -65,6 +65,13 @@ public sealed class OpenTabSetting
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     public int? CardSize { get; set; }
 
+    /// <summary>
+    /// 短縮表示 (the tab's menu): the strip shows the first <see cref="AppSettings.ShortTabChars"/> characters of
+    /// its name. Written only when true; missing in older files (not shortened). Not kept in registered_panes.json.
+    /// </summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public bool? Shortened { get; set; }
+
     /// <summary>A copy of every member (what <see cref="AppSettings.Clone"/> and <see cref="PaneNodeSetting.Clone"/> hand out).</summary>
     public OpenTabSetting Clone() => new()
     {
@@ -75,6 +82,7 @@ public sealed class OpenTabSetting
         CardShape = CardShape,
         SortMode = SortMode,
         CardSize = CardSize,
+        Shortened = Shortened,
     };
 }
 
@@ -147,11 +155,19 @@ public sealed class PaneGroupSetting
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public string? RegisteredPane { get; set; }
 
+    /// <summary>
+    /// The group is collapsed on the tab strip (one item: the folder icon and its tabs' shortened names; a
+    /// click on its bar). Written only when true; missing in older files (expanded).
+    /// </summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public bool? Collapsed { get; set; }
+
     public PaneGroupSetting Clone() => new()
     {
         Layout = Layout?.Clone(),
         Active = Active,
         RegisteredPane = RegisteredPane,
+        Collapsed = Collapsed,
     };
 }
 
@@ -196,6 +212,11 @@ public sealed class AppSettings
     public const int CascadeNameLinesMin = 1;
     public const int CascadeNameLinesMax = 15;
     public const int CascadeNameLinesDefault = 1;
+
+    /// <summary>Range of <see cref="ShortTabChars"/> (短縮タブに表示する文字数): 0 shows the icon only.</summary>
+    public const int ShortTabCharsMin = 0;
+    public const int ShortTabCharsMax = 30;
+    public const int ShortTabCharsDefault = 4;
 
     public const int ThumbCacheMbDefault = 512;
     public const int ThumbCacheMbMax = 8192;
@@ -516,6 +537,18 @@ public sealed class AppSettings
     public bool AllowDuplicateTabs { get; set; }
 
     /// <summary>
+    /// 短縮タブに表示する文字数: how many characters a shortened tab (its menu's 「タブを短縮表示」, 自動タブ短縮)
+    /// and each tab of a collapsed pane group show; 0 the icon only.
+    /// </summary>
+    public int ShortTabChars { get; set; } = ShortTabCharsDefault;
+
+    /// <summary>
+    /// 自動タブ短縮: while the tabs do not fit the strip, tabs other than the shown ones are shortened (the
+    /// longest first) until they fit; pane groups are never collapsed by it. Off by default.
+    /// </summary>
+    public bool AutoShortenTabs { get; set; }
+
+    /// <summary>
     /// 登録ペインの内容を自動記録する: a pane group opened from a registered pane writes its layout back to
     /// it whenever it changes (現在のペインを上書きする is then not needed). Off by default.
     /// </summary>
@@ -549,11 +582,20 @@ public sealed class AppSettings
     /// </summary>
     public bool ShowCardPreviews { get; set; } = true;
 
+    /// <summary>
+    /// クラウドの同期状態を表示する: cards and details rows show the shell icon overlay of their item as
+    /// Explorer does (the sync marks of OneDrive, Google Drive…) (on, the default), or none (off: the
+    /// overlay handlers are not asked).
+    /// </summary>
+    public bool ShowSyncOverlays { get; set; } = true;
+
     public static int ClampCardSize(int value) => Snap(value, CardSizeMin, CardSizeMax, CardSizeStep);
 
     public static int ClampTextScale(int value) => Snap(value, TextScaleMin, TextScaleMax, TextScaleStep);
 
     public static int ClampCascadeNameLines(int value) => Math.Clamp(value, CascadeNameLinesMin, CascadeNameLinesMax);
+
+    public static int ClampShortTabChars(int value) => Math.Clamp(value, ShortTabCharsMin, ShortTabCharsMax);
 
     /// <summary>Pulls <paramref name="value"/> into min…max, onto the nearest step from min.</summary>
     private static int Snap(int value, int min, int max, int step)
@@ -794,6 +836,7 @@ public sealed class AppSettings
                 Layout = layout,
                 Active = group.Active >= 0 && group.Active < leaves ? group.Active : 0,
                 RegisteredPane = string.IsNullOrWhiteSpace(group.RegisteredPane) ? null : group.RegisteredPane,
+                Collapsed = group.Collapsed == true ? true : null, // rebuilt here: a member left out is lost on every load
             });
         }
     }
@@ -856,6 +899,7 @@ public sealed class AppSettings
         Theme = AppThemes.ToSetting(AppThemes.FromSetting(Theme));
         TextScale = ClampTextScale(TextScale);
         CascadeNameLines = ClampCascadeNameLines(CascadeNameLines);
+        ShortTabChars = ClampShortTabChars(ShortTabChars);
         PreviewSize = PreviewSizes.ToSetting(PreviewSizes.FromSetting(PreviewSize));
         ItemMenu = ItemMenuStyles.ToSetting(ItemMenuStyles.FromSetting(ItemMenu));
         MessagePosition = MessagePlacements.ToSetting(MessagePlacements.FromSetting(MessagePosition));
@@ -880,6 +924,7 @@ public sealed class AppSettings
             tab.CardShape = CardShapes.ToSetting(CardShapes.FromSetting(string.IsNullOrWhiteSpace(tab.CardShape) ? CardShape : tab.CardShape));
             tab.SortMode = CardSortModes.ToSetting(tab.SortMode is null ? SortModeOf(tab.Kind!) : CardSortModes.FromSetting(tab.SortMode));
             tab.CardSize = ClampCardSize(tab.CardSize ?? CardSize);
+            tab.Shortened = tab.Shortened == true ? true : null; // false is not written
         }
 
         LastSortMode ??= SelectedTab >= 0 && SelectedTab < OpenTabs.Count ? OpenTabs[SelectedTab].SortMode : SortModes![TabFolder];

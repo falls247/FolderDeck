@@ -153,6 +153,29 @@ public sealed partial class MainViewModel : ObservableObject
     private bool _showCardPreviews = true;
 
     /// <summary>
+    /// 短縮タブに表示する文字数 (<see cref="AppSettings.ShortTabChars"/>), also <see cref="TabLayoutViewModel.ShortLength"/>:
+    /// shortened tabs and collapsed pane groups on the strip. Read at startup and after the settings' OK.
+    /// </summary>
+    [ObservableProperty]
+    private int _shortTabChars = AppSettings.ShortTabCharsDefault;
+
+    partial void OnShortTabCharsChanged(int value)
+    {
+        TabLayoutViewModel.ShortLength = value;
+        foreach (var tab in Tabs)
+        {
+            tab.RefreshShortTitle(); // a closed fixed tab reads it again when it is bound next
+        }
+    }
+
+    /// <summary>
+    /// 自動タブ短縮 (<see cref="AppSettings.AutoShortenTabs"/>): while the tabs do not fit, the tab strip shortens
+    /// tabs that are not on screen (<c>FolderTabStrip.ApplyAutoShorten</c>). Read at startup and after the settings' OK.
+    /// </summary>
+    [ObservableProperty]
+    private bool _autoShortenTabs;
+
+    /// <summary>
     /// How the shown tab shows its items (toolbar, right of the sort button): cards of one of two
     /// shapes, or the details list. Mirrors <see cref="PaneViewModel.CardShape"/> of <see cref="ActivePane"/>
     /// (<see cref="OnSelectedTabChanged"/>); kept while no tab is open: what a new tab starts with.
@@ -347,7 +370,7 @@ public sealed partial class MainViewModel : ObservableObject
 
         if (newValue.IsPlaceholder)
         {
-            return; // no tab: the toolbar is hidden; the last tab's view stays, new tabs start with it
+            return; // no tab: the toolbar shows no tab's view (its address bar takes a path); the last tab's view stays, new tabs start with it
         }
 
         // Runs before SelectedTab (and ActivePane) is announced (generated setter), so the toolbar shows
@@ -429,6 +452,10 @@ public sealed partial class MainViewModel : ObservableObject
         CropCardThumbnails = settings.CropCardThumbnails;
         ShowCardPreviews = settings.ShowCardPreviews;
         CardViewModel.OpensOnDoubleClick = settings.OpenOnDoubleClick;
+        CardViewModel.ShowsSyncOverlay = settings.ShowSyncOverlays;
+        TabLayoutViewModel.ShortLength = settings.ShortTabChars; // before the tabs come back (also when it is the default)
+        ShortTabChars = settings.ShortTabChars;
+        AutoShortenTabs = settings.AutoShortenTabs;
         SyncCardShape(CardShapes.FromSetting(settings.CardShape)); // the selected tab's follows below
         _lastSortMode = CardSortModes.FromSetting(settings.LastSortMode);
         SidebarWidth = settings.SidebarWidth;
@@ -474,6 +501,7 @@ public sealed partial class MainViewModel : ObservableObject
             }
 
             RestoreViewState(tab, entry);
+            fixedTab.IsShortened = entry.Shortened == true;
             AddToStrip(fixedTab);
             restoredOf[i] = tab;
         }
@@ -505,10 +533,14 @@ public sealed partial class MainViewModel : ObservableObject
         var tab = AddFolderTab(location);
         tab.ActivePane.SetIdentity(location, entry.FileId);
         RestoreViewState(tab.ActivePane, entry);
+        tab.IsShortened = entry.Shortened == true;
         return tab;
     }
 
-    /// <summary>A tab's open_tabs entry (its pane's location, identity, view and sort mode).</summary>
+    /// <summary>
+    /// A tab's open_tabs entry (its pane's location, identity, view and sort mode). Also a registered pane's
+    /// leaf (SavedLayout): what is only the strip's (shortened) is added by <see cref="SaveState"/>, not here.
+    /// </summary>
     private static OpenTabSetting TabSetting(TabLayoutViewModel tab)
     {
         var pane = tab.ActivePane;
@@ -533,7 +565,12 @@ public sealed partial class MainViewModel : ObservableObject
             IsBlankPane ? BlankBackTab ?? SelectedTab
             : _shownGroup is { } shownGroup && IsEmptyPane(ActivePane) ? TabsOf(shownGroup).FirstOrDefault() ?? SelectedTab
             : SelectedTab); // -1: no tab is open
-        var openTabs = Tabs.Select(TabSetting).ToList();
+        var openTabs = Tabs.Select(t =>
+        {
+            var entry = TabSetting(t);
+            entry.Shortened = t.IsShortened ? true : null; // the strip's only: not in registered_panes.json
+            return entry;
+        }).ToList();
         var (paneGroups, shownGroupIndex) = GroupSettings(Tabs.Select(t => t.ActivePane).ToList());
         RecordRegisteredPanes();
         string lastShape = CardShapes.ToSetting(HasTab ? ActivePane.CardShape : CardShape);
@@ -975,6 +1012,8 @@ public sealed partial class MainViewModel : ObservableObject
         Tabs.Remove(tab);
         tab.IsOpen = false;
         tab.PaneSlot = -1;
+        tab.IsShortened = false; // a fixed tab opened again starts as a new one (as ResetToTop below)
+        tab.IsAutoShortened = false;
         if (pane.IsFolderTab)
         {
             pane.PropertyChanged -= OnTabPropertyChanged;
@@ -984,6 +1023,21 @@ public sealed partial class MainViewModel : ObservableObject
             _restoring.Remove(pane);
             pane.ResetToTop();
         }
+    }
+
+    /// <summary>
+    /// 「タブを短縮表示」 / 「短縮表示を解除」 (the tab's menu): the strip shows the first short_tab_chars characters
+    /// of its name. Saved (open_tabs[].shortened).
+    /// </summary>
+    public void ToggleTabShortened(TabLayoutViewModel tab)
+    {
+        if (!Tabs.Contains(tab))
+        {
+            return;
+        }
+
+        tab.IsShortened = !tab.IsShortened;
+        SaveLocations();
     }
 
     /// <summary>The same folder, however the two split it into a root and a path below it (a tab that went above its root folder).</summary>
@@ -1180,6 +1234,7 @@ public sealed partial class MainViewModel : ObservableObject
         _services.ClearCaches();
         _services.Thumbnails.Clear();
         _services.Icons.ForgetOwnIcons(); // an exe or a shortcut may have a new icon
+        _services.Overlays.Forget(); // the sync marks are asked again
         foreach (var tab in AllTabs)
         {
             tab.IsStale = true; // the hidden tabs list again when they are shown
@@ -1327,16 +1382,14 @@ public sealed partial class MainViewModel : ObservableObject
     /// at a top list or a missing folder in the user's folder), as in Explorer. Returns false when the
     /// edit box should stay open with the text (nothing at that path, the program did not start:
     /// said on the message line). <paramref name="leaving"/> runs just before a folder loads or a file
-    /// opens (the view closes the edit box then, not after the load).
+    /// opens (the view closes the edit box then, not after the load). With no folder shown (no tab, an
+    /// empty pane, the blank page of ＋) a typed folder opens in a folder tab: a new one, or the one that
+    /// fills the active empty pane or takes the blank page's place (see <see cref="AddressLocation"/>,
+    /// PlaceInSplit); a command runs in the user's folder.
     /// </summary>
     public async Task<bool> GoToAddressAsync(string typed, Func<bool>? stillWanted = null, Action? leaving = null)
     {
-        if (!HasTab)
-        {
-            return true;
-        }
-
-        var tab = ActivePane;
+        var tab = ActivePane; // the placeholder too (no tab, an empty pane): nothing in it moves, see AddressLocation
         var location = tab.Location;
         string? shown = tab.BannerText is null ? tab.FolderTargetPath : null; // a folder that is not there is no place to start in
         AddressTarget target;
@@ -1383,10 +1436,17 @@ public sealed partial class MainViewModel : ObservableObject
     /// <summary>
     /// Where a typed folder goes in <paramref name="tab"/>: below the tab's root when it is inside it
     /// (the breadcrumb keeps the root), else it becomes the root (of a folder tab, or a folder opened
-    /// inside 最近の履歴 / よく使う項目).
+    /// inside 最近の履歴 / よく使う項目). With no tab or in an empty pane: a folder tab's location.
     /// </summary>
     private static NavLocation AddressLocation(PaneViewModel tab, string path)
     {
+        if (tab.IsPlaceholder)
+        {
+            // no tab, an empty pane, the blank page of ＋: NavigateAsync drops a TabKind.None target, and gives a
+            // folder one to OpenFolderTabAsync (a new tab, or the one that fills the active empty pane / the blank page)
+            return new NavLocation(TabKind.Folder, path, string.Empty);
+        }
+
         var location = tab.Location;
         return !location.IsTop && PathTools.RelativeTo(location.Root, path) is { } rel
             ? location with { Rel = rel }
@@ -1484,7 +1544,7 @@ public sealed partial class MainViewModel : ObservableObject
         View?.CloseCascade(); // the overlay covers the thumbnail, whose height changes; a row's list hangs on a row
         if (!HasTab)
         {
-            SaveLocations(); // no tab (toolbar hidden, UI Automation): what a new tab starts with (card_shape)
+            SaveLocations(); // no tab (the toolbar of no tab or of an empty pane): what a new tab starts with (card_shape)
             return;
         }
 
@@ -2261,30 +2321,49 @@ public sealed partial class MainViewModel : ObservableObject
             && cards.All(c => CanRename(c.ToItemRef()) && PathTools.PathEquals(PathTools.ParentOf(c.Path), folder));
     }
 
-    /// <summary>The edit box may open for <paramref name="card"/> now; says why not on the message line.</summary>
-    public bool CanStartRename(CardViewModel card)
+    /// <summary>
+    /// The edit box may open for <paramref name="card"/> now; says why not on the message line
+    /// (<paramref name="say"/> false: says nothing, for the slow second click on a name).
+    /// </summary>
+    public bool CanStartRename(CardViewModel card, bool say = true)
     {
         if (card.Context != ItemContext.InnerCard)
         {
-            Message.Info("この一覧の項目は名前を変更できません（変更できるのはフォルダの中の項目だけです）。");
+            if (say)
+            {
+                Message.Info("この一覧の項目は名前を変更できません（変更できるのはフォルダの中の項目だけです）。");
+            }
+
             return false;
         }
 
         if (!CanRename(card.ToItemRef()) || !ActivePane.Cards.Contains(card))
         {
-            Message.Info("この項目は名前を変更できません。");
+            if (say)
+            {
+                Message.Info("この項目は名前を変更できません。");
+            }
+
             return false;
         }
 
         if (ActivePane.IsLoading)
         {
-            Message.Info("フォルダの読み込みが終わってから変更してください。");
+            if (say)
+            {
+                Message.Info("フォルダの読み込みが終わってから変更してください。");
+            }
+
             return false;
         }
 
         if (_fileOpBusy)
         {
-            Message.Info("前の操作が終わってから実行してください。");
+            if (say)
+            {
+                Message.Info("前の操作が終わってから実行してください。");
+            }
+
             return false;
         }
 
@@ -2931,6 +3010,10 @@ public sealed partial class MainViewModel : ObservableObject
             tab.Selection.Replace([card.Path]);
         }
     }
+
+    /// <summary><paramref name="card"/> alone is the shown list's selection.</summary>
+    public bool IsSoleSelection(CardViewModel card) =>
+        HasTab && ActivePane.Selection.Count == 1 && ActivePane.Selection.Contains(card.Path);
 
     /// <summary>Ctrl+A: every enabled item of the shown list. Returns true when the selection changed.</summary>
     public bool SelectAll() => HasTab && ActivePane.Selection.SelectAll(ActivePane.SelectableKeys());
@@ -4341,6 +4424,14 @@ public sealed partial class MainViewModel : ObservableObject
         CropCardThumbnails = after.CropCardThumbnails;
         ShowCardPreviews = after.ShowCardPreviews;
         CardViewModel.OpensOnDoubleClick = after.OpenOnDoubleClick;
+        if (CardViewModel.ShowsSyncOverlay != after.ShowSyncOverlays)
+        {
+            CardViewModel.ShowsSyncOverlay = after.ShowSyncOverlays;
+            RefreshOverlays(AllTabs); // the shown items get their marks, or lose them
+        }
+
+        ShortTabChars = after.ShortTabChars; // the strip's shortened names follow at once
+        AutoShortenTabs = after.AutoShortenTabs; // the strip fits its tabs again
         if (before.Theme != after.Theme)
         {
             View?.ApplyTheme(AppThemes.FromSetting(after.Theme));

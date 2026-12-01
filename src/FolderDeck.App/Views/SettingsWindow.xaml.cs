@@ -98,6 +98,7 @@ public partial class SettingsWindow : Window
         (int page, TextBox box)? field = _vm.ErrorField switch
         {
             nameof(SettingsViewModel.CascadeNameLinesText) => (0, NameLinesBox),
+            nameof(SettingsViewModel.ShortTabCharsText) => (0, ShortTabCharsBox),
             nameof(SettingsViewModel.AutoRefreshSecondsText) => (2, IntervalBox),
             nameof(SettingsViewModel.RecentLimitText) => (4, RecentBox),
             nameof(SettingsViewModel.FrequentLimitText) => (4, FrequentBox),

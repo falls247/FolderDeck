@@ -76,7 +76,7 @@ public static class ShortcutCatalog
             new("Enter", "選択した項目を開く", ShortcutId.Open), // HandleSelectionKey: Key.Enter → OpenSelection
             new("Ctrl + C / Ctrl + Insert", "コピー", ShortcutId.Copy), // HandleSelectionKey: Ctrl + A / C / X / V switch (Insert mapped before it)
             new("Ctrl + X", "切り取り", ShortcutId.Cut), // same switch
-            new("Ctrl + V / Shift + Insert", "表示中のフォルダに貼り付け", ShortcutId.Paste), // same switch
+            new("Ctrl + V / Shift + Insert", "表示中のフォルダに貼り付け（タブなし・空のペインでは、コピーしたパスをアドレス欄へ）", ShortcutId.Paste), // same switch (no tab: the address bar, HandleSelectionKey's Key.V)
             new("Delete / Ctrl + D", "削除（ごみ箱へ移動。確認あり）", ShortcutId.Delete), // HandleSelectionKey: Key.Delete / Ctrl + D → DeleteAsync
             new("F2", "名前の変更（複数の選択では連番を付ける）", ShortcutId.Rename), // HandleSelectionKey: Key.F2 → BeginRename
             new("Ctrl + Shift + N", "新しいフォルダー（名前の入力欄が開く）", ShortcutId.NewFolder), // OnPreviewKeyDown switch: Key.N → CreateFolderAndRenameAsync
@@ -117,7 +117,7 @@ public static class ShortcutCatalog
             new("文字を続けて入力 / 日本語を確定", "一覧で：検索の入力欄を開いて打った文字で検索（今の検索と置き換え）"), // MainWindow.HandleTypedName → BeginSearchWith
             new("Enter / ↓", "検索の入力欄：一覧へ戻る（検索はそのまま）"), // MainWindow.OnSearchKeyDown
             new("Esc", "検索の入力欄：検索を解除"), // same handler
-            new("Ctrl + L / Alt + D / F4", "アドレス欄にパスを入力", ShortcutId.Address), // OnPreviewKeyDown switch: L / Alt + D / F4 → BeginAddressEdit
+            new("Ctrl + L / Alt + D / F4", "アドレス欄にパスを入力", ShortcutId.Address), // OnPreviewKeyDown switch: L / Alt + D / F4 → BeginAddressEdit (also with no tab / an empty pane)
             new("Enter", "アドレス欄：入力したパスへ移動（cmd・wsl などはこのフォルダで実行）"), // MainWindow.OnAddressKeyDown → CommitAddressAsync
             new("Esc", "アドレス欄：入力をやめる"), // same handler → EndAddressEdit
             new("Ctrl + Shift + C", "アドレス欄：パスを WSL の形（/mnt/c/…）と切り替えてコピー"), // same handler → ToggleAddressWslPath

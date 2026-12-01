@@ -51,6 +51,9 @@ public sealed class AppServices : IDisposable
 
     public IconCache Icons { get; } = new();
 
+    /// <summary>The shell icon overlays (cloud sync marks) of cards and details rows.</summary>
+    public SyncOverlayCache Overlays { get; } = new();
+
     /// <summary>Single STA worker for other shell calls (reading .lnk files).</summary>
     public StaWorkerPool Shell { get; } = new(1, "Shell");
 
@@ -108,6 +111,7 @@ public sealed class AppServices : IDisposable
     {
         Thumbnails.Dispose();
         Icons.Dispose();
+        Overlays.Dispose();
         Shell.Dispose();
         _typeNameWorker.Dispose();
         _propertyWorker.Dispose();

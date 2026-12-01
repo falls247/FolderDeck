@@ -89,9 +89,9 @@
             </DockPanel>
         </Border>
 
-        <!-- Toolbar (§5.3): while a tab or a pane group is shown (an empty pane may be the active one) -->
+        <!-- Toolbar (§5.3): always shown; with no tab (or an empty pane active) its address bar takes a typed or pasted path -->
         <Border Grid.Row="1" Background="{DynamicResource Brush.Surface}" BorderBrush="{DynamicResource Brush.Border}" BorderThickness="0,0,0,1"
-                Padding="8,6" Visibility="{Binding HasPanes, Converter={StaticResource BoolToVis}}">
+                Padding="8,6">
             <Grid>
                 <Grid.ColumnDefinitions>
                     <ColumnDefinition Width="Auto" />
@@ -118,13 +118,27 @@
                   is Collapsed while not editing: a TextBox in the layout keeps telling the IME (TSF)
                   about its layout, and the IME's answer lays out the whole window under its lock
                   (with UI Automation listening, that hung the app on a big folder).
+                  No folder (no tab, an empty pane, the blank page of ＋): no crumbs, a hint; a typed
+                  folder opens in a folder tab (MainViewModel.AddressLocation).
                 -->
                 <Border Grid.Column="1" x:Name="AddressBar" Margin="4,0,8,0" VerticalAlignment="Center" CornerRadius="6" BorderThickness="1"
                         Background="{DynamicResource Brush.Surface}" BorderBrush="{DynamicResource Brush.Border}"
                         MouseLeftButtonUp="OnAddressBarClick">
                     <Grid>
-                        <Border Background="Transparent" Cursor="IBeam"
-                                ToolTip="{views:ShortcutTip Text=クリックでパスを入力・コピー, Id=Address, Tail=。cmd・wsl・powershell などと入力すると、このフォルダで開きます}" />
+                        <Border Cursor="IBeam">
+                            <Border.Style>
+                                <Style TargetType="{x:Type Border}">
+                                    <Setter Property="Background" Value="Transparent" />
+                                    <Setter Property="ToolTip" Value="{views:ShortcutTip Text=クリックでパスを入力・コピー, Id=Address, Tail=。cmd・wsl・powershell などと入力すると、このフォルダで開きます}" />
+                                    <Style.Triggers>
+                                        <!-- no folder shown (no tab, an empty pane, the blank page of ＋): no path to copy, commands run in the user's folder -->
+                                        <DataTrigger Binding="{Binding ActivePane.IsPlaceholder}" Value="True">
+                                            <Setter Property="ToolTip" Value="{views:ShortcutTip Text=クリックでパスを入力, Id=Address, Tail=。フォルダのパスを入力・貼り付けて Enter で開きます。cmd・wsl・powershell などはユーザーのフォルダで開きます}" />
+                                        </DataTrigger>
+                                    </Style.Triggers>
+                                </Style>
+                            </Border.Style>
+                        </Border>
                         <!-- the "…" lies over the room TrailPanel keeps free at the start while it leaves crumbs out -->
                         <Grid x:Name="Crumbs" Margin="1,0" HorizontalAlignment="Left" VerticalAlignment="Center">
                             <ItemsControl x:Name="CrumbItems" ItemsSource="{Binding ActivePane.Breadcrumbs}" ClipToBounds="True" Focusable="False">
@@ -168,6 +182,11 @@
                             <TextBlock Text="…" Margin="6,0,0,0" HorizontalAlignment="Left" VerticalAlignment="Center" Foreground="{DynamicResource Brush.Muted}"
                                        ToolTip="{Binding ActivePane.AddressText}"
                                        Visibility="{Binding (views:TrailPanel.IsTrimmed), ElementName=CrumbItems, Converter={StaticResource BoolToVis}}" />
+                            <!-- no folder (no tab, an empty pane, the blank page of ＋): no crumb. The hint keeps the bar's height
+                                 (the crumbs set it: the margin and the text as a crumb's) and says what it takes; the press goes to the bar -->
+                            <TextBlock x:Name="AddressHint" Text="パスを入力・貼り付け（Ctrl + L / Ctrl + V）" Margin="4,3" FontFamily="{StaticResource Font.UI}" FontSize="13"
+                                       VerticalAlignment="Center" Foreground="{DynamicResource Brush.Muted}" IsHitTestVisible="False" TextTrimming="CharacterEllipsis"
+                                       Visibility="{Binding ActivePane.IsPlaceholder, Converter={StaticResource BoolToVis}}" />
                         </Grid>
                         <TextBox x:Name="AddressEdit" Style="{StaticResource AddressBox}" Visibility="Collapsed"
                                  AutomationProperties.Name="アドレス" PreviewKeyDown="OnAddressKeyDown" LostKeyboardFocus="OnAddressLostFocus" />
@@ -239,8 +258,9 @@
                     </StackPanel>
                 </Button>
 
-                <!-- sort mode of the selected tab -->
+                <!-- sort mode of the selected tab (none with no tab / an empty pane: SetSortMode would ignore the pick) -->
                 <Button Grid.Column="5" Style="{StaticResource Btn}" Margin="0,0,10,0" Padding="10,4" Click="OnSortClick" AutomationProperties.Name="並べ替え"
+                        IsEnabled="{Binding HasTab}"
                         ToolTip="並べ替え（タブごと。一覧の空いているところの右クリックからも選べます）。一覧はドラッグで並べた順、フォルダの中は既定の順（フォルダ→ファイル、名前順）が「手動」です。ピン留めした項目は位置が固定されます。">
                     <StackPanel Orientation="Horizontal">
                         <TextBlock Text="&#xE8CB;" FontFamily="{StaticResource Font.Icons}" FontSize="13" VerticalAlignment="Center" Margin="0,0,6,0" />
@@ -421,7 +441,7 @@
                         </Style.Triggers>
                     </Style>
                 </StackPanel.Style>
-                <TextBlock Text="開いているタブはありません。左のメニューから項目を選んでください。" Foreground="{DynamicResource Brush.Muted}"
+                <TextBlock Text="開いているタブはありません。左のメニューから項目を選ぶか、上のアドレス欄にパスを入力・貼り付けてください。" Foreground="{DynamicResource Brush.Muted}"
                            TextWrapping="Wrap" TextAlignment="Center" MaxWidth="560" />
                 <StackPanel Orientation="Horizontal" HorizontalAlignment="Center" Margin="0,16,0,0">
                     <Button Style="{StaticResource Btn}" Padding="14,6" Content="最近の履歴を開く"

@@ -152,6 +152,9 @@
                     <CheckBox Content="カード内にプレビューを表示する" IsChecked="{Binding ShowCardPreviews}" />
                     <TextBlock Text="オンにすると、テキストのファイル（.txt・.bat・.json など）のカードに、アイコンの代わりに先頭の行を表示します。オフのときはアイコンだけを表示し、カードのためにファイルを読みません。OK を押すと切り替わります。"
                                Style="{StaticResource Help}" Margin="20,0,0,8" />
+                    <CheckBox Content="クラウドの同期状態を表示する" IsChecked="{Binding ShowSyncOverlays}" />
+                    <TextBlock Text="オンにすると、OneDrive・Google Drive などの同期状態のマークを、エクスプローラーと同じようにカードの左下と詳細表示のアイコンに重ねて表示します。オフのときは表示せず、同期アプリへの問い合わせもしません。OK を押すと切り替わります。"
+                               Style="{StaticResource Help}" Margin="20,0,0,8" />
                     <CheckBox Content="カード表示でクロップする" IsChecked="{Binding CropCardThumbnails}" />
                     <TextBlock Text="オンにすると、画像のプレビューをカードの枠いっぱいに拡大し、はみ出した部分を切り取ります。オフのときは、画像の全体を枠の中に収めます（正方形のカードなら正方形の画像はどこも切り取られません）。OK を押すと切り替わります。"
                                Style="{StaticResource Help}" Margin="20,0,0,0" />
@@ -165,13 +168,27 @@
                     <CheckBox Content="タブバーの重複を許可する" IsChecked="{Binding AllowDuplicateTabs}" />
                     <TextBlock Text="オンにすると、登録フォルダ・ドライブなどからフォルダを開くとき、同じフォルダのタブがあっても新しいタブで開きます。オフのときは、そのフォルダのタブ（ペインに表示中のものを優先）を表示します。"
                                Style="{StaticResource Help}" Margin="20,0,0,0" />
+                    <Grid Margin="0,10,0,0">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="90" />
+                        </Grid.ColumnDefinitions>
+                        <TextBlock x:Name="ShortTabCharsLabel" Text="短縮タブに表示する文字数（0〜30）" VerticalAlignment="Center" />
+                        <TextBox x:Name="ShortTabCharsBox" AutomationProperties.LabeledBy="{Binding ElementName=ShortTabCharsLabel}" InputMethod.IsInputMethodEnabled="False" Grid.Column="1" Style="{StaticResource Input}" Text="{Binding ShortTabCharsText, UpdateSourceTrigger=PropertyChanged}"
+                                 Margin="0,3" />
+                    </Grid>
+                    <TextBlock Text="タブの右クリックの「タブを短縮表示」・自動タブ短縮で短縮したタブと、折りたたんだペイングループ（グループのバーをクリック）のタブの名前を、先頭からこの文字数だけ表示します（既定は 4。0 はアイコンだけ）。OK を押すと切り替わります。"
+                               Style="{StaticResource Help}" Margin="0,6,0,8" />
+                    <CheckBox Content="自動タブ短縮" IsChecked="{Binding AutoShortenTabs}" />
+                    <TextBlock Text="オンにすると、タブがタブ列に収まらないとき、画面に出ていないタブ（表示中のタブと表示中のグループのタブ以外）を、短縮で縮む幅の大きいタブから順に、収まるまで短縮表示にします（幅が空けば元に戻します）。ペイングループは自動では折りたたみません。既定はオフです。"
+                               Style="{StaticResource Help}" Margin="20,0,0,0" />
                 </StackPanel>
 
                 <!-- 操作 -->
                 <StackPanel x:Name="PageActions" Visibility="Hidden">
                     <TextBlock Text="開き方" Style="{StaticResource Section}" />
                     <CheckBox Content="ダブルクリックで開く" IsChecked="{Binding OpenOnDoubleClick}" />
-                    <TextBlock Text="オンにすると、カード・詳細表示の行は 1 回のクリックでその項目だけを選び、ダブルクリックで開きます（サイドバーと一覧の行は 1 回のクリックのまま）。"
+                    <TextBlock Text="オンにすると、カード・詳細表示の行は 1 回のクリックでその項目だけを選び、ダブルクリックで開きます（サイドバーと一覧の行は 1 回のクリックのまま）。選んだ項目の名前をダブルクリックより間を空けてもう一度クリックすると、名前を変更できます（エクスプローラーと同じ）。"
                                Style="{StaticResource Help}" Margin="20,0,0,0" />
                     <CheckBox Content="実行形式を開く前に確認する" IsChecked="{Binding ConfirmExecutables}" />
                     <TextBlock Text="「ダブルクリックで開く」がオンのときは、カード・詳細表示の行のダブルクリックでは確認しません（Enter、右クリックの「開く」、中身の一覧・プレビューのクリック、アドレス欄では確認します）。"

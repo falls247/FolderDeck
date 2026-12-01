@@ -107,6 +107,18 @@
                                     </Style>
                                 </Image.Style>
                             </Image>
+                            <!-- the shell icon overlay (cloud sync marks) over the icon, as in Explorer -->
+                            <Image Source="{Binding SyncOverlaySmall}" IsHitTestVisible="False">
+                                <Image.Style>
+                                    <Style TargetType="{x:Type Image}">
+                                        <Style.Triggers>
+                                            <DataTrigger Binding="{Binding IsBusy}" Value="True">
+                                                <Setter Property="Visibility" Value="Hidden" />
+                                            </DataTrigger>
+                                        </Style.Triggers>
+                                    </Style>
+                                </Image.Style>
+                            </Image>
                             <ContentControl Style="{StaticResource Spinner}" Width="14" Height="14"
                                             Visibility="{Binding IsBusy, Converter={StaticResource BoolToVis}}" />
                         </Grid>
