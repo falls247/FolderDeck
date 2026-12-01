@@ -647,7 +647,7 @@ public partial class PreviewView : UserControl
         MarkdownClip.ScrollToHome();
     }
 
-    /// <summary>The wheel scrolls the page; Ctrl + wheel zooms it around the pointer (the pointed place stays under it).</summary>
+    /// <summary>The wheel scrolls the page; Shift + wheel scrolls it sideways; Ctrl + wheel zooms it around the pointer (the pointed place stays under it).</summary>
     private void OnMarkdownWheel(object sender, MouseWheelEventArgs e)
     {
         if (MarkdownHost.Content is null)
@@ -656,7 +656,15 @@ public partial class PreviewView : UserControl
         }
 
         e.Handled = true;
-        if ((Keyboard.Modifiers & ModifierKeys.Control) == 0)
+        ModifierKeys modifiers = Keyboard.Modifiers;
+        if ((modifiers & ModifierKeys.Control) == 0 && (modifiers & ModifierKeys.Shift) != 0)
+        {
+            // Shift + wheel scrolls sideways (a wide table or code block, or a zoomed page)
+            MarkdownClip.ScrollToHorizontalOffset(MarkdownClip.HorizontalOffset - (e.Delta * MarkdownWheelPixels / 120.0));
+            return;
+        }
+
+        if ((modifiers & ModifierKeys.Control) == 0)
         {
             MarkdownClip.ScrollToVerticalOffset(MarkdownClip.VerticalOffset - (e.Delta * MarkdownWheelPixels / 120.0));
             return;
