@@ -1011,7 +1011,7 @@ public partial class MainWindow : Window, IMainView, ICardHost
             // ADR-2: a plain Space on a folder opens (or, open, closes) its list instead of selecting
             // it; the selection stays as it is. Ctrl+Space always flips. A folder that has nothing to
             // open is selected, as a file is.
-            if (modifiers == ModifierKeys.None && _vm.CursorCard() is { IsFolderLike: true } folder
+            if (modifiers == ModifierKeys.None && _vm.CursorCard() is { OpensAsFolder: true } folder
                 && OpenCascadeFromKeys(folder, toggle: true))
             {
                 return true;
@@ -1826,7 +1826,7 @@ public partial class MainWindow : Window, IMainView, ICardHost
                     return RefusedInFolder(); // between two panes: no registration, no transfer
                 case Button { DataContext: BreadcrumbItem crumb }:
                     // a folder of the address bar (not a fixed tab's list or （不明）); the last one is the shown folder (FolderDropOf)
-                    return crumb.ToolTip is { } path && PathTools.IsFullyQualified(path) ? new FolderTarget(path, crumb) : null;
+                    return crumb.ToolTip is { } path && PathTools.IsFullyQualified(path) && !NetworkPaths.IsVirtual(path) ? new FolderTarget(path, crumb) : null;
                 case FrameworkElement { DataContext: SidebarItemViewModel item }:
                     return _vm.PasteFolderOf(item.ToItemRef()) is { } folder ? new FolderTarget(folder, item) : null;
             }
@@ -1970,6 +1970,23 @@ public partial class MainWindow : Window, IMainView, ICardHost
         }
 
         _cascade.CardMouseEnter(card);
+        if (card.ViewModel is { NeedsLinkRead: true } link)
+        {
+            _ = EnterWhenLinkReadAsync(link, card, () => _cascade.CardMouseEnter(card));
+        }
+    }
+
+    /// <summary>
+    /// A shortcut whose target is not read yet was entered: once it turns out to lead to a folder,
+    /// the enter is played again while the pointer is still on the same item, so its list opens as a
+    /// folder's does (a details row is never realized; a card may be entered before its realize read it).
+    /// </summary>
+    private static async Task EnterWhenLinkReadAsync(CardViewModel vm, FrameworkElement element, Action enter)
+    {
+        if (await vm.EnsureLinkAsync() && element.IsMouseOver && ReferenceEquals(element.DataContext, vm))
+        {
+            enter();
+        }
     }
 
     public void CardMouseLeave(CardView card)
@@ -1989,6 +2006,10 @@ public partial class MainWindow : Window, IMainView, ICardHost
         if (CardAnchor.For(vm, _vm.Services.Icons) is { } anchor)
         {
             _cascade.AnchorMouseEnter(nameColumn, nameColumn, anchor);
+        }
+        else if (vm.NeedsLinkRead)
+        {
+            _ = EnterWhenLinkReadAsync(vm, nameColumn, () => RowMouseEnter(nameColumn, vm));
         }
     }
 
@@ -2409,7 +2430,7 @@ public partial class MainWindow : Window, IMainView, ICardHost
     private void OnSidebarClicked(SidebarItemViewModel item)
     {
         _cascade.CloseAll();
-        _ = item.IsDrive ? _vm.OpenDriveAsync(item) : _vm.OpenRegisteredAsync(item);
+        _ = item.IsPcRow ? _vm.OpenDriveAsync(item) : _vm.OpenRegisteredAsync(item);
     }
 
     /// <summary>Right click on the PC header: 「エクスプローラーで開く」 (This PC). The cascade of a row is closed first (the menu is not about it).</summary>
@@ -2422,7 +2443,7 @@ public partial class MainWindow : Window, IMainView, ICardHost
     private void OnSidebarExplorer(SidebarItemViewModel item)
     {
         // A drive that is not connected is still handed to Explorer, which offers to reconnect it (as in its menu).
-        if (!item.IsDisabled || item.IsDrive)
+        if (!item.IsDisabled || item.IsPcRow)
         {
             _cascade.CloseAll();
             _ = _vm.ShowInExplorerAsync(item.ToItemRef());
@@ -2436,7 +2457,7 @@ public partial class MainWindow : Window, IMainView, ICardHost
     /// </summary>
     private void OnSidebarDrag(SidebarItemViewModel item)
     {
-        if (item.IsDrive)
+        if (item.IsPcRow)
         {
             return;
         }

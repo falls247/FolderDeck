@@ -91,7 +91,7 @@
                         </Grid>
                     </Grid>
                     <DataTemplate.Triggers>
-                        <DataTrigger Binding="{Binding IsFolder}" Value="True">
+                        <DataTrigger Binding="{Binding OpensAsFolder}" Value="True">
                             <Setter TargetName="Chevron" Property="Visibility" Value="Visible" />
                         </DataTrigger>
                     </DataTemplate.Triggers>

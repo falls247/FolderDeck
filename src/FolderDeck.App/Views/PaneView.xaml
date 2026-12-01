@@ -137,7 +137,7 @@
                     Visibility="{Binding IsSlow, Converter={StaticResource BoolToVis}}">
                 <StackPanel Orientation="Horizontal">
                     <ContentControl Style="{StaticResource Spinner}" Margin="0,0,8,0" />
-                    <TextBlock Text="応答がありません（待機中…）" Foreground="{DynamicResource Brush.Muted}" />
+                    <TextBlock Text="{Binding SlowText}" Foreground="{DynamicResource Brush.Muted}" />
                 </StackPanel>
             </Border>
 

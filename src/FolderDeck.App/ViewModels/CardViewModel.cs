@@ -125,6 +125,9 @@ public sealed partial class CardViewModel : ObservableObject
 
     private int _folderCount;
     private int _fileCount;
+
+    /// <summary>The shortcut was read once (a link to a file is not read again on every realize).</summary>
+    private bool _linkRead;
     private string? _errorBadge;
 
     /// <param name="name">The name when the caller has it already (a listed entry's <c>FsEntry.Name</c>); null = from the path.</param>
@@ -186,6 +189,60 @@ public sealed partial class CardViewModel : ObservableObject
     public bool IsFolder => Kind == CardKind.Folder;
 
     public bool IsFile => Kind == CardKind.File;
+
+    /// <summary>
+    /// The folder this shortcut (.lnk) leads to, once read (<see cref="LinkTargets"/>, when the card
+    /// is first realized); null for anything else. The card stays a file (its look, its menu, what
+    /// is copied, moved or deleted is the .lnk): only opening and the cascade go to the folder.
+    /// </summary>
+    public string? LinkFolder { get; private set; }
+
+    /// <summary>A shortcut (.lnk) whose target has not been read yet: <see cref="OpensAsFolder"/> may still turn true.</summary>
+    public bool NeedsLinkRead => IsFile && LinkFolder is null && !_linkRead && LinkTargets.IsLink(Path);
+
+    /// <summary>
+    /// Reads the target of this shortcut now, when it has not been read: a details row is never
+    /// realized (<see cref="LoadFileAsync"/> does not run for it), and a card can be rested on before
+    /// its realize got that far. True when the card turned out to open as a folder. Never throws.
+    /// </summary>
+    public async Task<bool> EnsureLinkAsync()
+    {
+        if (!NeedsLinkRead)
+        {
+            return LinkFolder is not null;
+        }
+
+        try
+        {
+            SetLinkRead(await _services.Links.FolderOfAsync(Path, CancellationToken.None));
+        }
+        catch (Exception ex)
+        {
+            AppLog.Warn($"Shortcut target failed for {Path}", ex);
+        }
+
+        return LinkFolder is not null;
+    }
+
+    private void SetLinkRead(string? folder)
+    {
+        _linkRead = true;
+        if (folder is not null && LinkFolder is null)
+        {
+            LinkFolder = folder;
+            OnPropertyChanged(nameof(LinkFolder));
+            OnPropertyChanged(nameof(OpensAsFolder));
+        }
+    }
+
+    /// <summary>A folder, or a shortcut to one: opening it navigates, resting on it lists the folder.</summary>
+    public bool OpensAsFolder => IsFolderLike || LinkFolder is not null;
+
+    /// <summary>The folder that is listed and opened: <see cref="LinkFolder"/> for a shortcut, else the card's own path.</summary>
+    public string FolderPath => LinkFolder ?? Path;
+
+    /// <summary>Where the folder opens: a folder tab rooted at <see cref="LinkFolder"/> for a shortcut, else <see cref="Target"/>.</summary>
+    public NavLocation? FolderTarget => LinkFolder is { } folder ? new NavLocation(TabKind.Folder, folder, string.Empty) : Target;
 
     public bool IsDisabled => Kind is CardKind.Missing or CardKind.NoResponse;
 
@@ -474,13 +531,13 @@ public sealed partial class CardViewModel : ObservableObject
             return Listing;
         }
 
-        if (!IsFolderLike)
+        if (!OpensAsFolder)
         {
             return null;
         }
 
         bool realized = _realized > 0;
-        var listing = await _services.Listings.GetAsync(Path, cancellationToken);
+        var listing = await _services.Listings.GetAsync(FolderPath, cancellationToken);
         ApplyListing(listing);
         if (realized && _realized == 0)
         {
@@ -534,6 +591,11 @@ public sealed partial class CardViewModel : ObservableObject
                 var listing = Listing ?? await _services.Listings.GetAsync(Path, ct);
                 ct.ThrowIfCancellationRequested();
                 ApplyListing(listing);
+                if (!_coverSearched && NetworkPaths.IsNetworkPlaceOrShare(Path))
+                {
+                    _coverSearched = true; // a computer or a whole share: no search for a cover across the network
+                }
+
                 if (!_coverSearched)
                 {
                     _coverPath = await FindCoverAsync(listing, ct);
@@ -564,6 +626,12 @@ public sealed partial class CardViewModel : ObservableObject
 
     private async Task LoadFileAsync(CancellationToken ct)
     {
+        if (NeedsLinkRead)
+        {
+            string? folder = await _services.Links.FolderOfAsync(Path, ct);
+            SetLinkRead(folder); // after the read: a card scrolled away meanwhile reads it on its next realize
+        }
+
         if (Length is null)
         {
             var entry = await Task.Run(() => _services.FileSystem.GetEntry(Path), ct);
@@ -594,6 +662,14 @@ public sealed partial class CardViewModel : ObservableObject
         if (WantsText(result.Mode))
         {
             ThumbText = await ReadCardTextAsync(ct);
+        }
+
+        if (LinkFolder is { } linked && Listing is null)
+        {
+            // The counts of the folder a shortcut leads to: the cascade's hover waits for them, as for a folder.
+            var listing = await _services.Listings.GetAsync(linked, ct);
+            ct.ThrowIfCancellationRequested();
+            ApplyListing(listing);
         }
     }
 

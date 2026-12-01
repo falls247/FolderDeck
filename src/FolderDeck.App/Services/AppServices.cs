@@ -24,7 +24,8 @@ public sealed class AppServices : IDisposable
     {
         Stores = stores;
         _filter = stores.Settings.Current.ToListingFilter();
-        Listings = new FolderListingCache(FileSystem, () => _filter);
+        Network = new NetworkBrowser(() => stores.History.Items.Select(i => i.Path));
+        Listings = new FolderListingCache(FileSystem, () => _filter) { VirtualFolders = Network };
         Thumbnails = new ThumbnailService(
             Path.Combine(stores.DataDirectory, ThumbCacheFolderName),
             stores.Settings.Current.ThumbCacheMb * 1024L * 1024L,
@@ -54,7 +55,13 @@ public sealed class AppServices : IDisposable
     /// <summary>The shell icon overlays (cloud sync marks) of cards and details rows.</summary>
     public SyncOverlayCache Overlays { get; } = new();
 
-    /// <summary>Single STA worker for other shell calls (reading .lnk files).</summary>
+    /// <summary>Lists ネットワーク and the shares of a computer (through <see cref="Listings"/>).</summary>
+    public NetworkBrowser Network { get; }
+
+    /// <summary>The folders shortcuts (.lnk) lead to: a link to a folder opens and expands as that folder.</summary>
+    public LinkTargets Links { get; } = new();
+
+    /// <summary>Single STA worker for other shell calls (reading the Windows recent items' .lnk files).</summary>
     public StaWorkerPool Shell { get; } = new(1, "Shell");
 
     /// <summary>
@@ -105,6 +112,7 @@ public sealed class AppServices : IDisposable
     {
         Listings.Clear();
         Covers.Clear();
+        Links.Clear();
     }
 
     public void Dispose()
@@ -113,6 +121,8 @@ public sealed class AppServices : IDisposable
         Icons.Dispose();
         Overlays.Dispose();
         Shell.Dispose();
+        Links.Dispose();
+        Network.Dispose();
         _typeNameWorker.Dispose();
         _propertyWorker.Dispose();
     }

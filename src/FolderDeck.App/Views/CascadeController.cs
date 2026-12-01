@@ -426,7 +426,7 @@ public sealed class CascadeController
 
         _pendingCard = null; // back on the cascade's own card
         var vm = card.ViewModel;
-        if (_levels.Count == 0 && vm is not null && vm.IsFolderLike && !vm.IsDisabled)
+        if (_levels.Count == 0 && vm is not null && vm.OpensAsFolder && !vm.IsDisabled)
         {
             RestartOverlay();
         }
@@ -822,7 +822,7 @@ public sealed class CascadeController
 
             CloseAll();
             _card = nextCard;
-            if (nextCard.ViewModel is not { IsFolderLike: true, IsDisabled: false })
+            if (nextCard.ViewModel is not { OpensAsFolder: true, IsDisabled: false })
             {
                 return; // as CardMouseEnter: only folder cards get an overlay
             }
@@ -906,9 +906,9 @@ public sealed class CascadeController
     {
         // The hover waits for the counts (OnOverlayTimer); the keyboard does not, and then the
         // listing below tells whether there is a child.
-        if (vm.Target is null || vm.IsDisabled || (vm.CountsLoaded && (vm.FolderCount + vm.FileCount) == 0))
+        if (vm.FolderTarget is not { } target || vm.IsDisabled || (vm.CountsLoaded && (vm.FolderCount + vm.FileCount) == 0))
         {
-            return; // §9.2: only folder cards with at least one child
+            return; // §9.2: only folder cards (and shortcuts to folders) with at least one child
         }
 
         int generation = _generation;
@@ -933,12 +933,13 @@ public sealed class CascadeController
             return;
         }
 
-        var model = new EntryListViewModel(vm.Path, vm.Target, _services.Icons);
+        var model = new EntryListViewModel(vm.FolderPath, target, _services.Icons);
         model.Apply(listing);
         var overlay = new OverlayView { DataContext = model };
         var level = new Level(0, model, overlay.List) { Overlay = overlay, Card = card };
         Wire(level);
         _levels.Add(level);
+        ReadLinks(level);
         WatchForeground();
         card.SetOverlay(overlay);
         vm.IsHoverHeld = true;
@@ -1003,9 +1004,9 @@ public sealed class CascadeController
         _byKeys = false; // the pointer is on the list: it takes over
         _exitTimer.Stop();
         OnPreviewHover(level, row);
-        if (row is not null && row.IsFolder)
+        if (row is not null && row.OpensAsFolder)
         {
-            // Rule 1 / 2: resting T_open on a folder row (re)opens its child.
+            // Rule 1 / 2: resting T_open on a folder row (or a shortcut to a folder) (re)opens its child.
             StopGrace();
             _pendingOpen = new PendingOpen(level.Index, row);
             Restart(_openTimer);
@@ -1288,7 +1289,7 @@ public sealed class CascadeController
 
         Rect anchor = parent.Flyout is { } pf ? ScreenRect(pf.CardElement) : ScreenRect(parent.Card!);
         bool preferLeft = parent.Flyout is not null && parent.DirectionLeft; // keep going left once we went left
-        OpenFlyout(parent.Index + 1, row.Path, row.Target, container, anchor, preferLeft, row);
+        OpenFlyout(parent.Index + 1, row.FolderPath, row.FolderTarget, container, anchor, preferLeft, row);
         parent.ActiveRow = row;
         row.IsActive = true;
     }
@@ -1393,6 +1394,49 @@ public sealed class CascadeController
         _window.Dispatcher.BeginInvoke(DispatcherPriority.Loaded, () => Position(level, reveal: true));
     }
 
+    /// <summary>
+    /// Reads the shortcuts (.lnk) of a list that is now shown, at most 256 of them, so that a link to
+    /// a folder gets its chevron and opens its list like a folder row. Off the UI thread
+    /// (<see cref="LinkTargets"/>), dropped with the level.
+    /// </summary>
+    private void ReadLinks(Level level)
+    {
+        const int MaxLinks = 256;
+        int count = 0;
+        foreach (var row in level.Model.Rows)
+        {
+            if (row.IsFolder || !LinkTargets.IsLink(row.Path))
+            {
+                continue;
+            }
+
+            if (++count > MaxLinks)
+            {
+                break;
+            }
+
+            if (_services.Links.TryGetCached(row.Path, out string? folder))
+            {
+                row.LinkFolder = folder;
+            }
+            else
+            {
+                _ = ReadLinkAsync(row, level.Cts.Token);
+            }
+        }
+    }
+
+    private async Task ReadLinkAsync(EntryRowViewModel row, CancellationToken ct)
+    {
+        try
+        {
+            row.LinkFolder = await _services.Links.FolderOfAsync(row.Path, ct);
+        }
+        catch (OperationCanceledException)
+        {
+        }
+    }
+
     private async Task LoadLevelAsync(Level level)
     {
         var ct = level.Cts.Token;
@@ -1415,6 +1459,7 @@ public sealed class CascadeController
             }
 
             level.Model.Apply(listing);
+            ReadLinks(level);
             if (level.SelectFirstWhenLoaded && level.Model.Rows.Count > 0)
             {
                 level.SelectFirstWhenLoaded = false;
@@ -2450,7 +2495,7 @@ public sealed class CascadeController
     /// </summary>
     public bool OpenFromKeys(CardView card)
     {
-        if (card.ViewModel is not { IsFolderLike: true, IsDisabled: false, Target: not null } vm
+        if (card.ViewModel is not { OpensAsFolder: true, IsDisabled: false, FolderTarget: not null } vm
             || (vm.CountsLoaded && (vm.FolderCount + vm.FileCount) == 0)
             || !BeginKeysOpen())
         {
@@ -2505,7 +2550,7 @@ public sealed class CascadeController
     public bool IsOpenOn(CardViewModel vm) =>
         (IsOpen || _byKeys)
         && (ReferenceEquals(_card?.ViewModel, vm)
-            || (_anchorItem is CardAnchor anchor && Core.Paths.PathTools.PathEquals(anchor.Path, vm.Path)));
+            || (_anchorItem is CardAnchor anchor && Core.Paths.PathTools.PathEquals(anchor.Path, vm.FolderPath)));
 
     /// <summary>
     /// A mouse press in the main window: the keyboard's list closes unless the press is on its own
@@ -2691,7 +2736,7 @@ public sealed class CascadeController
 
     private void OpenSelectedChild(Level level)
     {
-        if (level.KeyRow is not { IsFolder: true } row)
+        if (level.KeyRow is not { OpensAsFolder: true } row)
         {
             return;
         }

@@ -100,7 +100,13 @@ public sealed partial class PaneViewModel : ObservableObject
     private bool _quietSearch;
 
     [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(SlowText))]
     private bool _isSlow;
+
+    /// <summary>What the slow banner says: ネットワーク is slow by nature (discovery); anything else is not answering.</summary>
+    public string SlowText => NetworkPaths.IsRoot(CurrentFolderPath)
+        ? "ネットワーク上の PC を探しています（30 秒ほどかかることがあります）…"
+        : "応答がありません（待機中…）";
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(ShownEmptyText))]
@@ -198,7 +204,15 @@ public sealed partial class PaneViewModel : ObservableObject
     /// The folder this tab shows, when it is a real folder (inside a folder tab, or a folder opened
     /// inside 最近の履歴 / よく使う項目); null on the top lists and the placeholder.
     /// </summary>
-    public string? FolderTargetPath => IsPlaceholder || Location.IsTop ? null : CurrentFolderPath;
+    public string? FolderTargetPath => IsPlaceholder || Location.IsTop || IsNetworkPlace ? null : CurrentFolderPath;
+
+    /// <summary>
+    /// The pane shows ネットワーク or a computer (<see cref="NetworkPaths.IsVirtual"/>): listed like a
+    /// folder, but no folder. <see cref="FolderTargetPath"/> is null there, which turns off at once
+    /// what needs a folder: paste, new folder, drops on the list, the search of the subfolders, the
+    /// auto refresh, the shown folder's menu and the saved order.
+    /// </summary>
+    public bool IsNetworkPlace => !Location.IsTop && Location.Rel.Length == 0 && NetworkPaths.IsVirtual(Location.Root);
 
     /// <summary>
     /// <see cref="FolderTargetPath"/> only while that folder is what is on screen: its last load
@@ -302,7 +316,7 @@ public sealed partial class PaneViewModel : ObservableObject
     /// shows its active pane's, <see cref="TabLayoutViewModel.Title"/>).
     /// </summary>
     public string Title => IsFolderTab
-        ? (CurrentFolderPath is { } path ? PathTools.DisplayName(path) : "（不明）")
+        ? (CurrentFolderPath is { } path ? NetworkPaths.DisplayName(path) : "（不明）")
         : TabKinds.Title(Kind);
 
     /// <summary>The folder a pane shows, whatever its kind (null at a top level: the title says it all).</summary>
@@ -351,7 +365,7 @@ public sealed partial class PaneViewModel : ObservableObject
     /// tab but at the root of a drive or share (above its root folder, the parent becomes the root).
     /// </summary>
     public bool CanGoUp => IsFolderTab
-        ? Location.Rel.Length > 0 || PathTools.ParentOf(Location.Root).Length > 0
+        ? Location.Rel.Length > 0 || PathTools.ParentOf(Location.Root).Length > 0 || NetworkPaths.ParentOf(Location.Root) is not null
         : IsFixedTab && !IsTop;
 
     /// <summary>Text of the button on the error banner (a folder tab has no list to go back to).</summary>
@@ -552,9 +566,10 @@ public sealed partial class PaneViewModel : ObservableObject
             ClearCards();
             EmptyText = null;
             CountText = string.Empty;
+            string shownPath = NetworkPaths.IsRoot(path) ? NetworkPaths.RootName : path;
             BannerText = listing.Status == ListingStatus.NotFound
-                ? "フォルダが見つかりません：" + path
-                : listing.StatusMessage + "：" + path;
+                ? (NetworkPaths.IsServer(path) ? "PC が見つかりません：" : "フォルダが見つかりません：") + shownPath
+                : listing.StatusMessage + "：" + shownPath;
             return listing.Status == ListingStatus.NotFound ? LoadOutcome.NotFound : LoadOutcome.Error;
         }
 
@@ -566,10 +581,15 @@ public sealed partial class PaneViewModel : ObservableObject
         }
 
         ShowCards(WithSavedOrder(cards, listing.Path), isTop: false); // _shownListing is set below: the path is passed
+        ReadLinks(cards);
         ApplyFolderSummary(listing, cards.Count);
         _shownListing = listing;
         LastListedAt = Environment.TickCount64;
-        _ = CaptureIdentityAsync(Location, path);
+        if (!IsNetworkPlace)
+        {
+            _ = CaptureIdentityAsync(Location, path);
+        }
+
         if (IsSearching)
         {
             _ = Dispatcher.CurrentDispatcher.BeginInvoke(() =>
@@ -606,11 +626,34 @@ public sealed partial class PaneViewModel : ObservableObject
     }
 
     /// <summary>The card of one entry of the shown folder.</summary>
+    /// <summary>
+    /// Reads the targets of the shortcuts (.lnk) just listed, at most 256, off the UI thread: a
+    /// details row is never realized, so without this a link to a folder would not open its list
+    /// (resting, Space, →) until hovered once; cards get there sooner than their realize.
+    /// </summary>
+    private static void ReadLinks(List<CardViewModel> cards)
+    {
+        const int MaxLinks = 256;
+        int count = 0;
+        foreach (var card in cards)
+        {
+            if (card.NeedsLinkRead && ++count <= MaxLinks)
+            {
+                _ = card.EnsureLinkAsync();
+            }
+        }
+    }
+
     private CardViewModel NewEntryCard(in FsEntry e, PathSet pins)
     {
         // The target only for a folder; the name as listed (the same string the shown listing holds).
-        var target = e.IsDirectory ? Location with { Rel = PathTools.JoinRel(Location.Rel, e.Name) } : null;
-        var card = new CardViewModel(_services, e.FullPath, e.IsDirectory ? CardKind.Folder : CardKind.File, target, ItemContext.InnerCard, e.Name)
+        // In ネットワーク and on a computer the entries are computers and shares, not subfolders: each
+        // opens as a root of its own, and is never cut, deleted, renamed or recorded (a drive's context).
+        bool network = IsNetworkPlace;
+        var target = !e.IsDirectory ? null
+            : network ? new NavLocation(Location.Tab, e.FullPath, string.Empty)
+            : Location with { Rel = PathTools.JoinRel(Location.Rel, e.Name) };
+        var card = new CardViewModel(_services, e.FullPath, e.IsDirectory ? CardKind.Folder : CardKind.File, target, network ? ItemContext.Drive : ItemContext.InnerCard, e.Name)
         {
             OwnerTab = Kind,
             IsPinned = pins.Contains(e.FullPath),
@@ -627,7 +670,9 @@ public sealed partial class PaneViewModel : ObservableObject
     private void ApplyFolderSummary(FolderListing listing, int cardCount)
     {
         CountText = $"フォルダ {listing.FolderCount:N0} / ファイル {listing.FileCount:N0}";
-        EmptyText = cardCount == 0 ? "このフォルダは空です。" : null;
+        EmptyText = cardCount == 0
+            ? IsNetworkPlace ? "共有フォルダはありません（C$ などの隠し共有は表示しません）。" : "このフォルダは空です。"
+            : null;
     }
 
     /// <summary>
@@ -1549,12 +1594,21 @@ public sealed partial class PaneViewModel : ObservableObject
             else
             {
                 // A drive keeps its separator ("E:\"), a share is its server and name ("\\nas\share"), a folder is its name.
-                foreach (string folder in PathTools.AncestorsAndSelf(PathTools.ParentOf(rootPath)))
+                // Above a share: its computer and ネットワーク (NetworkPaths.ParentOf), which the file system does not know.
+                var ancestors = PathTools.AncestorsAndSelf(PathTools.ParentOf(rootPath));
+                var network = new List<string>();
+                for (string? up = NetworkPaths.ParentOf(ancestors.Count > 0 ? ancestors[0] : rootPath); up is not null && network.Count < 4; up = NetworkPaths.ParentOf(up))
                 {
-                    items.Add((PathTools.DisplayName(folder), new NavLocation(Location.Tab, folder, string.Empty), folder));
+                    network.Insert(0, up);
                 }
 
-                items.Add((PathTools.DisplayName(rootPath), Location with { Rel = string.Empty }, rootPath));
+                foreach (string folder in network.Concat(ancestors))
+                {
+                    // ネットワーク has no path to show or drop on: no tooltip
+                    items.Add((NetworkPaths.DisplayName(folder), new NavLocation(Location.Tab, folder, string.Empty), NetworkPaths.IsRoot(folder) ? null : folder));
+                }
+
+                items.Add((NetworkPaths.DisplayName(rootPath), Location with { Rel = string.Empty }, NetworkPaths.IsRoot(rootPath) ? null : rootPath));
                 fullPath = rootPath;
             }
 
@@ -1576,7 +1630,7 @@ public sealed partial class PaneViewModel : ObservableObject
             Breadcrumbs = next;
         }
 
-        AddressText = fullPath;
+        AddressText = NetworkPaths.IsRoot(fullPath) ? NetworkPaths.RootName : fullPath;
 
         string SeparatorAfter(int i) =>
             i == items.Count - 1 ? string.Empty

@@ -40,6 +40,24 @@ public sealed partial class EntryRowViewModel : ObservableObject
 
     public bool IsFolder { get; }
 
+    /// <summary>
+    /// The folder this shortcut (.lnk) leads to, once read (the cascade reads the links of a list
+    /// after showing it); null for anything else. The row stays a file: only opening its child list
+    /// and the click go to the folder.
+    /// </summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(OpensAsFolder), nameof(FolderPath), nameof(FolderTarget))]
+    private string? _linkFolder;
+
+    /// <summary>A folder, or a shortcut to one: resting on the row opens its list.</summary>
+    public bool OpensAsFolder => IsFolder || LinkFolder is not null;
+
+    /// <summary>The folder that is listed: <see cref="LinkFolder"/> for a shortcut, else the row's own path.</summary>
+    public string FolderPath => LinkFolder ?? Path;
+
+    /// <summary>Where the folder opens: a folder tab rooted at <see cref="LinkFolder"/> for a shortcut, else <see cref="Target"/>.</summary>
+    public NavLocation FolderTarget => LinkFolder is { } folder ? new NavLocation(TabKind.Folder, folder, string.Empty) : Target;
+
     public long Length { get; }
 
     public DateTime ModifiedUtc { get; }
@@ -165,7 +183,7 @@ public sealed partial class EntryListViewModel : ObservableObject
     {
         if (State == ListState.Loading)
         {
-            StatusText = "応答がありません（待機中…）";
+            StatusText = NetworkPaths.IsRoot(Path) ? "ネットワーク上の PC を探しています…" : "応答がありません（待機中…）";
         }
     }
 
@@ -181,10 +199,13 @@ public sealed partial class EntryListViewModel : ObservableObject
 
         IReadOnlyList<FsEntry> entries = _foldersOnly ? listing.Entries.Where(e => e.IsDirectory).ToList() : listing.Entries;
         var rows = new EntryRowViewModel[entries.Count];
+        bool network = Location.Rel.Length == 0 && NetworkPaths.IsVirtual(Location.Root);
         for (int i = 0; i < rows.Length; i++)
         {
             var e = entries[i];
-            rows[i] = new EntryRowViewModel(e, Location with { Rel = PathTools.JoinRel(Location.Rel, e.Name) }, _icons);
+            // In ネットワーク and on a computer the entries are computers and shares: each opens as a root of its own.
+            var target = network ? new NavLocation(Location.Tab, e.FullPath, string.Empty) : Location with { Rel = PathTools.JoinRel(Location.Rel, e.Name) };
+            rows[i] = new EntryRowViewModel(e, target, _icons);
         }
 
         FolderCount = listing.FolderCount;
