@@ -391,7 +391,7 @@ App
 
 `ThumbMode`：`Image`（枠いっぱいに切り抜き）/ `Shell`（全体を収める）/ `Icon`（中央に原寸）。キャッシュのキーはパス・更新日時・大きさ・要求サイズ（256 / 512 に丸める）・種類。
 
-**同期のマーク**（設定 `show_sync_overlays`）：カードは `Realize` / `Unrealize`、詳細表示の行は `DataContextChanged` で `CardViewModel.ShowOverlay` / `HideOverlay`（対で数える）。表示が 1 つ目になったら `LoadOverlayAsync` → `SyncOverlayCache.GetAsync` → `SetOverlay`（変わったときだけ `SyncOverlaySmall`（16 px・行）/ `SyncOverlayLarge`（32 px・カード）を通知）。自動更新の確認のあと（`AutoRefreshPaneAsync` → `RefreshOverlays`）・設定の OK のあとは、表示中の項目だけ `RefreshOverlay` で読み直す。F5 は `Overlays.Forget()`。
+**同期のマーク**（設定 `show_sync_overlays`）：カードは `Realize` / `Unrealize`、詳細表示の行は `DataContextChanged` で `CardViewModel.ShowOverlay` / `HideOverlay`（対で数える）。表示が 1 つ目になったら `LoadOverlayAsync` → `SyncOverlayCache.GetAsync` → `SetOverlay`（変わったときだけ `SyncOverlaySmall`（16 px・行）/ `SyncOverlayLarge`（32 px・カード）を通知）。自動更新の確認のあと（`AutoRefreshPaneAsync` → `RefreshOverlays`）・設定の OK のあとは、表示中の項目だけ `RefreshOverlay` で読み直す。F5 は `Overlays.Forget()`。詳細表示の追加の列「状態」（`DetailsPropertyColumn.IsSyncMark`）だけは文字でなく絵の列で、`DetailsRowView.BuildSyncMarkCell` が `SyncMark`（`SyncOverlayCache.MarkOf`：48 px の絵を見える画素の正方形に切り抜いたもの）にバインドする。プロパティ `System.StorageProviderUIStatus` は見出しの名前を取るためだけで、値は読まない。
 
 **詳細表示の行（`DetailsRowView`）は `Realize` を呼ばない**。行が使うのは、一覧を作った時点で分かっている名前・更新日時・サイズと、拡張子ごとにキャッシュされる 16 px のアイコン（`IconCache`）・種類の名前（`TypeNameCache`）だけで、サムネイル・カバー探索・中身の件数（`DetailGate`）は動かない。数千件のフォルダでも行ごとの I/O が無い、というのが詳細表示の前提なので、行に「フォルダの中身の数」のような列を足すときは、この前提を崩さない取り方を先に決める。
 

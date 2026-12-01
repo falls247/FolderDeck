@@ -1,5 +1,7 @@
 using System.Collections.Concurrent;
+using System.Windows;
 using System.Windows.Media;
+using System.Windows.Media.Imaging;
 using FolderDeck.Core.Listing;
 using FolderDeck.Core.Paths;
 
@@ -29,6 +31,7 @@ public sealed class SyncOverlayCache : IDisposable
     private readonly TtlCache<string, int> _indexes = new(TimeSpan.FromSeconds(20), 8000, StringComparer.OrdinalIgnoreCase);
     private readonly ConcurrentDictionary<string, Task<int>> _pending = new(StringComparer.OrdinalIgnoreCase);
     private readonly ConcurrentDictionary<(int Overlay, int Size), ImageSource?> _images = new();
+    private readonly ConcurrentDictionary<int, ImageSource?> _marks = new();
 
     /// <summary>The overlay of <paramref name="path"/> when it was read lately (any thread).</summary>
     public bool TryGet(string path, out int overlay) => _indexes.TryGet(path, out overlay);
@@ -73,10 +76,52 @@ public sealed class SyncOverlayCache : IDisposable
             ShellInterop.GetOverlayImage(key.Overlay, key.Size == 16 ? SHIL_SMALL : key.Size == 32 ? SHIL_LARGE : SHIL_EXTRALARGE));
     }
 
+    /// <summary>
+    /// The mark of <paramref name="overlay"/> alone: its 48 px picture cut to the box of its visible
+    /// pixels, so that a small cell (the details view's 状態 column) shows it as large as an icon.
+    /// Null for none. Made once per overlay (UI thread).
+    /// </summary>
+    public ImageSource? MarkOf(int overlay) =>
+        overlay <= 0 ? null : _marks.GetOrAdd(overlay, o => ImageOf(o, 48) is BitmapSource full ? CropToMark(full) : null);
+
     /// <summary>Everything is asked again (F5).</summary>
     public void Forget() => _indexes.Clear();
 
     public void Dispose() => _pool.Dispose();
+
+    private static ImageSource? CropToMark(BitmapSource full)
+    {
+        var bgra = full.Format == PixelFormats.Bgra32 || full.Format == PixelFormats.Pbgra32 ? full : new FormatConvertedBitmap(full, PixelFormats.Bgra32, null, 0);
+        int width = bgra.PixelWidth, height = bgra.PixelHeight, stride = width * 4;
+        var pixels = new byte[stride * height];
+        bgra.CopyPixels(pixels, stride, 0);
+        int left = width, top = height, right = -1, bottom = -1;
+        for (int y = 0; y < height; y++)
+        {
+            for (int x = 0; x < width; x++)
+            {
+                if (pixels[(y * stride) + (x * 4) + 3] > 16)
+                {
+                    left = Math.Min(left, x);
+                    right = Math.Max(right, x);
+                    top = Math.Min(top, y);
+                    bottom = Math.Max(bottom, y);
+                }
+            }
+        }
+
+        if (right < 0)
+        {
+            return null;
+        }
+
+        int side = Math.Max(right - left, bottom - top) + 1; // square, so that the mark keeps its shape at 16 x 16
+        int x0 = Math.Clamp(left, 0, Math.Max(0, width - side));
+        int y0 = Math.Clamp(bottom + 1 - side, 0, Math.Max(0, height - side));
+        var cropped = new CroppedBitmap(bgra, new Int32Rect(x0, y0, Math.Min(side, width), Math.Min(side, height)));
+        cropped.Freeze();
+        return cropped;
+    }
 
     private async Task<int> LoadAsync(string path, CancellationToken cancellationToken)
     {

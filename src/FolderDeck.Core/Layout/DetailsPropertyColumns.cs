@@ -4,9 +4,11 @@ namespace FolderDeck.Core.Layout;
 /// One extra column of the details view: a Windows property shown as Explorer shows it.
 /// <paramref name="Id"/> is the key in settings.json (<c>details_extra_columns</c>, <c>details_columns</c>),
 /// <paramref name="CanonicalName"/> the property system's name, <paramref name="Title"/> the header
-/// until Windows' own (localized) name is read.
+/// until Windows' own (localized) name is read. <paramref name="IsSyncMark"/>: the cell shows the item's cloud
+/// sync mark (the shell icon overlay, App's SyncOverlayCache), not the property's text: the property is only
+/// read for the header's name (Google Drive's streamed drive leaves it empty, its overlay is the only sign).
 /// </summary>
-public sealed record DetailsPropertyColumn(string Id, string CanonicalName, string Title, double DefaultWidth, bool AlignRight = false);
+public sealed record DetailsPropertyColumn(string Id, string CanonicalName, string Title, double DefaultWidth, bool AlignRight = false, bool IsSyncMark = false);
 
 /// <summary>
 /// The extra columns of the details view, as in Explorer's column chooser (the header's right-click
@@ -28,6 +30,7 @@ public static class DetailsPropertyColumns
         new("tags", "System.Keywords", "タグ", 130),
         new("duration", "System.Media.Duration", "長さ", 80, AlignRight: true),
         new("rating", "System.Rating", "評価", 90),
+        new("sync_status", "System.StorageProviderUIStatus", "状態", 50, IsSyncMark: true),
     ];
 
     public static DetailsPropertyColumn? ById(string? id)

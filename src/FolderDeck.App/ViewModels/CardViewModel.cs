@@ -262,6 +262,9 @@ public sealed partial class CardViewModel : ObservableObject
     /// <summary>The overlay for a 32 px corner of a card, null for none.</summary>
     public ImageSource? SyncOverlayLarge => _services.Overlays.ImageOf(_overlay, 32);
 
+    /// <summary>The mark alone (the overlay without its empty margin), for the details view's 状態 column; null for none.</summary>
+    public ImageSource? SyncMark => _services.Overlays.MarkOf(_overlay);
+
     /// <summary>
     /// A view shows this item (a realized card, a details row bound to it): its overlay is read, and
     /// read again by <see cref="RefreshOverlay"/> while it is shown. Paired with <see cref="HideOverlay"/>.
@@ -328,6 +331,7 @@ public sealed partial class CardViewModel : ObservableObject
         _overlay = overlay;
         OnPropertyChanged(nameof(SyncOverlaySmall));
         OnPropertyChanged(nameof(SyncOverlayLarge));
+        OnPropertyChanged(nameof(SyncMark));
     }
 
     /// <summary>更新日時 column: <c>yyyy/MM/dd HH:mm</c> in local time, empty when the time is not known.</summary>
