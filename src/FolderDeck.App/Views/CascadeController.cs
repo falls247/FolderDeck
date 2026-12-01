@@ -673,6 +673,11 @@ public sealed class CascadeController
             return; // Shift is part of the held preview's keys (Shift + Enter / F3)
         }
 
+        if (_preview?.View.IsMouseOver == true)
+        {
+            return; // on the preview, Ctrl is its own (Ctrl + wheel zooms a rendered Markdown file): nothing is being selected
+        }
+
         if (IsOpen && (_card is not null || _anchorItem is { YieldsToModifiers: true }))
         {
             CloseAll();
@@ -2187,6 +2192,12 @@ public sealed class CascadeController
             // Word / Excel / text: the text itself first. A document without text (or a "text"
             // file that turns out binary, like a .ts video) falls back to a picture below.
             string? emptyNote = null;
+            if (kind == PreviewKind.Text && MarkdownRenderer.IsMarkdownFile(row.Name) && _services.Stores.Settings.Current.MarkdownPreview
+                && await ShowMarkdownAsync(preview, dpiScale))
+            {
+                return; // rendered (MD プレビューを有効化する); a file it cannot read shows as lines below
+            }
+
             if (kind == PreviewKind.Pdf)
             {
                 // The page count goes on the info line when it comes; the picture is not held up for it.
@@ -2407,6 +2418,69 @@ public sealed class CascadeController
         {
             preview.Model.Fail(reason);
         }
+    }
+
+    /// <summary>
+    /// A Markdown file rendered (setting MD プレビューを有効化する): the whole file (up to 1 MB, cached) is parsed off
+    /// the UI thread, then drawn here (MarkdownRenderer). True when shown or the preview is gone; false when
+    /// the file could not be read or is empty (the caller shows it as lines).
+    /// </summary>
+    private async Task<bool> ShowMarkdownAsync(Preview preview, double dpiScale)
+    {
+        var row = preview.Row;
+        var token = preview.Cts.Token;
+        var text = await _previewTexts.GetDocumentAsync(row.Path, row.ModifiedUtc, row.Length, token);
+        if (!ReferenceEquals(_preview, preview))
+        {
+            return true;
+        }
+
+        if (text is not { IsEmpty: false })
+        {
+            return false;
+        }
+
+        var document = await Task.Run(() => MarkdownRenderer.Parse(text.Text), token);
+        if (!ReferenceEquals(_preview, preview))
+        {
+            return true;
+        }
+
+        double width = preview.View.MarkdownWidth;
+        int pixels = PreviewSizes.PictureBucket(preview.View.Size, width * dpiScale);
+        var renderer = new MarkdownRenderer(Path.GetDirectoryName(row.Path) ?? string.Empty, width, path => LoadMarkdownImageAsync(path, pixels, token));
+        var page = renderer.Render(document);
+        preview.Model.ShowMarkdown(text, document);
+        preview.Model.IsTruncated |= renderer.Truncated;
+        preview.View.SetMarkdown(page);
+        return true;
+    }
+
+    /// <summary>
+    /// A picture of a rendered Markdown file: a local file only, never an online-only one (it would be
+    /// downloaded), decoded like a card's picture. Null when it cannot be shown (the alternative text stays).
+    /// </summary>
+    private async Task<ImageSource?> LoadMarkdownImageAsync(string path, int pixels, CancellationToken token)
+    {
+        var file = await Task.Run(() =>
+        {
+            try
+            {
+                var info = new FileInfo(path);
+                return info.Exists && !FileContent.IsCloudOnly(path) ? info : null;
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
+            {
+                return null;
+            }
+        }, token);
+        if (file is null)
+        {
+            return null;
+        }
+
+        var result = await _services.Thumbnails.GetAsync(path, ThumbSource.File, pixels, ThumbnailService.IconPixelsBase, file.LastWriteTimeUtc, file.Length, token);
+        return result.Mode is ThumbMode.Image or ThumbMode.Shell ? result.Image : null;
     }
 
     /// <summary>Shows an extracted excerpt; false when there is none to show (the caller tries a picture).</summary>

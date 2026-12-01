@@ -153,7 +153,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File tools\make-feature-fixture.p
 `find_cases.txt` には次の行がある。
 - 大文字・小文字・全角・かなの違い
 - ガとｶﾞ
-- 31・151・251 文字目の一致。251 文字目は 200 文字で切るため表示されない
+- 31・151・251・1051 文字目の一致。251 文字目は横にスクロールすると見える。1051 文字目は 1 行を 1,000 文字で切るため表示されない
 
 読み込み中に追記されるファイルを試すには、`_fixture_info.txt` にある 1 行のコマンドを使います。`caps\growing.log` に 0.5 秒ごとに追記します（Ctrl+C で止める）。
 

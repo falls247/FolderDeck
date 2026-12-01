@@ -40,6 +40,7 @@ public partial class PreviewView : UserControl
             Picture.MaxHeight = BodyMaxHeight;
             Document.MaxHeight = BodyMaxHeight;
             LinesClip.MaxHeight = BodyMaxHeight;
+            MarkdownClip.MaxHeight = BodyMaxHeight;
             SearchStatusText.MaxWidth = SearchStatusMaxWidth;
         }
     }
@@ -56,6 +57,9 @@ public partial class PreviewView : UserControl
 
     /// <summary>Width available to the picture: card width − padding − border.</summary>
     public double ImageWidth => CardWidth - CardChrome;
+
+    /// <summary>The wrap width of a rendered Markdown file: the picture's width less room for the vertical scroll bar.</summary>
+    public double MarkdownWidth => ImageWidth - 14;
 
     /// <summary>Most height of the picture / text / table area (DIP).</summary>
     public double BodyMaxHeight => PreviewSizes.BodyMaxHeight(_size);
@@ -93,6 +97,12 @@ public partial class PreviewView : UserControl
         PictureFrame.MouseLeftButtonUp += OnPictureRelease;
         PictureFrame.LostMouseCapture += (_, _) => _panning = false;
         Picture.SizeChanged += (_, _) => ResetZoom(); // another picture (a larger one arrived): back to the whole of it
+        MarkdownClip.PreviewMouseWheel += OnMarkdownWheel;
+        MarkdownFrame.MouseLeftButtonDown += OnMarkdownPress; // before Card's: a press on a zoomed page pans it
+        MarkdownFrame.MouseMove += OnMarkdownMove;
+        MarkdownFrame.MouseLeftButtonUp += OnMarkdownRelease;
+        MarkdownFrame.LostMouseCapture += (_, _) => _markdownPanning = false;
+        MarkdownClip.ScrollChanged += (_, e) => e.Handled = true; // its own scrolling: not the card's
         AddHandler(MouseWheelEvent, new MouseWheelEventHandler((_, e) => e.Handled = true), handledEventsToo: true);
         Card.MouseLeftButtonDown += (_, e) =>
         {
@@ -141,7 +151,7 @@ public partial class PreviewView : UserControl
 
         // The text lines clip the same way until reading on; then the wheel scrolls the lines (their
         // own scroll viewer takes it), and nearing their end asks for more.
-        LinesClip.PreviewMouseWheel += (_, e) => e.Handled = !_reading;
+        LinesClip.PreviewMouseWheel += OnLinesWheel;
         LinesClip.ScrollChanged += (_, e) =>
         {
             e.Handled = true;
@@ -271,7 +281,7 @@ public partial class PreviewView : UserControl
         {
             var box = new TextBox
             {
-                MaxLength = 200, // a line shows at most 200 characters (TextPreview)
+                MaxLength = TextPreview.MaxLineChars, // a line shows at most this many characters
                 FontSize = 12,
                 Padding = new Thickness(6, 1, 6, 1),
                 Tag = "プレビュー内を検索",
@@ -451,6 +461,25 @@ public partial class PreviewView : UserControl
         LinesFrame.Height = Math.Max(0, Math.Min(LinesFrame.ActualHeight, shown));
     }
 
+    /// <summary>
+    /// The wheel over the text lines: Shift + wheel scrolls long lines sideways (always); the plain wheel
+    /// scrolls them up and down once reading on (their own scroll viewer takes it), and before that does nothing.
+    /// </summary>
+    private void OnLinesWheel(object sender, MouseWheelEventArgs e)
+    {
+        if ((Keyboard.Modifiers & ModifierKeys.Shift) != 0 && LinesList.Template?.FindName("PART_Scroll", LinesList) is ScrollViewer scroll)
+        {
+            e.Handled = true;
+            scroll.ScrollToHorizontalOffset(scroll.HorizontalOffset - (e.Delta * LinesWheelPixels / 120.0));
+            return;
+        }
+
+        e.Handled = !_reading;
+    }
+
+    /// <summary>One Shift + wheel notch scrolls the lines sideways this far (DIP).</summary>
+    private const double LinesWheelPixels = 60;
+
     /// <summary>The visible card (without the shadow margin).</summary>
     public FrameworkElement CardElement => Card;
 
@@ -590,6 +619,122 @@ public partial class PreviewView : UserControl
         }
 
         SetZoom(Matrix.Identity);
+    }
+
+    // ---- the rendered Markdown file --------------------------------------------------------------
+
+    /// <summary>Zoom range of a rendered Markdown file (1 = the wrap width fits the card).</summary>
+    private const double MarkdownMinZoom = 0.5;
+
+    private const double MarkdownMaxZoom = 4;
+
+    /// <summary>One wheel notch scrolls the page this far (DIP), as a list scrolls three lines.</summary>
+    private const double MarkdownWheelPixels = 48;
+
+    private bool _markdownPanning;
+    private bool _markdownMoved;
+    private Point _markdownFrom;
+    private Vector _markdownStart;
+
+    /// <summary>The rendered file is zoomed in: a press pans it instead of opening or dragging the file.</summary>
+    private bool IsMarkdownZoomed => MarkdownZoom.ScaleX > 1.001;
+
+    /// <summary>Shows a rendered Markdown file (MarkdownRenderer's panel), from the top at 100 %.</summary>
+    public void SetMarkdown(FrameworkElement page)
+    {
+        MarkdownHost.Content = page;
+        SetMarkdownZoom(1);
+        MarkdownClip.ScrollToHome();
+    }
+
+    /// <summary>The wheel scrolls the page; Ctrl + wheel zooms it around the pointer (the pointed place stays under it).</summary>
+    private void OnMarkdownWheel(object sender, MouseWheelEventArgs e)
+    {
+        if (MarkdownHost.Content is null)
+        {
+            return;
+        }
+
+        e.Handled = true;
+        if ((Keyboard.Modifiers & ModifierKeys.Control) == 0)
+        {
+            MarkdownClip.ScrollToVerticalOffset(MarkdownClip.VerticalOffset - (e.Delta * MarkdownWheelPixels / 120.0));
+            return;
+        }
+
+        double from = MarkdownZoom.ScaleX;
+        double to = Math.Clamp(from * Math.Pow(ZoomStep, e.Delta / 120.0), MarkdownMinZoom, MarkdownMaxZoom);
+        if (Math.Abs(to - from) < 0.0001)
+        {
+            return;
+        }
+
+        Point inView = e.GetPosition(MarkdownClip);
+        Point at = e.GetPosition(MarkdownHost); // the page's own (untransformed) coordinates
+        SetMarkdownZoom(to);
+        MarkdownClip.UpdateLayout();
+        MarkdownClip.ScrollToHorizontalOffset((at.X * to) - inView.X);
+        MarkdownClip.ScrollToVerticalOffset((at.Y * to) - inView.Y);
+    }
+
+    private void SetMarkdownZoom(double scale)
+    {
+        MarkdownZoom.ScaleX = scale;
+        MarkdownZoom.ScaleY = scale;
+        bool zoomed = Math.Abs(scale - 1) > 0.001;
+        MarkdownFrame.Cursor = scale > 1.001 ? Cursors.SizeAll : null;
+        MarkdownZoomBadge.Visibility = zoomed ? Visibility.Visible : Visibility.Collapsed;
+        MarkdownZoomText.Text = $"{scale * 100:0}%";
+    }
+
+    private void OnMarkdownPress(object sender, MouseButtonEventArgs e)
+    {
+        if (!IsMarkdownZoomed || IsOnScrollBar(e.OriginalSource))
+        {
+            return; // at 100 % or smaller: the card's press opens or drags the file as before
+        }
+
+        e.Handled = true;
+        _pressed = false;
+        _markdownPanning = MarkdownFrame.CaptureMouse();
+        _markdownMoved = false;
+        _markdownFrom = e.GetPosition(MarkdownFrame);
+        _markdownStart = new Vector(MarkdownClip.HorizontalOffset, MarkdownClip.VerticalOffset);
+    }
+
+    private void OnMarkdownMove(object sender, MouseEventArgs e)
+    {
+        if (!_markdownPanning)
+        {
+            return;
+        }
+
+        e.Handled = true; // not the card's drag gesture
+        Vector moved = e.GetPosition(MarkdownFrame) - _markdownFrom;
+        if (!_markdownMoved && FileDrag.IsDragGesture(moved.X, moved.Y, SystemParameters.MinimumHorizontalDragDistance, SystemParameters.MinimumVerticalDragDistance))
+        {
+            _markdownMoved = true;
+        }
+
+        MarkdownClip.ScrollToHorizontalOffset(_markdownStart.X - moved.X);
+        MarkdownClip.ScrollToVerticalOffset(_markdownStart.Y - moved.Y);
+    }
+
+    private void OnMarkdownRelease(object sender, MouseButtonEventArgs e)
+    {
+        if (!_markdownPanning)
+        {
+            return;
+        }
+
+        e.Handled = true;
+        bool click = !_markdownMoved;
+        _markdownPanning = false;
+        MarkdownFrame.ReleaseMouseCapture();
+        if (click)
+        {
+            Clicked?.Invoke(this); // a press and release without moving still opens the file
+        }
     }
 
     private void TryStartDrag(MouseEventArgs e)

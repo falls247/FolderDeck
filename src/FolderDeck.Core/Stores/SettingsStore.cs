@@ -589,6 +589,13 @@ public sealed class AppSettings
     /// </summary>
     public bool ShowSyncOverlays { get; set; } = true;
 
+    /// <summary>
+    /// MD プレビューを有効化する: the preview of a Markdown file (.md / .markdown) is the rendered document
+    /// (headings, lists, tables, code, local pictures; it scrolls and Ctrl + wheel zooms it) (on), or its
+    /// lines in colour like any text file (off, the default).
+    /// </summary>
+    public bool MarkdownPreview { get; set; }
+
     public static int ClampCardSize(int value) => Snap(value, CardSizeMin, CardSizeMax, CardSizeStep);
 
     public static int ClampTextScale(int value) => Snap(value, TextScaleMin, TextScaleMax, TextScaleStep);

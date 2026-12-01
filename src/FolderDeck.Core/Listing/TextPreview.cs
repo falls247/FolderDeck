@@ -80,6 +80,15 @@ public readonly record struct TextPosition(long Offset, TextCoding Coding, bool 
 /// <param name="BytesRead">Bytes of the file this chunk took (skipped ones included).</param>
 public sealed record TextChunk(IReadOnlyList<string> Lines, TextPosition? Next, long BytesRead);
 
+/// <summary>A whole text file (up to a size; see <see cref="TextPreview.ReadDocument"/>), for a rendered preview (Markdown).</summary>
+/// <param name="Text">The decoded text as it is (line breaks, tabs and all), without a BOM.</param>
+/// <param name="Truncated">The file goes on past the bytes read.</param>
+/// <param name="LineCount">Lines in <paramref name="Text"/> (as <see cref="TextExcerpt.LineCount"/> counts them).</param>
+public sealed record TextDocument(string Text, bool Truncated, string EncodingName, int LineCount)
+{
+    public bool IsEmpty => string.IsNullOrWhiteSpace(Text);
+}
+
 /// <summary>
 /// Reads the start of a plain-text file for the hover preview. Only the first bytes are read;
 /// the encoding is the BOM's (UTF-8 / UTF-16), else UTF-8 when the bytes are valid UTF-8, else
@@ -90,8 +99,8 @@ public sealed record TextChunk(IReadOnlyList<string> Lines, TextPosition? Next, 
 /// </summary>
 public static class TextPreview
 {
-    /// <summary>Lines longer than this are cut and end with "…".</summary>
-    public const int MaxLineChars = 200;
+    /// <summary>Lines longer than this are cut and end with "…" (the preview scrolls long lines sideways up to here).</summary>
+    public const int MaxLineChars = 1000;
 
     private const int TabWidth = 4;
 
@@ -162,6 +171,42 @@ public static class TextPreview
 
             var (continuation, lastLineContinues) = ContinuationOf(bytes[decoded.BodyStart..], decoded.Coding, decoded.BodyStart, lines.Count, cut);
             return excerpt with { Continuation = continuation, LastLineContinues = lastLineContinues };
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException
+            or OperationCanceledException or System.Security.SecurityException)
+        {
+            return null;
+        }
+    }
+
+    /// <summary>
+    /// The first <paramref name="maxBytes"/> bytes of the file decoded as a whole (as <see cref="Read"/> judges
+    /// the encoding), or null when it is cloud-only (not opened), missing, unreadable or binary. Never throws.
+    /// </summary>
+    public static TextDocument? ReadDocument(string path, int maxBytes = 1024 * 1024, CancellationToken cancellationToken = default)
+    {
+        if (FileContent.IsCloudOnly(path))
+        {
+            return null;
+        }
+
+        try
+        {
+            maxBytes = Math.Clamp(maxBytes, 16, Array.MaxLength - 1);
+            using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete, 4096, FileOptions.SequentialScan);
+            byte[] buffer = new byte[(int)Math.Min(maxBytes + 1L, Math.Max(16, stream.Length + 1))];
+            int count = 0;
+            int read;
+            while (count < buffer.Length && (read = stream.Read(buffer, count, buffer.Length - count)) > 0)
+            {
+                count += read;
+            }
+
+            cancellationToken.ThrowIfCancellationRequested();
+            bool cut = count > maxBytes;
+            return Decode(new ReadOnlySpan<byte>(buffer, 0, Math.Min(count, maxBytes)), cut) is { } decoded
+                ? new TextDocument(decoded.Text, cut, decoded.EncodingName, CountLines(decoded.Text))
+                : null;
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException
             or OperationCanceledException or System.Security.SecurityException)

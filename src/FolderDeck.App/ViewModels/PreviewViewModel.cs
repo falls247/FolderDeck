@@ -20,13 +20,16 @@ public enum PreviewContent
 
     /// <summary>The top-left cells of a workbook's first sheet.</summary>
     Table,
+
+    /// <summary>A Markdown file rendered (setting MD プレビューを有効化する): <see cref="PreviewViewModel.Markdown"/>.</summary>
+    Markdown,
 }
 
 /// <summary>The preview shown next to a previewable file row of the cascade.</summary>
 public sealed partial class PreviewViewModel : ObservableObject
 {
     [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(ShowStatus), nameof(ShowDocument), nameof(HasLines), nameof(ShowDocumentBlocks))]
+    [NotifyPropertyChangedFor(nameof(ShowStatus), nameof(ShowDocument), nameof(HasLines), nameof(ShowDocumentBlocks), nameof(HasMarkdown))]
     private PreviewContent _content;
 
     [ObservableProperty]
@@ -57,6 +60,10 @@ public sealed partial class PreviewViewModel : ObservableObject
 
     [ObservableProperty]
     private SheetExcerpt? _sheet;
+
+    /// <summary>The parsed Markdown file (<see cref="PreviewContent.Markdown"/>); PreviewView draws it (MarkdownRenderer).</summary>
+    [ObservableProperty]
+    private Markdig.Syntax.MarkdownDocument? _markdown;
 
     /// <summary>Above a table: "sheet name（ほか N シート）".</summary>
     [ObservableProperty]
@@ -101,13 +108,16 @@ public sealed partial class PreviewViewModel : ObservableObject
     public bool ShowStatus => Content == PreviewContent.None;
 
     /// <summary>Text or table content (the footer line belongs to it).</summary>
-    public bool ShowDocument => Content is PreviewContent.Text or PreviewContent.Table;
+    public bool ShowDocument => Content is PreviewContent.Text or PreviewContent.Table or PreviewContent.Markdown;
 
     /// <summary>A text file's lines (in their own area, which can scroll once reading on).</summary>
     public bool HasLines => Content == PreviewContent.Text && Lines is not null;
 
     /// <summary>A Word document's paragraphs or a sheet (laid out in the clipped document area).</summary>
-    public bool ShowDocumentBlocks => ShowDocument && !HasLines;
+    public bool ShowDocumentBlocks => Content is PreviewContent.Text or PreviewContent.Table && !HasLines;
+
+    /// <summary>A rendered Markdown file (its own area: it scrolls, zooms and pans).</summary>
+    public bool HasMarkdown => Content == PreviewContent.Markdown && Markdown is not null;
 
     public bool ShowCaption => Caption.Length > 0;
 
@@ -118,10 +128,33 @@ public sealed partial class PreviewViewModel : ObservableObject
         Content = PreviewContent.Image;
     }
 
+    /// <summary>How the lines are coloured (by the file's extension; None: plain).</summary>
+    private SyntaxLanguage _language;
+
+    /// <summary>The colouring's state after the last line, and before it (for <see cref="ReplaceLast"/>).</summary>
+    private LexState _state;
+
+    private LexState _stateBeforeLast;
+
+    /// <summary>A line as shown, coloured after the lines before it (lines are only appended, in order).</summary>
+    private PreviewLine Coloured(string text)
+    {
+        var line = new PreviewLine(text);
+        if (_language != SyntaxLanguage.None)
+        {
+            _stateBeforeLast = _state;
+            line.Spans = SyntaxHighlight.Tokenize(text, _language, ref _state);
+        }
+
+        return line;
+    }
+
     public void ShowLines(TextExcerpt text)
     {
         Excerpt = text;
-        Lines = new ObservableCollection<PreviewLine>(text.Lines.Select(line => new PreviewLine(line)));
+        _language = SyntaxHighlight.LanguageOf(Row.Name);
+        _state = default;
+        Lines = new ObservableCollection<PreviewLine>(text.Lines.Select(Coloured));
         IsTruncated = text.Truncated;
         SetDetail(text.LineCountText);
         IsLoading = false;
@@ -138,7 +171,7 @@ public sealed partial class PreviewViewModel : ObservableObject
 
         foreach (string line in lines)
         {
-            shown.Add(new PreviewLine(line));
+            shown.Add(Coloured(line));
         }
     }
 
@@ -147,6 +180,12 @@ public sealed partial class PreviewViewModel : ObservableObject
     {
         if (Lines is { Count: > 0 } shown)
         {
+            if (_language != SyntaxLanguage.None)
+            {
+                _state = _stateBeforeLast;
+                shown[^1].Spans = SyntaxHighlight.Tokenize(line, _language, ref _state);
+            }
+
             shown[^1].Text = line;
         }
     }
@@ -154,6 +193,16 @@ public sealed partial class PreviewViewModel : ObservableObject
     /// <summary>The info line's count while reading on: "N 行以上", and "N 行" once the whole file is read.</summary>
     public void SetLineCount(int count, bool complete) =>
         SetDetail(complete ? $"{count:N0} 行" : $"{count:N0} 行以上");
+
+    /// <summary>A Markdown file, rendered: <paramref name="document"/> parsed from <paramref name="text"/>.</summary>
+    public void ShowMarkdown(TextDocument text, Markdig.Syntax.MarkdownDocument document)
+    {
+        Markdown = document;
+        IsTruncated = text.Truncated;
+        SetDetail($"{text.LineCount:N0} 行{(text.Truncated ? "以上" : string.Empty)}");
+        IsLoading = false;
+        Content = PreviewContent.Markdown;
+    }
 
     public void ShowParagraphs(WordExcerpt document)
     {

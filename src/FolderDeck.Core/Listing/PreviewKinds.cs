@@ -61,7 +61,7 @@ public static class PreviewKinds
     private static readonly HashSet<string> TextExtensions = new(StringComparer.OrdinalIgnoreCase)
     {
         // notes, logs, data
-        ".txt", ".text", ".log", ".md", ".markdown", ".rst", ".adoc", ".csv", ".tsv", ".json", ".jsonc", ".json5", ".ndjson",
+        ".txt", ".text", ".log", ".md", ".markdown", ".rst", ".adoc", ".csv", ".tsv", ".json", ".jsonc", ".json5", ".ndjson", ".jsonl",
         ".xml", ".yaml", ".yml", ".ini", ".cfg", ".conf", ".config", ".toml", ".properties", ".env", ".editorconfig",
         ".gitignore", ".gitattributes", ".srt", ".vtt", ".ass", ".diff", ".patch", ".tex", ".bib", ".reg", ".inf",
 
