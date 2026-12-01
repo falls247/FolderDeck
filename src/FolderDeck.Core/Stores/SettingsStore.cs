@@ -582,6 +582,13 @@ public sealed class AppSettings
     /// </summary>
     public bool ShowCardPreviews { get; set; } = true;
 
+    /// <summary>
+    /// クラウドの同期状態を表示する: cards and details rows show the shell icon overlay of their item as
+    /// Explorer does (the sync marks of OneDrive, Google Drive…) (on, the default), or none (off: the
+    /// overlay handlers are not asked).
+    /// </summary>
+    public bool ShowSyncOverlays { get; set; } = true;
+
     public static int ClampCardSize(int value) => Snap(value, CardSizeMin, CardSizeMax, CardSizeStep);
 
     public static int ClampTextScale(int value) => Snap(value, TextScaleMin, TextScaleMax, TextScaleStep);

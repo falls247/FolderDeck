@@ -213,6 +213,8 @@ public sealed partial class MainViewModel
                         View?.ScrollTo(tab, offset); // the items view rebuilt its rows: stay where the user was
                     }
 
+                    RefreshOverlays([tab]); // a sync changes the marks, not the listing (ListingChanges ignores the attributes)
+
                     break;
                 case ListingStatus.NotFound:
                     if (!PathTools.Comparer.Equals(path, state.MissingPath))
@@ -263,6 +265,21 @@ public sealed partial class MainViewModel
         catch (Exception ex) when (ex is ArgumentException or IOException)
         {
             return false;
+        }
+    }
+
+    /// <summary>
+    /// The shown items of <paramref name="panes"/> read their shell icon overlays (cloud sync marks)
+    /// again: the items not shown do nothing (<see cref="CardViewModel.RefreshOverlay"/>).
+    /// </summary>
+    private static void RefreshOverlays(IEnumerable<PaneViewModel> panes)
+    {
+        foreach (var pane in panes)
+        {
+            foreach (var card in pane.Cards)
+            {
+                card.RefreshOverlay();
+            }
         }
     }
 

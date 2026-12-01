@@ -1,0 +1,108 @@
+using System.Collections.Concurrent;
+using System.Windows.Media;
+using FolderDeck.Core.Listing;
+using FolderDeck.Core.Paths;
+
+namespace FolderDeck.Shell;
+
+/// <summary>
+/// The shell icon overlays of items as Explorer draws them (the cloud sync marks of OneDrive,
+/// Google Drive…: on Google Drive's streamed drive they are the only sign of the sync state, its
+/// files have neither the cloud attributes nor the storage provider properties). Overlay handlers
+/// are other apps' code (Google Drive's asks its own process) and may be slow or hang, so they run
+/// on workers of their own, with a short timeout, apart from the icons and the thumbnails.
+/// The index is cached per path for a short time only: a sync changes it without changing the
+/// listing (<see cref="ListingChanges"/> ignores the attributes), so shown items ask again on every
+/// poll of the auto refresh once it has expired. The pictures are cached per index and size.
+/// </summary>
+public sealed class SyncOverlayCache : IDisposable
+{
+    private static readonly TimeSpan CallTimeout = TimeSpan.FromSeconds(3);
+
+    /// <summary>
+    /// Shortcuts: their only overlay is the shell's arrow, which their icon and thumbnail carry already
+    /// (and <c>SHGetIconOverlayIndex</c>, which would tell the arrow from a sync mark, answers -1 here).
+    /// </summary>
+    private static readonly HashSet<string> Shortcuts = new(StringComparer.OrdinalIgnoreCase) { ".lnk", ".url", ".pif", ".appref-ms", ".website" };
+
+    private readonly StaWorkerPool _pool = new(2, "Overlays", ThreadPriority.BelowNormal);
+    private readonly TtlCache<string, int> _indexes = new(TimeSpan.FromSeconds(20), 8000, StringComparer.OrdinalIgnoreCase);
+    private readonly ConcurrentDictionary<string, Task<int>> _pending = new(StringComparer.OrdinalIgnoreCase);
+    private readonly ConcurrentDictionary<(int Overlay, int Size), ImageSource?> _images = new();
+
+    /// <summary>The overlay of <paramref name="path"/> when it was read lately (any thread).</summary>
+    public bool TryGet(string path, out int overlay) => _indexes.TryGet(path, out overlay);
+
+    /// <summary>
+    /// The overlay index of <paramref name="path"/> (0: none; -1: not known, the call was dropped or
+    /// no worker was free: keep what is shown). A call not started when <paramref name="cancellationToken"/>
+    /// fires is dropped (an item scrolled away); another caller waiting for it gets -1 too.
+    /// </summary>
+    public Task<int> GetAsync(string path, CancellationToken cancellationToken)
+    {
+        if (_indexes.TryGet(path, out int overlay))
+        {
+            return Task.FromResult(overlay);
+        }
+
+        if (Shortcuts.Contains(PathTools.ExtensionOf(path)))
+        {
+            return Task.FromResult(0);
+        }
+
+        return _pending.GetOrAdd(path, p => LoadAsync(p, cancellationToken));
+    }
+
+    /// <summary>
+    /// The picture of <paramref name="overlay"/> for an icon of <paramref name="sizePx"/> pixels
+    /// (16, 32 or 48: the system image lists), null for none. Read once per size (UI thread: the
+    /// system image list is in this process, no handler is asked).
+    /// </summary>
+    public ImageSource? ImageOf(int overlay, int sizePx)
+    {
+        if (overlay <= 0)
+        {
+            return null;
+        }
+
+        const int SHIL_LARGE = 0;
+        const int SHIL_SMALL = 1;
+        const int SHIL_EXTRALARGE = 2;
+        int size = sizePx <= 16 ? 16 : sizePx <= 32 ? 32 : 48;
+        return _images.GetOrAdd((overlay, size), key =>
+            ShellInterop.GetOverlayImage(key.Overlay, key.Size == 16 ? SHIL_SMALL : key.Size == 32 ? SHIL_LARGE : SHIL_EXTRALARGE));
+    }
+
+    /// <summary>Everything is asked again (F5).</summary>
+    public void Forget() => _indexes.Clear();
+
+    public void Dispose() => _pool.Dispose();
+
+    private async Task<int> LoadAsync(string path, CancellationToken cancellationToken)
+    {
+        try
+        {
+            int overlay = await _pool.RunAsync(() => ShellInterop.GetOverlayIndex(ShellActions.ShellPath(path)), cancellationToken, CallTimeout)
+                .ConfigureAwait(false);
+            _indexes.Set(path, overlay);
+            return overlay;
+        }
+        catch (QueueTimeoutException)
+        {
+            return -1; // no worker was free: asked again when shown again
+        }
+        catch (OperationCanceledException)
+        {
+            return -1;
+        }
+        catch (Exception)
+        {
+            _indexes.Set(path, 0); // a handler that hangs or fails is not asked again until the entry expires
+            return 0;
+        }
+        finally
+        {
+            _pending.TryRemove(path, out _);
+        }
+    }
+}

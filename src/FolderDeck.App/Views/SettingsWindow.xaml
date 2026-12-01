@@ -152,6 +152,9 @@
                     <CheckBox Content="カード内にプレビューを表示する" IsChecked="{Binding ShowCardPreviews}" />
                     <TextBlock Text="オンにすると、テキストのファイル（.txt・.bat・.json など）のカードに、アイコンの代わりに先頭の行を表示します。オフのときはアイコンだけを表示し、カードのためにファイルを読みません。OK を押すと切り替わります。"
                                Style="{StaticResource Help}" Margin="20,0,0,8" />
+                    <CheckBox Content="クラウドの同期状態を表示する" IsChecked="{Binding ShowSyncOverlays}" />
+                    <TextBlock Text="オンにすると、OneDrive・Google Drive などの同期状態のマークを、エクスプローラーと同じようにカードの左下と詳細表示のアイコンに重ねて表示します。オフのときは表示せず、同期アプリへの問い合わせもしません。OK を押すと切り替わります。"
+                               Style="{StaticResource Help}" Margin="20,0,0,8" />
                     <CheckBox Content="カード表示でクロップする" IsChecked="{Binding CropCardThumbnails}" />
                     <TextBlock Text="オンにすると、画像のプレビューをカードの枠いっぱいに拡大し、はみ出した部分を切り取ります。オフのときは、画像の全体を枠の中に収めます（正方形のカードなら正方形の画像はどこも切り取られません）。OK を押すと切り替わります。"
                                Style="{StaticResource Help}" Margin="20,0,0,0" />

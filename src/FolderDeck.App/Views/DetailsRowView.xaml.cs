@@ -247,6 +247,8 @@ public partial class DetailsRowView : UserControl
         }
 
         (e.OldValue as CardViewModel)?.CancelPropertyReads(); // a recycled row: the old item's reads are not wanted
+        (e.OldValue as CardViewModel)?.HideOverlay();
+        (e.NewValue as CardViewModel)?.ShowOverlay();
 
         _pointer.ItemChanged();
         _vm = e.NewValue as CardViewModel;

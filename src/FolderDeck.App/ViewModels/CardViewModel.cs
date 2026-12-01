@@ -57,6 +57,9 @@ public sealed partial class CardViewModel : ObservableObject
     private bool _coverSearched;
     private ImageSource? _icon;
     private bool _iconRequested;
+    private int _overlay;
+    private int _overlayViews;
+    private CancellationTokenSource? _overlayCts;
     private string? _typeText;
     private bool _typeRequested;
 
@@ -245,6 +248,88 @@ public sealed partial class CardViewModel : ObservableObject
         }
     }
 
+    // ---- the shell icon overlay (cloud sync marks of OneDrive, Google Drive…) ----------------------
+
+    /// <summary>
+    /// クラウドの同期状態を表示する (<see cref="AppSettings.ShowSyncOverlays"/>): set by <see cref="MainViewModel"/>
+    /// at startup and after the settings' OK, which then calls <see cref="RefreshOverlay"/> on the cards.
+    /// </summary>
+    public static bool ShowsSyncOverlay { get; set; } = true;
+
+    /// <summary>The overlay for a 16 px icon (details rows), null for none.</summary>
+    public ImageSource? SyncOverlaySmall => _services.Overlays.ImageOf(_overlay, 16);
+
+    /// <summary>The overlay for a 32 px corner of a card, null for none.</summary>
+    public ImageSource? SyncOverlayLarge => _services.Overlays.ImageOf(_overlay, 32);
+
+    /// <summary>
+    /// A view shows this item (a realized card, a details row bound to it): its overlay is read, and
+    /// read again by <see cref="RefreshOverlay"/> while it is shown. Paired with <see cref="HideOverlay"/>.
+    /// </summary>
+    public void ShowOverlay()
+    {
+        if (++_overlayViews == 1)
+        {
+            _overlayCts = new CancellationTokenSource();
+            _ = LoadOverlayAsync(_overlayCts.Token);
+        }
+    }
+
+    public void HideOverlay()
+    {
+        if (_overlayViews == 0 || --_overlayViews != 0)
+        {
+            return;
+        }
+
+        _overlayCts?.Cancel();
+        _overlayCts?.Dispose();
+        _overlayCts = null;
+    }
+
+    /// <summary>
+    /// Reads the overlay again when the item is shown (a poll of the auto refresh, the setting changed):
+    /// a sync changes it without changing the listing. The cache answers until its entry expires.
+    /// </summary>
+    public void RefreshOverlay()
+    {
+        if (_overlayCts is { } cts)
+        {
+            _ = LoadOverlayAsync(cts.Token);
+        }
+        else if (!ShowsSyncOverlay)
+        {
+            SetOverlay(0);
+        }
+    }
+
+    private async Task LoadOverlayAsync(CancellationToken ct)
+    {
+        if (!ShowsSyncOverlay || IsDisabled)
+        {
+            SetOverlay(0);
+            return;
+        }
+
+        int overlay = await _services.Overlays.GetAsync(Path, ct);
+        if (overlay >= 0 && !ct.IsCancellationRequested && ShowsSyncOverlay)
+        {
+            SetOverlay(overlay);
+        }
+    }
+
+    private void SetOverlay(int overlay)
+    {
+        if (_overlay == overlay)
+        {
+            return;
+        }
+
+        _overlay = overlay;
+        OnPropertyChanged(nameof(SyncOverlaySmall));
+        OnPropertyChanged(nameof(SyncOverlayLarge));
+    }
+
     /// <summary>更新日時 column: <c>yyyy/MM/dd HH:mm</c> in local time, empty when the time is not known.</summary>
     public string ModifiedText => CardOrdering.KnownTime(ModifiedUtc) is { } utc
         ? Formatting.DateTimeText(new DateTimeOffset(DateTime.SpecifyKind(utc, DateTimeKind.Utc)))
@@ -340,6 +425,7 @@ public sealed partial class CardViewModel : ObservableObject
 
         _cts = new CancellationTokenSource();
         _ = LoadAsync(_cts.Token);
+        ShowOverlay();
     }
 
     public void Unrealize()
@@ -356,6 +442,7 @@ public sealed partial class CardViewModel : ObservableObject
         ThumbMode = ThumbMode.None;
         ThumbText = null;
         Listing = null;
+        HideOverlay();
     }
 
     /// <summary>The card got wider than its thumbnail bucket: fetch a larger one.</summary>

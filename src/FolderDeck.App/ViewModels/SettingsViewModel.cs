@@ -156,6 +156,10 @@ public sealed partial class SettingsViewModel : ObservableObject
     [ObservableProperty]
     private bool _showCardPreviews;
 
+    /// <summary>表示: クラウドの同期状態を表示する (<see cref="AppSettings.ShowSyncOverlays"/>).</summary>
+    [ObservableProperty]
+    private bool _showSyncOverlays;
+
     /// <summary>The name typed for 「現在のペインを登録する」 (not a setting: the button acts at once).</summary>
     [ObservableProperty]
     [NotifyCanExecuteChangedFor(nameof(RegisterPanesCommand))]
@@ -211,6 +215,7 @@ public sealed partial class SettingsViewModel : ObservableObject
         _detailsCascadeOnNameColumn = settings.DetailsCascadeOnNameColumn;
         _cropCardThumbnails = settings.CropCardThumbnails;
         _showCardPreviews = settings.ShowCardPreviews;
+        _showSyncOverlays = settings.ShowSyncOverlays;
     }
 
     // One switch per theme (RadioButtons). Only "checked" counts: the one that gets unchecked
@@ -524,6 +529,7 @@ public sealed partial class SettingsViewModel : ObservableObject
         settings.DetailsCascadeOnNameColumn = DetailsCascadeOnNameColumn;
         settings.CropCardThumbnails = CropCardThumbnails;
         settings.ShowCardPreviews = ShowCardPreviews;
+        settings.ShowSyncOverlays = ShowSyncOverlays;
     }
 
     [RelayCommand]

@@ -89,6 +89,10 @@
                     <TextBlock x:Name="WarnGlyph" Text="&#xE7BA;" FontFamily="{StaticResource Font.Icons}" FontSize="40"
                                Foreground="{DynamicResource Brush.Warn}" HorizontalAlignment="Center" VerticalAlignment="Center"
                                Visibility="Collapsed" />
+                    <!-- The shell icon overlay (cloud sync marks), as Explorer puts it on a thumbnail: in its lower left corner. -->
+                    <Image x:Name="SyncOverlayImage" Source="{Binding SyncOverlayLarge}" Width="32" Height="32" Margin="2"
+                           HorizontalAlignment="Left" VerticalAlignment="Bottom" IsHitTestVisible="False"
+                           RenderOptions.BitmapScalingMode="HighQuality" />
                     <ContentPresenter x:Name="OverlayHost" />
                 </Grid>
 

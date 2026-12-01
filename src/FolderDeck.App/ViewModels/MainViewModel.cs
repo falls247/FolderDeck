@@ -452,6 +452,7 @@ public sealed partial class MainViewModel : ObservableObject
         CropCardThumbnails = settings.CropCardThumbnails;
         ShowCardPreviews = settings.ShowCardPreviews;
         CardViewModel.OpensOnDoubleClick = settings.OpenOnDoubleClick;
+        CardViewModel.ShowsSyncOverlay = settings.ShowSyncOverlays;
         TabLayoutViewModel.ShortLength = settings.ShortTabChars; // before the tabs come back (also when it is the default)
         ShortTabChars = settings.ShortTabChars;
         AutoShortenTabs = settings.AutoShortenTabs;
@@ -1233,6 +1234,7 @@ public sealed partial class MainViewModel : ObservableObject
         _services.ClearCaches();
         _services.Thumbnails.Clear();
         _services.Icons.ForgetOwnIcons(); // an exe or a shortcut may have a new icon
+        _services.Overlays.Forget(); // the sync marks are asked again
         foreach (var tab in AllTabs)
         {
             tab.IsStale = true; // the hidden tabs list again when they are shown
@@ -4422,6 +4424,12 @@ public sealed partial class MainViewModel : ObservableObject
         CropCardThumbnails = after.CropCardThumbnails;
         ShowCardPreviews = after.ShowCardPreviews;
         CardViewModel.OpensOnDoubleClick = after.OpenOnDoubleClick;
+        if (CardViewModel.ShowsSyncOverlay != after.ShowSyncOverlays)
+        {
+            CardViewModel.ShowsSyncOverlay = after.ShowSyncOverlays;
+            RefreshOverlays(AllTabs); // the shown items get their marks, or lose them
+        }
+
         ShortTabChars = after.ShortTabChars; // the strip's shortened names follow at once
         AutoShortenTabs = after.AutoShortenTabs; // the strip fits its tabs again
         if (before.Theme != after.Theme)

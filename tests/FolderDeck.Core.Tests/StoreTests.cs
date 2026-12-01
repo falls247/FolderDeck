@@ -1561,6 +1561,26 @@ public class SettingsStoreTests
     }
 
     [Fact]
+    public void ShowSyncOverlays_IsOnInAFileWithoutIt_AndOffRoundTrips()
+    {
+        using var tmp = new TempDir();
+        string file = tmp.Combine("settings.json");
+        File.WriteAllText(file, """{"version":3}""");
+        var store = new SettingsStore(file, FakeClock.Fixed());
+        store.Load();
+        Assert.True(store.Current.ShowSyncOverlays); // a file written before the setting existed shows the marks
+
+        store.Update(s => s.ShowSyncOverlays = false);
+        store.Flush();
+        Assert.Contains("\"show_sync_overlays\": false", File.ReadAllText(file));
+
+        var reloaded = new SettingsStore(file, FakeClock.Fixed());
+        reloaded.Load();
+        Assert.False(reloaded.Current.ShowSyncOverlays);
+        Assert.False(reloaded.Current.Clone().ShowSyncOverlays);
+    }
+
+    [Fact]
     public void OpenExplorerInNewTab_DefaultsOff_RoundTrips_AndIsCloned()
     {
         using var tmp = new TempDir();

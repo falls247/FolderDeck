@@ -310,6 +310,80 @@ internal static class ShellInterop
         }
     }
 
+    /// <summary>
+    /// The shell icon overlay of <paramref name="path"/> as Explorer draws it (the cloud sync marks of
+    /// OneDrive, Google Drive, Dropbox…, the shortcut arrow): its index in the system image list's
+    /// overlays (1–15), or 0 for none. Asks the overlay handlers, which may be slow: a worker only.
+    /// </summary>
+    public static int GetOverlayIndex(string path)
+    {
+        var info = default(SHFILEINFOW);
+        var flags = SHGFI_FLAGS.SHGFI_ICON | SHGFI_FLAGS.SHGFI_SMALLICON | SHGFI_FLAGS.SHGFI_OVERLAYINDEX;
+        nuint ok = PInvoke.SHGetFileInfo(path, 0, ref info, flags);
+        if (!info.hIcon.IsNull)
+        {
+            PInvoke.DestroyIcon(info.hIcon);
+        }
+
+        return ok == 0 ? 0 : (info.iIcon >> 24) & 0xFF;
+    }
+
+    /// <summary>
+    /// The picture of overlay <paramref name="overlay"/> (from <see cref="GetOverlayIndex"/>) in the
+    /// system image list <paramref name="imageList"/> (SHIL_SMALL 1 = 16 px, SHIL_LARGE 0 = 32 px,
+    /// SHIL_EXTRALARGE 2 = 48 px): as large as an icon, transparent but for the mark in its lower left
+    /// corner. Null when it cannot be had.
+    /// </summary>
+    public static unsafe BitmapSource? GetOverlayImage(int overlay, int imageList)
+    {
+        object? listObject = null;
+        try
+        {
+            HRESULT hr = PInvoke.SHGetImageList(imageList, out Windows.Win32.UI.Controls.IImageList list);
+            if (hr.Failed || list is null)
+            {
+                return null;
+            }
+
+            listObject = list;
+            list.GetOverlayImage(overlay, out int index);
+            if (index < 0)
+            {
+                return null;
+            }
+
+            HICON icon;
+            const uint ILD_TRANSPARENT = 0x1;
+            list.GetIcon(index, ILD_TRANSPARENT, &icon);
+            if (icon.IsNull)
+            {
+                return null;
+            }
+
+            try
+            {
+                var source = Imaging.CreateBitmapSourceFromHIcon(icon, Int32Rect.Empty, BitmapSizeOptions.FromEmptyOptions());
+                source.Freeze();
+                return source;
+            }
+            finally
+            {
+                PInvoke.DestroyIcon(icon);
+            }
+        }
+        catch (Exception ex) when (ex is COMException or ArgumentException or InvalidCastException or InvalidOperationException)
+        {
+            return null;
+        }
+        finally
+        {
+            if (listObject is not null && Marshal.IsComObject(listObject))
+            {
+                Marshal.ReleaseComObject(listObject);
+            }
+        }
+    }
+
     /// <summary>8.3 short form of a long path, or null when unavailable.</summary>
     public static string? GetShortPath(string path)
     {
