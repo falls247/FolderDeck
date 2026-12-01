@@ -423,8 +423,9 @@ New-Lines (J $find 'find_cases.txt') $utf8 "`r`n" {
     $w.WriteLine((U '\u3048\u3089\u30FC hiragana'))
     $w.WriteLine((U '\u30AC and \uFF76\uFF9E (voiced mark joined and split)'))
     $w.WriteLine(('.' * 30) + 'error at column 31')
-    $w.WriteLine(('.' * 150) + 'error at column 151 (inside the 200-character cut)')
-    $w.WriteLine(('.' * 250) + 'error at column 251 (cut away: not shown)')
+    $w.WriteLine(('.' * 150) + 'error at column 151')
+    $w.WriteLine(('.' * 250) + 'error at column 251 (inside the 1,000-character cut: scroll sideways)')
+    $w.WriteLine(('.' * 1050) + 'error at column 1051 (cut away: not shown)')
     $w.WriteLine('error error error three times on one line')
     $w.WriteLine("tab`tseparated`terror")
     for ($i = 1; $i -le 3000; $i++) {
@@ -486,7 +487,7 @@ text_preview      small_2_lines (no continuation), lines_060 / lines_061 (excerp
                   encodings\ (UTF-8 +-BOM, Shift_JIS, UTF-16 LE/BE, ASCII then Shift_JIS / UTF-8),
                   line_endings\ (CRLF, LF, CR, mixed), long_lines\ (500 KB single line,
                   300 KB lines, tabs, wide Japanese), odd\ (empty, BOM only, binary, blank lines),
-                  search\find_cases.txt (F3: case / width / kana / column 31, 151, 251),
+                  search\find_cases.txt (F3: case / width / kana / column 31, 151, 251, 1051),
                   $largeNote,
                   caps\growing.log (append while the preview reads, see below)
 preview_size      pictures 4000x3000, 1000x4000, 1024, 3000x300, 16x16, 200x150, semi-transparent,

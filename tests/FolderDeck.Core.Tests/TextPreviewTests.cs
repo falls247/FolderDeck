@@ -103,7 +103,7 @@ public sealed class TextPreviewTests : IDisposable
     [Fact]
     public void Tabs_expand_and_long_lines_are_cut()
     {
-        string longLine = new('x', 300);
+        string longLine = new('x', TextPreview.MaxLineChars + 100);
         var excerpt = TextPreview.Read(Write("code.cs", Encoding.UTF8.GetBytes("a\tb\n\tx\nabcd\te\n" + longLine)));
 
         Assert.NotNull(excerpt);

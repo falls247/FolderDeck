@@ -95,8 +95,9 @@
                                     <TextBlock x:Name="SearchStatusText" Grid.Column="1" FontSize="11" Foreground="{StaticResource Overlay.Muted}"
                                                VerticalAlignment="Center" Margin="6,0,0,0" MaxWidth="184" TextTrimming="CharacterEllipsis"><Run x:Name="SearchCountRun" Foreground="{StaticResource Overlay.Text}" /><Run x:Name="SearchMessageRun" /></TextBlock>
                                 </Grid>
+                                <!-- long lines are not cut with "…": they scroll sideways (the scroll bar, Shift + wheel: OnLinesWheel) -->
                                 <local:PreviewLinesList x:Name="LinesList" ItemsSource="{Binding Lines}" Focusable="False"
-                                                        ScrollViewer.HorizontalScrollBarVisibility="Disabled"
+                                                        ScrollViewer.HorizontalScrollBarVisibility="Auto"
                                                         ScrollViewer.CanContentScroll="True"
                                                         VirtualizingPanel.IsVirtualizing="True"
                                                         VirtualizingPanel.VirtualizationMode="Recycling"
@@ -116,7 +117,7 @@
                                     </local:PreviewLinesList.Resources>
                                     <local:PreviewLinesList.Template>
                                         <ControlTemplate TargetType="{x:Type local:PreviewLinesList}">
-                                            <ScrollViewer x:Name="PART_Scroll" Focusable="False" Padding="0"
+                                            <ScrollViewer x:Name="PART_Scroll" Focusable="False" Padding="0" Style="{StaticResource ScrollViewer.NoCorner}"
                                                           CanContentScroll="{TemplateBinding ScrollViewer.CanContentScroll}"
                                                           HorizontalScrollBarVisibility="{TemplateBinding ScrollViewer.HorizontalScrollBarVisibility}"
                                                           VerticalScrollBarVisibility="{TemplateBinding ScrollViewer.VerticalScrollBarVisibility}">
@@ -132,11 +133,13 @@
                                     <local:PreviewLinesList.ItemTemplate>
                                         <DataTemplate>
                                             <Grid>
-                                                <TextBlock x:Name="Plain" Text="{Binding Text}" FontFamily="{StaticResource Font.Mono}" FontSize="11.5"
-                                                           TextWrapping="NoWrap" TextTrimming="CharacterEllipsis" />
+                                                <!-- in colour by the file's language (SyntaxText; PreviewLine.Spans), plain without one -->
+                                                <TextBlock x:Name="Plain" local:SyntaxText.Spans="{Binding Spans}" local:SyntaxText.Text="{Binding Text}"
+                                                           FontFamily="{StaticResource Font.Mono}" FontSize="11.5"
+                                                           TextWrapping="NoWrap" />
                                                 <!-- the search's current match (PreviewSearch): the line in three pieces -->
                                                 <TextBlock x:Name="Marked" FontFamily="{StaticResource Font.Mono}" FontSize="11.5"
-                                                           TextWrapping="NoWrap" TextTrimming="CharacterEllipsis" Visibility="Collapsed"><Run Text="{Binding Before, Mode=OneWay}" /><Run Text="{Binding Hit, Mode=OneWay}" Background="{DynamicResource Brush.Accent}" Foreground="{DynamicResource Brush.OnAccent}" /><Run Text="{Binding After, Mode=OneWay}" /></TextBlock>
+                                                           TextWrapping="NoWrap" Visibility="Collapsed"><Run Text="{Binding Before, Mode=OneWay}" /><Run Text="{Binding Hit, Mode=OneWay}" Background="{DynamicResource Brush.Accent}" Foreground="{DynamicResource Brush.OnAccent}" /><Run Text="{Binding After, Mode=OneWay}" /></TextBlock>
                                             </Grid>
                                             <DataTemplate.Triggers>
                                                 <DataTrigger Binding="{Binding HasMatch}" Value="True">
@@ -188,6 +191,31 @@
                             </Border>
                         </StackPanel>
                     </ScrollViewer>
+
+                    <!--
+                      Markdown rendered (MD プレビューを有効化する): MarkdownRenderer's panel in MarkdownHost (SetMarkdown).
+                      The wheel scrolls it, Ctrl + wheel zooms it around the pointer (a layout transform at the
+                      renderer's fixed wrap width: nothing reflows), and zoomed, a drag pans it (OnMarkdownWheel / OnMarkdownPress).
+                    -->
+                    <Grid x:Name="MarkdownFrame" Visibility="{Binding HasMarkdown, Converter={StaticResource BoolToVis}}">
+                        <ScrollViewer x:Name="MarkdownClip" MaxHeight="420" Focusable="False" CanContentScroll="False" Margin="2,0,0,0"
+                                      Style="{StaticResource ScrollViewer.NoCorner}"
+                                      VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Auto">
+                            <ScrollViewer.Resources>
+                                <Style TargetType="{x:Type ScrollBar}" BasedOn="{StaticResource ScrollBar.Overlay}" />
+                            </ScrollViewer.Resources>
+                            <ContentPresenter x:Name="MarkdownHost" HorizontalAlignment="Left" VerticalAlignment="Top" TextElement.FontSize="12">
+                                <ContentPresenter.LayoutTransform>
+                                    <ScaleTransform x:Name="MarkdownZoom" />
+                                </ContentPresenter.LayoutTransform>
+                            </ContentPresenter>
+                        </ScrollViewer>
+                        <Border x:Name="MarkdownZoomBadge" Visibility="Collapsed" IsHitTestVisible="False" CornerRadius="4" Padding="6,1"
+                                Margin="0,0,14,14" HorizontalAlignment="Right" VerticalAlignment="Bottom"
+                                Background="{DynamicResource Brush.Surface}" BorderBrush="{DynamicResource Brush.Border}" BorderThickness="1">
+                            <TextBlock x:Name="MarkdownZoomText" FontSize="11" Foreground="{DynamicResource Brush.Text}" />
+                        </Border>
+                    </Grid>
 
                     <StackPanel Orientation="Horizontal" Margin="2,4,2,6" MinHeight="40"
                                 Visibility="{Binding ShowStatus, Converter={StaticResource BoolToVis}}">

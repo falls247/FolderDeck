@@ -10,10 +10,14 @@ namespace FolderDeck.ViewModels;
 /// </summary>
 public sealed partial class PreviewLine(string text) : ObservableObject
 {
-    /// <summary>As shown: tabs expanded, control characters removed, cut at 200 characters with "…".</summary>
+    /// <summary>As shown: tabs expanded, control characters removed, cut at TextPreview.MaxLineChars characters with "…".</summary>
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(Before), nameof(Hit), nameof(After))]
     private string _text = text;
+
+    /// <summary>The coloured parts of <see cref="Text"/> (syntax highlighting); null: plain. Set before <see cref="Text"/> changes.</summary>
+    [ObservableProperty]
+    private IReadOnlyList<FolderDeck.Core.Listing.SyntaxSpan>? _spans;
 
     private int _matchStart = -1;
     private int _matchLength;
@@ -25,8 +29,8 @@ public sealed partial class PreviewLine(string text) : ObservableObject
     private const int KeptBeforeMatch = 8;
 
     /// <summary>
-    /// The text before the match (all of it without one). The lines do not scroll sideways, so a
-    /// match far into its line would be cut off with the end of it: then only the last few
+    /// The text before the match (all of it without one). The view does not scroll to the match
+    /// sideways, so a match far into its line would be out of sight: then only the last few
     /// characters before it are shown, after "…".
     /// </summary>
     public string Before

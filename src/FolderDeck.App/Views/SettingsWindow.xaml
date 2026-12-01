@@ -146,7 +146,10 @@
                         </StackPanel>
                     </Border>
                     <TextBlock Text="ファイルの行に止まると出るプレビューの幅と高さです（文字の大きさは変わりません）。次に出すプレビューから変わります。"
-                               Style="{StaticResource Help}" Margin="0,6,0,0" />
+                               Style="{StaticResource Help}" Margin="0,6,0,8" />
+                    <CheckBox Content="MD プレビューを有効化する" IsChecked="{Binding MarkdownPreview}" />
+                    <TextBlock Text="オンにすると、Markdown のファイル（.md・.markdown）のプレビューに、見出し・リスト・表・コード・画像（同じパソコンにあるものだけ）を整えた文書を表示します。ホイールで上下に送り、Ctrl + ホイールで拡大・縮小し、拡大中はドラッグで動かせます。オフのときは、ほかのテキストと同じく色分けした行を表示します。次に出すプレビューから変わります。"
+                               Style="{StaticResource Help}" Margin="20,0,0,0" />
 
                     <TextBlock Text="カード表示" Style="{StaticResource Section}" />
                     <CheckBox Content="カード内にプレビューを表示する" IsChecked="{Binding ShowCardPreviews}" />
