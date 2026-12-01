@@ -25,6 +25,9 @@ public sealed partial class MainViewModel
 
         /// <summary>The 登録ペイン (registered_panes.json) the group was opened from or registered as; null for none.</summary>
         public string? RegisteredPaneId { get; set; }
+
+        /// <summary>Collapsed on the tab strip into one item (a click on its bar; pane_groups[].collapsed). The panes and the screen do not change.</summary>
+        public bool IsCollapsed { get; set; }
     }
 
     private readonly List<PaneGroup> _groups = [];
@@ -251,7 +254,9 @@ public sealed partial class MainViewModel
 
     /// <summary>
     /// Each group's tabs together on the strip, where its leftmost tab is, in the reading order of its
-    /// leaves (a tab dragged between them is put after them). Marks the ends of each group for the strip.
+    /// leaves (a tab dragged between them is put after them). Marks the ends of each group for the strip,
+    /// and of a collapsed group its first tab as the item that stands for it (the only place that sets
+    /// IsGroupStart / IsGroupEnd / IsCollapsedHead / IsCollapsedHidden / CollapsedMembers).
     /// </summary>
     private void ArrangeGroupTabs()
     {
@@ -280,9 +285,18 @@ public sealed partial class MainViewModel
 
         for (int i = 0; i < Tabs.Count; i++)
         {
-            var group = GroupOf(Tabs[i].ActivePane);
-            Tabs[i].IsGroupStart = group is not null && (i == 0 || GroupOf(Tabs[i - 1].ActivePane) != group);
-            Tabs[i].IsGroupEnd = group is not null && (i == Tabs.Count - 1 || GroupOf(Tabs[i + 1].ActivePane) != group);
+            var tab = Tabs[i];
+            var group = GroupOf(tab.ActivePane);
+            tab.IsGroupStart = group is not null && (i == 0 || GroupOf(Tabs[i - 1].ActivePane) != group);
+            tab.IsGroupEnd = group is not null && (i == Tabs.Count - 1 || GroupOf(Tabs[i + 1].ActivePane) != group);
+            bool collapsed = group is { IsCollapsed: true };
+            tab.IsCollapsedHead = collapsed && tab.IsGroupStart;
+            tab.IsCollapsedHidden = collapsed && !tab.IsGroupStart;
+            IReadOnlyList<TabLayoutViewModel> members = tab.IsCollapsedHead ? TabsOf(group!).Where(Tabs.Contains).ToList() : [];
+            if (!members.SequenceEqual(tab.CollapsedMembers))
+            {
+                tab.CollapsedMembers = members; // only when it changed: the item's names are not built again on every arrange
+            }
         }
     }
 
@@ -386,7 +400,8 @@ public sealed partial class MainViewModel
     /// <summary>
     /// The tab strip's ＋: a blank page, one empty pane alone (the group on screen, if any, leaves the
     /// screen and stays on the strip). The next tab or folder picked is shown alone in its place, as a new
-    /// browser tab is filled; the toolbar's split buttons split no blank page.
+    /// browser tab is filled; the toolbar's split buttons split no blank page. The address bar shows its hint
+    /// (Ctrl+V / Ctrl+L or a click opens its edit box; a typed or pasted folder fills it, see GoToAddressAsync).
     /// </summary>
     [RelayCommand]
     private void AddEmptyPane()
@@ -410,7 +425,7 @@ public sealed partial class MainViewModel
         _shownGroup = null; // SetShownGroup's notifications come with the new shown tab
         SelectedTab = blank; // announces the layout (the blank pane alone), then the active pane
         OnGroupsChanged();
-        SaveLocations();
+        SaveLocations(); // the address bar shows its hint: Ctrl+V / Ctrl+L or a click opens its edit box (not opened here: it would hold every hover list)
     }
 
     /// <summary>
@@ -858,6 +873,56 @@ public sealed partial class MainViewModel
         SaveLocations();
     }
 
+    // ---- collapsing a group on the strip ------------------------------------------------------------
+
+    /// <summary>The group of <paramref name="tab"/> is collapsed on the strip.</summary>
+    public bool IsGroupCollapsed(TabLayoutViewModel tab) => GroupOf(tab.ActivePane) is { IsCollapsed: true };
+
+    /// <summary>
+    /// A click on a group's bar (or the tab menu): the group collapses into one item on the strip, or
+    /// expands. The panes, the screen and the shown tab do not change. Saved (pane_groups[].collapsed).
+    /// </summary>
+    public void ToggleGroupCollapsed(TabLayoutViewModel tab)
+    {
+        if (GroupOf(tab.ActivePane) is not { } group)
+        {
+            return;
+        }
+
+        group.IsCollapsed = !group.IsCollapsed;
+        ArrangeGroupTabs();
+        SaveLocations();
+    }
+
+    /// <summary>
+    /// A click on a collapsed group's item away from its names: nothing while the group is on screen (the
+    /// active pane stays, an empty one too), else the group comes back with the pane active when it was last
+    /// on screen (an empty one too: its stand-in is not on the strip, so SelectTab would not take it).
+    /// </summary>
+    public async Task ShowCollapsedGroupAsync(TabLayoutViewModel tab)
+    {
+        if (GroupOf(tab.ActivePane) is not { } group)
+        {
+            await SelectTabCommand.ExecuteAsync(tab);
+            return;
+        }
+
+        if (ReferenceEquals(group, _shownGroup))
+        {
+            return;
+        }
+
+        if (TabOf(group.LastActive) is { } target && Tabs.Contains(target))
+        {
+            await SelectTabCommand.ExecuteAsync(target);
+            return;
+        }
+
+        View?.CloseCascade();
+        Message.ClearPersistent();
+        await ShowGroupAsync(group, group.LastActive); // saves the locations too
+    }
+
     // ---- moving a whole group on the strip ----------------------------------------------------------
 
     /// <summary>
@@ -1105,7 +1170,13 @@ public sealed partial class MainViewModel
             }
 
             var active = ReferenceEquals(group, _shownGroup) ? ActivePane : group.LastActive;
-            groups.Add(new PaneGroupSetting { Layout = layout, Active = Math.Max(0, IndexIn(group.Layout.Panes, active)), RegisteredPane = group.RegisteredPaneId });
+            groups.Add(new PaneGroupSetting
+            {
+                Layout = layout,
+                Active = Math.Max(0, IndexIn(group.Layout.Panes, active)),
+                RegisteredPane = group.RegisteredPaneId,
+                Collapsed = group.IsCollapsed ? true : null,
+            });
         }
 
         return (groups, shown);
@@ -1145,7 +1216,7 @@ public sealed partial class MainViewModel
                 continue;
             }
 
-            var group = new PaneGroup(layout) { RegisteredPaneId = entry.RegisteredPane };
+            var group = new PaneGroup(layout) { RegisteredPaneId = entry.RegisteredPane, IsCollapsed = entry.Collapsed == true }; // before SetGroupLayout: its ArrangeGroupTabs marks the item
             if (entry.Active >= 0 && entry.Active < layout.Panes.Count)
             {
                 group.LastActive = layout.Panes[entry.Active];

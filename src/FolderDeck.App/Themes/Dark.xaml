@@ -20,6 +20,11 @@
     <Color x:Key="Color.DangerSoft">#3d1717</Color>
     <Color x:Key="Color.CardShadow">#40000000</Color>
     <Color x:Key="Color.OnAccent">#ffffff</Color>
+    <!-- Scroll bars (Styles.xaml ScrollBar): the thumb at rest / while the pointer is on the bar / on the thumb or dragging; the track shows only while pointing -->
+    <Color x:Key="Color.ScrollThumb">#646d7d</Color>
+    <Color x:Key="Color.ScrollThumbHover">#8a94a5</Color>
+    <Color x:Key="Color.ScrollThumbActive">#b4bdca</Color>
+    <Color x:Key="Color.ScrollTrack">#12ffffff</Color>
     <!-- 登録フォルダ and the folder tabs opened from them (the fixed tabs use Accent) -->
     <Color x:Key="Color.Folder">#2dd4bf</Color>
     <Color x:Key="Color.FolderSoft">#123531</Color>
@@ -53,4 +58,8 @@
     <SolidColorBrush x:Key="Brush.Pane3Strong" Color="#c88ae2" />
     <SolidColorBrush x:Key="Brush.CardShadow" Color="{StaticResource Color.CardShadow}" />
     <SolidColorBrush x:Key="Brush.OnAccent" Color="{StaticResource Color.OnAccent}" />
+    <SolidColorBrush x:Key="Brush.ScrollThumb" Color="{StaticResource Color.ScrollThumb}" />
+    <SolidColorBrush x:Key="Brush.ScrollThumbHover" Color="{StaticResource Color.ScrollThumbHover}" />
+    <SolidColorBrush x:Key="Brush.ScrollThumbActive" Color="{StaticResource Color.ScrollThumbActive}" />
+    <SolidColorBrush x:Key="Brush.ScrollTrack" Color="{StaticResource Color.ScrollTrack}" />
 </ResourceDictionary>

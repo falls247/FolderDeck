@@ -721,6 +721,8 @@ public class SettingsStoreTests
         Assert.Equal(200, s.CardSize);
         Assert.Equal(100, s.TextScale);
         Assert.Equal(1, s.CascadeNameLines);
+        Assert.Equal(4, s.ShortTabChars);
+        Assert.False(s.AutoShortenTabs);
         Assert.Equal("medium", s.PreviewSize);
         Assert.True(s.ConfirmExecutables);
         Assert.True(s.IncludeWindowsRecent);
@@ -1388,6 +1390,69 @@ public class SettingsStoreTests
         reloaded.Load();
         Assert.Equal(4, reloaded.Current.CascadeNameLines);
         Assert.Equal(4, reloaded.Current.Clone().CascadeNameLines);
+    }
+
+    [Fact]
+    public void ShortTabChars_DefaultsFour_ClampedOnLoad_RoundTrips_AndAutoShortenTabsIsKept()
+    {
+        Assert.Equal(0, AppSettings.ClampShortTabChars(-1)); // the defaults: MissingFile_UsesDefaults
+        Assert.Equal(30, AppSettings.ClampShortTabChars(40));
+
+        using var tmp = new TempDir();
+        string file = tmp.Combine("settings.json");
+        File.WriteAllText(file, """{"version":3,"short_tab_chars":40}""");
+        var store = new SettingsStore(file, FakeClock.Fixed());
+        store.Load();
+        Assert.Equal(30, store.Current.ShortTabChars);
+
+        store.Update(s =>
+        {
+            s.ShortTabChars = 12;
+            s.AutoShortenTabs = true;
+        });
+        store.Flush();
+        string text = File.ReadAllText(file);
+        Assert.Contains("\"short_tab_chars\": 12", text);
+        Assert.Contains("\"auto_shorten_tabs\": true", text);
+
+        var reloaded = new SettingsStore(file, FakeClock.Fixed());
+        reloaded.Load();
+        Assert.Equal(12, reloaded.Current.Clone().ShortTabChars);
+        Assert.True(reloaded.Current.Clone().AutoShortenTabs);
+    }
+
+    [Fact]
+    public void OpenTabsShortened_AndPaneGroupsCollapsed_RoundTrip_WrittenOnlyWhenTrue()
+    {
+        using var tmp = new TempDir();
+        string file = tmp.Combine("settings.json");
+        // The first entry has no root: it is dropped, so the group's leaves are renumbered (NormalizePaneGroups rebuilds each group).
+        File.WriteAllText(file, """
+            {"version":3,"selected_tab":1,
+             "open_tabs":[{"kind":"folder","root":"","path":""},{"kind":"folder","root":"E:\\a","path":"","shortened":true},
+                          {"kind":"folder","root":"E:\\b","path":"","shortened":false},{"kind":"folder","root":"E:\\c","path":""}],
+             "pane_groups":[{"layout":{"split":"columns","first":{"pane":1},"second":{"pane":2}},"active":0,"collapsed":true},
+                            {"layout":{"split":"rows","first":{"pane":3},"second":{"empty":true}},"active":0}]}
+            """);
+        var store = new SettingsStore(file, FakeClock.Fixed());
+        store.Load();
+        var s = store.Current;
+        Assert.Equal([true, null, null], s.OpenTabs!.Select(t => t.Shortened)); // false and a missing key: not shortened
+        Assert.Equal([true, null], s.PaneGroups!.Select(g => g.Collapsed)); // missing (an older file): expanded
+        Assert.Equal("(0 | 1)", Leaves(s.PaneGroups![0].Layout));
+        Assert.Equal([true, null, null], s.Clone().OpenTabs!.Select(t => t.Shortened));
+        Assert.Equal([true, null], s.Clone().PaneGroups!.Select(g => g.Collapsed));
+
+        store.Update(_ => { });
+        store.Flush();
+        var json = System.Text.Json.Nodes.JsonNode.Parse(File.ReadAllText(file))!;
+        Assert.Equal([true, null, null], json["open_tabs"]!.AsArray().Select(e => (bool?)e!["shortened"]));
+        Assert.Equal([true, null], json["pane_groups"]!.AsArray().Select(g => (bool?)g!["collapsed"]));
+
+        var reloaded = new SettingsStore(file, FakeClock.Fixed());
+        reloaded.Load();
+        Assert.Equal([true, null, null], reloaded.Current.OpenTabs!.Select(t => t.Shortened));
+        Assert.Equal([true, null], reloaded.Current.PaneGroups!.Select(g => g.Collapsed));
     }
 
     [Fact]

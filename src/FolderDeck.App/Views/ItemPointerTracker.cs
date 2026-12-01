@@ -28,6 +28,7 @@ public sealed class ItemPointerTracker
     private readonly FrameworkElement _element;
     private readonly Func<CardViewModel?> _item;
     private readonly Func<DependencyObject?, bool>? _ownsPress;
+    private readonly Func<DependencyObject?, bool>? _onName;
     private readonly RockerGesture<CardViewModel> _rocker = new();
     private bool _pressed;
     private bool _dragCandidate;
@@ -52,8 +53,18 @@ public sealed class ItemPointerTracker
 
     private bool _pressSelecting;
 
-    /// <summary>The double-click time of Windows, in milliseconds (read once).</summary>
-    private static readonly int DoubleClickTime = (int)Windows.Win32.PInvoke.GetDoubleClickTime();
+    /// <summary>
+    /// When the last left press of any kind on this element came (the gesture's too), since it shows
+    /// the current item; null: none yet. Unlike <see cref="_lastClickPressedAt"/> (the press of the last
+    /// plain click, for the double click) this tells a slow second click on the name from a quick one.
+    /// </summary>
+    private int? _lastPressAt;
+
+    /// <summary>The current press as the host sees it with the click (on the name, its click count and times).</summary>
+    private ItemPress _press;
+
+    /// <summary>The double-click time of Windows, in milliseconds (read once; the slow second click waits it too).</summary>
+    internal static readonly int DoubleClickTime = (int)Windows.Win32.PInvoke.GetDoubleClickTime();
 
     /// <param name="element">The element whose mouse events are forwarded; menus are placed on it.</param>
     /// <param name="item">The item the element shows now (it changes when a container is reused).</param>
@@ -61,11 +72,16 @@ public sealed class ItemPointerTracker
     /// True for a press on a part of the element that deals with its own presses (the rows of a
     /// card's overlay): it never starts a drag of the item. Buttons are always left out.
     /// </param>
-    public ItemPointerTracker(FrameworkElement element, Func<CardViewModel?> item, Func<DependencyObject?, bool>? ownsPress = null)
+    /// <param name="onName">
+    /// True for a press on the item's name: a slow second click there renames the selected item
+    /// (<see cref="SlowClickRename"/>). Null: no part of the element is the name.
+    /// </param>
+    public ItemPointerTracker(FrameworkElement element, Func<CardViewModel?> item, Func<DependencyObject?, bool>? ownsPress = null, Func<DependencyObject?, bool>? onName = null)
     {
         _element = element;
         _item = item;
         _ownsPress = ownsPress;
+        _onName = onName;
     }
 
     /// <summary>
@@ -80,6 +96,8 @@ public sealed class ItemPointerTracker
         // released. This press is neither a click nor the start of a drag. (A press that a part of
         // the element handled, or one on a button, arms nothing.)
         var source = e.OriginalSource as DependencyObject;
+        int? previousPress = _lastPressAt;
+        _lastPressAt = e.Timestamp; // every left press counts: a quick one after it is no slow second click
         bool rightHeld = e.RightButton == MouseButtonState.Pressed;
         bool onButton = CardView.FindAncestor<ButtonBase>(source) is not null;
         _doubleClick = false;
@@ -111,6 +129,11 @@ public sealed class ItemPointerTracker
             && elapsed <= DoubleClickTime;
         _pressTime = e.Timestamp;
         _pressSelecting = selecting;
+        _press = new ItemPress(
+            OnName: !e.Handled && !onButton && _onName?.Invoke(source) == true,
+            ClickCount: e.ClickCount,
+            Time: e.Timestamp,
+            PreviousTime: previousPress);
         _pressed = e.ClickCount == 1 || selecting || byDoubleClick;
         _pressedAt = e.GetPosition(_element);
         _dragCandidate = _pressed && !e.Handled && !onButton && _ownsPress?.Invoke(source) != true;
@@ -142,7 +165,7 @@ public sealed class ItemPointerTracker
                 // next quick press starts over (no triple click).
                 _lastClicked = doubleClick || _pressSelecting ? null : item;
                 _lastClickPressedAt = _pressTime;
-                CardView.Host?.ItemClick(item, _element, Keyboard.Modifiers, doubleClick);
+                CardView.Host?.ItemClick(item, _element, Keyboard.Modifiers, doubleClick, _press);
             }
         }
     }
@@ -180,6 +203,7 @@ public sealed class ItemPointerTracker
     {
         _rocker.Cancel();
         _lastClicked = null;
+        _lastPressAt = null; // a reused element: the old item's presses are not this one's
         _doubleClick = false;
     }
 

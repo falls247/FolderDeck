@@ -18,7 +18,6 @@
     <SolidColorBrush x:Key="Overlay.Error" Color="#FCA5A5" />
     <SolidColorBrush x:Key="Flyout.Bg" Color="#F00C0F14" />
     <SolidColorBrush x:Key="Flyout.Border" Color="#24FFFFFF" />
-    <SolidColorBrush x:Key="Overlay.Thumb" Color="#55FFFFFF" />
     <SolidColorBrush x:Key="Busy.Scrim" Color="#59000000" />
 
     <!--
@@ -505,17 +504,20 @@
         </Setter>
     </Style>
 
-    <!-- Scroll bars (thin, theme-aware) -->
+    <!--
+      Scroll bars (thin, theme-aware). The bar's own width never changes (10, overlay 8):
+      DetailsListView.HorizontalChrome, its header margin and CardGrid.HorizontalChrome reserve it.
+      Pointing at the bar shows the track and darkens / thickens the thumb inside the same width
+      (PART_Track's cross margin 2 -> 1); on the thumb or dragging it is darkest.
+      Colours: Brush.ScrollThumb / ScrollThumbHover / ScrollThumbActive / ScrollTrack in Light.xaml and
+      Dark.xaml; ScrollBar.Overlay shadows the same keys in its Style.Resources (always dark).
+      Views never set a ScrollBar's Foreground: the thumb is TemplateBinding Foreground plus the triggers.
+    -->
     <Style x:Key="ScrollThumb" TargetType="{x:Type Thumb}">
         <Setter Property="Template">
             <Setter.Value>
                 <ControlTemplate TargetType="{x:Type Thumb}">
                     <Border x:Name="Bd" Background="{TemplateBinding Background}" CornerRadius="4" />
-                    <ControlTemplate.Triggers>
-                        <Trigger Property="IsMouseOver" Value="True">
-                            <Setter TargetName="Bd" Property="Opacity" Value="0.8" />
-                        </Trigger>
-                    </ControlTemplate.Triggers>
                 </ControlTemplate>
             </Setter.Value>
         </Setter>
@@ -534,29 +536,49 @@
 
     <Style TargetType="{x:Type ScrollBar}">
         <Setter Property="Background" Value="Transparent" />
-        <Setter Property="Foreground" Value="{DynamicResource Brush.BorderStrong}" />
+        <Setter Property="Foreground" Value="{DynamicResource Brush.ScrollThumb}" />
         <Setter Property="Width" Value="10" />
         <Setter Property="MinWidth" Value="10" />
         <Setter Property="Template">
             <Setter.Value>
                 <ControlTemplate TargetType="{x:Type ScrollBar}">
-                    <Grid Background="{TemplateBinding Background}">
+                    <Grid x:Name="Root" Background="{TemplateBinding Background}">
                         <Track x:Name="PART_Track" IsDirectionReversed="True" Margin="2">
                             <Track.DecreaseRepeatButton>
                                 <RepeatButton Style="{StaticResource ScrollPage}" Command="ScrollBar.PageUpCommand" />
                             </Track.DecreaseRepeatButton>
                             <Track.Thumb>
-                                <Thumb Style="{StaticResource ScrollThumb}" Background="{TemplateBinding Foreground}" MinHeight="24" />
+                                <Thumb x:Name="Thumb" Style="{StaticResource ScrollThumb}" Background="{TemplateBinding Foreground}" MinHeight="24" />
                             </Track.Thumb>
                             <Track.IncreaseRepeatButton>
                                 <RepeatButton Style="{StaticResource ScrollPage}" Command="ScrollBar.PageDownCommand" />
                             </Track.IncreaseRepeatButton>
                         </Track>
                     </Grid>
+                    <ControlTemplate.Triggers>
+                        <!-- pointing at the bar: a thicker thumb in the same width (its length and position stay) -->
+                        <Trigger Property="IsMouseOver" Value="True">
+                            <Setter TargetName="PART_Track" Property="Margin" Value="1,2" />
+                        </Trigger>
+                        <Trigger SourceName="Thumb" Property="IsMouseOver" Value="True">
+                            <Setter TargetName="Thumb" Property="Background" Value="{DynamicResource Brush.ScrollThumbActive}" />
+                        </Trigger>
+                        <!-- dragging: kept even if the pointer leaves the bar (insurance; the thumb holds the capture) -->
+                        <Trigger SourceName="Thumb" Property="IsDragging" Value="True">
+                            <Setter TargetName="PART_Track" Property="Margin" Value="1,2" />
+                            <Setter TargetName="Root" Property="Background" Value="{DynamicResource Brush.ScrollTrack}" />
+                            <Setter TargetName="Thumb" Property="Background" Value="{DynamicResource Brush.ScrollThumbActive}" />
+                        </Trigger>
+                    </ControlTemplate.Triggers>
                 </ControlTemplate>
             </Setter.Value>
         </Setter>
         <Style.Triggers>
+            <!-- pointing at the bar: the track shows and the thumb darkens (the template thickens it) -->
+            <Trigger Property="IsMouseOver" Value="True">
+                <Setter Property="Foreground" Value="{DynamicResource Brush.ScrollThumbHover}" />
+                <Setter Property="Background" Value="{DynamicResource Brush.ScrollTrack}" />
+            </Trigger>
             <Trigger Property="Orientation" Value="Horizontal">
                 <Setter Property="Width" Value="Auto" />
                 <Setter Property="MinWidth" Value="0" />
@@ -564,19 +586,32 @@
                 <Setter Property="Template">
                     <Setter.Value>
                         <ControlTemplate TargetType="{x:Type ScrollBar}">
-                            <Grid Background="{TemplateBinding Background}">
+                            <Grid x:Name="Root" Background="{TemplateBinding Background}">
                                 <Track x:Name="PART_Track" Margin="2">
                                     <Track.DecreaseRepeatButton>
                                         <RepeatButton Style="{StaticResource ScrollPage}" Command="ScrollBar.PageLeftCommand" />
                                     </Track.DecreaseRepeatButton>
                                     <Track.Thumb>
-                                        <Thumb Style="{StaticResource ScrollThumb}" Background="{TemplateBinding Foreground}" MinWidth="24" />
+                                        <Thumb x:Name="Thumb" Style="{StaticResource ScrollThumb}" Background="{TemplateBinding Foreground}" MinWidth="24" />
                                     </Track.Thumb>
                                     <Track.IncreaseRepeatButton>
                                         <RepeatButton Style="{StaticResource ScrollPage}" Command="ScrollBar.PageRightCommand" />
                                     </Track.IncreaseRepeatButton>
                                 </Track>
                             </Grid>
+                            <ControlTemplate.Triggers>
+                                <Trigger Property="IsMouseOver" Value="True">
+                                    <Setter TargetName="PART_Track" Property="Margin" Value="2,1" />
+                                </Trigger>
+                                <Trigger SourceName="Thumb" Property="IsMouseOver" Value="True">
+                                    <Setter TargetName="Thumb" Property="Background" Value="{DynamicResource Brush.ScrollThumbActive}" />
+                                </Trigger>
+                                <Trigger SourceName="Thumb" Property="IsDragging" Value="True">
+                                    <Setter TargetName="PART_Track" Property="Margin" Value="2,1" />
+                                    <Setter TargetName="Root" Property="Background" Value="{DynamicResource Brush.ScrollTrack}" />
+                                    <Setter TargetName="Thumb" Property="Background" Value="{DynamicResource Brush.ScrollThumbActive}" />
+                                </Trigger>
+                            </ControlTemplate.Triggers>
                         </ControlTemplate>
                     </Setter.Value>
                 </Setter>
@@ -584,9 +619,14 @@
         </Style.Triggers>
     </Style>
 
-    <!-- Thin light scroll bar on the dark overlay / flyouts -->
+    <!-- Thin light scroll bar on the dark overlay / flyouts: the same states, white on the always-dark background -->
     <Style x:Key="ScrollBar.Overlay" TargetType="{x:Type ScrollBar}" BasedOn="{StaticResource {x:Type ScrollBar}}">
-        <Setter Property="Foreground" Value="{StaticResource Overlay.Thumb}" />
+        <Style.Resources>
+            <SolidColorBrush x:Key="Brush.ScrollThumb" Color="#80FFFFFF" />
+            <SolidColorBrush x:Key="Brush.ScrollThumbHover" Color="#B3FFFFFF" />
+            <SolidColorBrush x:Key="Brush.ScrollThumbActive" Color="#E0FFFFFF" />
+            <SolidColorBrush x:Key="Brush.ScrollTrack" Color="#1AFFFFFF" />
+        </Style.Resources>
         <Setter Property="Width" Value="8" />
         <Setter Property="MinWidth" Value="8" />
     </Style>

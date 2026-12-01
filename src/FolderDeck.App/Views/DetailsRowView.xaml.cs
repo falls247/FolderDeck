@@ -39,7 +39,7 @@ public partial class DetailsRowView : UserControl
     {
         InitializeComponent();
         BuildColumns();
-        _pointer = new ItemPointerTracker(this, () => _vm);
+        _pointer = new ItemPointerTracker(this, () => _vm, onName: IsOnName);
 
         // The hint (クリックで開く / ダブルクリックで開く) follows the setting as it is when the tip opens.
         ToolTipOpening += (_, _) =>
@@ -166,6 +166,9 @@ public partial class DetailsRowView : UserControl
     /// the hover events; only the anchor's count.
     /// </summary>
     public FrameworkElement CascadeAnchor => CardView.Host?.CascadeOnNameColumn == true ? NameColumn : NameCell;
+
+    /// <summary>A press on the name's text (not its icon, the 📌 or the other columns): a slow second click there renames the selected item.</summary>
+    private bool IsOnName(DependencyObject? source) => RenameEditor.IsWithin(source, NameText);
 
     private void OnNameEnter(object sender, MouseEventArgs e)
     {

@@ -122,6 +122,14 @@ public sealed partial class SettingsViewModel : ObservableObject
     [ObservableProperty]
     private bool _allowDuplicateTabs;
 
+    /// <summary>表示: 短縮タブに表示する文字数 as typed (<see cref="AppSettings.ShortTabChars"/>); checked by <see cref="Validate"/>.</summary>
+    [ObservableProperty]
+    private string _shortTabCharsText;
+
+    /// <summary>表示: 自動タブ短縮 (<see cref="AppSettings.AutoShortenTabs"/>).</summary>
+    [ObservableProperty]
+    private bool _autoShortenTabs;
+
     /// <summary>ペイン: 登録ペインの内容を自動記録する (<see cref="AppSettings.PaneAutoRecord"/>). While on, 「現在のペインを上書きする」 is off.</summary>
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(OverwritePaneNote))]
@@ -195,6 +203,8 @@ public sealed partial class SettingsViewModel : ObservableObject
         _thumbMemoryMbText = settings.ThumbMemoryMb.ToString(CultureInfo.InvariantCulture);
         _hiddenTabsMemoryMbText = settings.HiddenTabsMemoryMb.ToString(CultureInfo.InvariantCulture);
         _allowDuplicateTabs = settings.AllowDuplicateTabs;
+        _shortTabCharsText = settings.ShortTabChars.ToString(CultureInfo.InvariantCulture);
+        _autoShortenTabs = settings.AutoShortenTabs;
         _paneAutoRecord = settings.PaneAutoRecord;
         _paneReuseOpenTabs = settings.PaneReuseOpenTabs;
         _paneCloseClosesTab = settings.PaneCloseClosesTab;
@@ -342,6 +352,8 @@ public sealed partial class SettingsViewModel : ObservableObject
 
     public int CascadeNameLines { get; private set; }
 
+    public int ShortTabChars { get; private set; }
+
     public int RecentLimit { get; private set; }
 
     public int FrequentLimit { get; private set; }
@@ -365,6 +377,14 @@ public sealed partial class SettingsViewModel : ObservableObject
         {
             Error = $"中身の一覧の名前の行数は {AppSettings.CascadeNameLinesMin}〜{AppSettings.CascadeNameLinesMax} の整数で入力してください。";
             ErrorField = nameof(CascadeNameLinesText);
+            return false;
+        }
+
+        if (!int.TryParse(ShortTabCharsText.Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out int shortChars)
+            || shortChars is < AppSettings.ShortTabCharsMin or > AppSettings.ShortTabCharsMax)
+        {
+            Error = $"短縮タブに表示する文字数は {AppSettings.ShortTabCharsMin}〜{AppSettings.ShortTabCharsMax} の整数で入力してください。";
+            ErrorField = nameof(ShortTabCharsText);
             return false;
         }
 
@@ -414,6 +434,7 @@ public sealed partial class SettingsViewModel : ObservableObject
         }
 
         CascadeNameLines = nameLines;
+        ShortTabChars = shortChars;
         RecentLimit = recent;
         FrequentLimit = frequent;
         ThumbCacheMb = cacheMb;
@@ -495,6 +516,8 @@ public sealed partial class SettingsViewModel : ObservableObject
         settings.AutoRefresh = AutoRefresh;
         settings.AutoRefreshSeconds = AutoRefreshSeconds;
         settings.AllowDuplicateTabs = AllowDuplicateTabs;
+        settings.ShortTabChars = ShortTabChars;
+        settings.AutoShortenTabs = AutoShortenTabs;
         settings.PaneAutoRecord = PaneAutoRecord;
         settings.PaneReuseOpenTabs = PaneReuseOpenTabs;
         settings.PaneCloseClosesTab = PaneCloseClosesTab;

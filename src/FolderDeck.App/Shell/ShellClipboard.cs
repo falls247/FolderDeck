@@ -58,6 +58,9 @@ public static class ShellClipboard
     /// <summary><c>CF_DIBV5</c>.</summary>
     private const uint CfDibV5 = 17;
 
+    /// <summary><c>CF_UNICODETEXT</c> (the system makes it from CF_TEXT / CF_OEMTEXT too).</summary>
+    private const uint CfUnicodeText = 13;
+
     /// <summary>The registered format browsers and the Snipping Tool put a PNG file in.</summary>
     private const string PngFormatName = "PNG";
 
@@ -87,6 +90,9 @@ public static class ShellClipboard
 
     /// <summary>True when the clipboard offers a file list. Does not open the clipboard; fine on the UI thread.</summary>
     public static bool HasFiles() => PInvoke.IsClipboardFormatAvailable(CfHDrop);
+
+    /// <summary>True when the clipboard offers text (a copied path). Does not open the clipboard; fine on the UI thread.</summary>
+    public static bool HasText() => PInvoke.IsClipboardFormatAvailable(CfUnicodeText);
 
     /// <summary>
     /// True when the clipboard offers an image: a PNG, a DIB or a bitmap (the system makes a DIB of
