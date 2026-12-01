@@ -363,11 +363,19 @@ public partial class MainWindow : Window, IMainView, ICardHost
     /// Started with --background, the first tab loaded: the window is laid out and drawn once while
     /// cloaked (no picture, no taskbar button), then hidden again. A window never drawn took about
     /// 400 ms to come up at the first reveal; after this it takes as long as the later ones.
+    /// Not for a maximized window: WPF refuses to show it without activation (InvalidOperationException
+    /// "ShowActivated が false で…"), and activating would take the focus at sign-in. It comes up a little
+    /// slower at the first reveal instead.
     /// </summary>
     public void PrewarmHidden()
     {
+        if (IsVisible || WindowState == WindowState.Maximized)
+        {
+            return;
+        }
+
         nint hwnd = new WindowInteropHelper(this).EnsureHandle();
-        if (IsVisible || !ShellInterop.SetCloaked(hwnd, true))
+        if (!ShellInterop.SetCloaked(hwnd, true))
         {
             return;
         }
@@ -375,8 +383,22 @@ public partial class MainWindow : Window, IMainView, ICardHost
         _prewarming = true;
         bool activate = ShowActivated;
         ShowActivated = false;
-        Show();
-        ShowActivated = activate;
+        try
+        {
+            Show();
+        }
+        catch (InvalidOperationException ex)
+        {
+            AppLog.Warn("resident: could not draw the hidden window in advance", ex);
+            _prewarming = false;
+            ShellInterop.SetCloaked(hwnd, false);
+            return;
+        }
+        finally
+        {
+            ShowActivated = activate; // never left false: every later Show of a maximized window would throw
+        }
+
         Dispatcher.BeginInvoke(DispatcherPriority.ContextIdle, () =>
         {
             if (_prewarming)
@@ -543,6 +565,7 @@ public partial class MainWindow : Window, IMainView, ICardHost
             WindowState = WindowState.Normal;
         }
 
+        ShowActivated = true; // a maximized window cannot be shown without it
         Show();
         Activate();
         Topmost = true;

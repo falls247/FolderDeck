@@ -79,7 +79,7 @@ tests/FolderDeck.Core.Tests  xUnit。Core のみ。App 層の自動テストは�
 6. 各ストアの `SaveFailed` をメッセージ行のエラーに接続、`ReportLoadProblems`（`Recovered` は警告、`Failed` はエラー）
 7. `MainViewModel.InitializeAsync`：タブ列（`open_tabs`：各タブの種類と現在地を並び順どおりに）とサイドバーの登録フォルダ（`RefreshRegistered`）を復元し、表示していたタブ（`selected_tab`）を読み込む。タブが 1 つも無ければ何も読み込まない（`NoTab`）。旧形式（version 1）の `settings.json` はストアの読み込み時に移行済み（[§3.8](#38-永続化)）。サイドバーの幅（`sidebar_width`）は `MainWindow` のコンストラクタが表示前に列へ設定する
 
-8. `--background` のときは最初のタブの読み込みのあと `MainWindow.PrewarmHidden`：DWM で隠した（cloak）まま 1 回表示して描画し、すぐ隠す（一度も描画していないウィンドウは最初の表示に約 400 ms かかった）
+8. `--background` のときは最初のタブの読み込みのあと `MainWindow.PrewarmHidden`：DWM で隠した（cloak）まま 1 回表示して描画し、すぐ隠す（一度も描画していないウィンドウは最初の表示に約 400 ms かかった）。最大化で終了していたときはしない（§7）
 
 **常駐モード**（設定 `keep_running_on_close` / `start_at_login`、引数 `--background`。どちらの設定も既定はオフ）：
 - 隠す：`MainWindow.OnClosing` が、`keep_running_on_close` かつ利用者の閉じる操作（`MainWindowHook.IsUserClose`：直前に `SC_CLOSE`。× ・Alt + F4・タスクバー）のときだけ取り消して `HideToTray`（カスケードを閉じる → `MainViewModel.OnWindowHidden`：`SaveState`、自動更新のタイマーを止める、`FlushAll` を `Task.Run` で）。ほかのプログラムの WM_CLOSE（ビルドの `CloseMainWindow` など）・トレイの「終了」・サインアウトでは本当に終了する
@@ -846,6 +846,7 @@ F3 の固定と検索：`MainWindow.OnPreviewKeyDown` → `HandleKey` の先頭�
   - **隠して `ResidentReleaseAfter`（5 分）たったら 1 回だけ手放す**（`MainWindow.ReleaseWhileResident`：保持中の画面を全部 `TakeApart`、`MainViewModel.ReleaseCaches` でサムネイルのキャッシュと `FolderListingCache` を `Clear`。表示していた画面のカードは残す）。`HideToTray` と `PrewarmHidden` の Hide のあと（`--background` の起動）で `ArmResidentRelease` が `_residentReleaseTimer` を始め、`OnVisibleChanged`（表示）で止める。出し直したあとの読み込みは既存の経路（`OnWindowShownAsync`、ほかのタブは表示したとき）。長く隠したあとの表示は遅くなる（常駐の狙いとは逆向き。時間は定数で設定にしない）
   - **隠れている間に止めるのは画面のための定期処理**（自動更新のタイマー。動き続けるのは上の 1 回で止まるタイマー）。`SessionMonitor`（1 分ごと）と `UiWatchdog`（1 秒ごと、別スレッド）は止めない：常駐中の固まり・異常終了の記録が要るため
   - **`PrewarmHidden` は cloak できたときだけ表示する**（`ShellInterop.SetCloaked` が失敗したら何もしない）。cloak せずに表示すると、ログオン直後に画面とタスクバーに一瞬出る
+  - **最大化で終了していたら `PrewarmHidden` はしない**。WPF は `ShowActivated = false` の最大化ウィンドウを表示できず `InvalidOperationException` を投げる（0.8.4 でログオン時の起動が「予期しないエラー」になった）。しかも `ShowActivated` が false のまま残ると、以後の `Reveal`（2 つ目の起動・通知領域）の `Show` も同じ例外で失敗し、通知領域の「終了」でしか直らなかった。`ShowActivated` は必ず `finally` で戻し、`BringToFront` は `Show` の前に true にする
 
 - **登録フォルダとタブのパスを書き換えるのは `MainViewModel.ApplyRename` だけ**（`RegisteredFoldersStore.Repath` と `PaneViewModel.MoveTo` を直接呼ばない：戻る・進むの履歴、行の差し替え、保存が揃わなくなる）。識別子で探した結果は、ごみ箱（`$Recycle.Bin`）とシステムのフォルダの中なら使わない（`FolderIdentity.IsUsable`：削除は移動ではない）。名前からの推測で広げる付け替え（`WidestRename`）は、ディスクで元が無く先があると確かめてから。識別子は作成日時まで比べる（WSL は inode 番号を使い回す。実測で別のフォルダに同じ番号が付いた）。WSL の共有は .NET のプロセスには 128 ビットの ID を返さない（エラー 50。PowerShell 5.1 からは取れる）ので、`FolderIdentity.TryRead` の 64 ビットの番号への切り替えを外さない。
 
