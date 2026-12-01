@@ -20,6 +20,22 @@ public enum SidebarItemState
     NoResponse,
 }
 
+/// <summary>What a row of the sidebar stands for.</summary>
+public enum SidebarRowKind
+{
+    /// <summary>A 登録フォルダ.</summary>
+    Registered,
+
+    /// <summary>A drive of the PC section.</summary>
+    Drive,
+
+    /// <summary>A cloud folder pinned to Explorer's navigation pane (Dropbox, OneDrive…), above the drives.</summary>
+    Cloud,
+
+    /// <summary>ネットワーク (the computers on the network), below the drives.</summary>
+    Network,
+}
+
 /// <summary>
 /// One row of the sidebar (name only): a 登録フォルダ, or a drive of the PC section
 /// (<see cref="ForDrive"/>). Resting on it opens the cascade, a click opens the folder in a new tab.
@@ -38,6 +54,10 @@ public sealed partial class SidebarItemViewModel : ObservableObject, ICascadeAnc
     private const string RemovableGlyph = "\uE88E";
     private const string OpticalGlyph = "\uE958";
     private const string NetworkGlyph = "\uE8CE";
+
+    // Segoe Fluent Icons: cloud, network (escaped: the glyphs are private-use characters).
+    private const string CloudGlyph = "";
+    private const string NetworkPlacesGlyph = "";
 
     private readonly IconCache _icons;
     private readonly DriveKind? _driveKind;
@@ -67,13 +87,14 @@ public sealed partial class SidebarItemViewModel : ObservableObject, ICascadeAnc
     private bool _isDropTarget;
 
     public SidebarItemViewModel(string id, string path, IconCache icons)
-        : this(id, path, PathTools.DisplayName(path), null, icons)
+        : this(id, path, PathTools.DisplayName(path), SidebarRowKind.Registered, null, icons)
     {
     }
 
-    private SidebarItemViewModel(string id, string path, string name, DriveKind? driveKind, IconCache icons)
+    private SidebarItemViewModel(string id, string path, string name, SidebarRowKind kind, DriveKind? driveKind, IconCache icons)
     {
         _icons = icons;
+        Kind = kind;
         _driveKind = driveKind;
         _name = name;
         Id = id;
@@ -90,17 +111,30 @@ public sealed partial class SidebarItemViewModel : ObservableObject, ICascadeAnc
     /// <summary>Where the folder opens: the root of a folder tab.</summary>
     public NavLocation Target { get; }
 
-    /// <summary>A drive of the PC section (not a 登録フォルダ).</summary>
-    public bool IsDrive => _driveKind is not null;
+    public SidebarRowKind Kind { get; }
 
-    /// <summary>Icon of a drive row, by the kind of drive (a font glyph, not the shell's icon); null for a 登録フォルダ.</summary>
+    /// <summary>A drive of the PC section (not a 登録フォルダ, a cloud folder or ネットワーク).</summary>
+    public bool IsDrive => Kind == SidebarRowKind.Drive;
+
+    /// <summary>
+    /// A row of the PC section (drive, cloud folder, ネットワーク): always listed, so it is never
+    /// dragged or recorded as a use, and its menu is a drive's (<see cref="ItemContext.Drive"/>).
+    /// </summary>
+    public bool IsPcRow => Kind != SidebarRowKind.Registered;
+
+    /// <summary>Icon of a PC section row, by the kind of drive or row (a font glyph, not the shell's icon); null for a 登録フォルダ.</summary>
     public string? Glyph => _driveKind switch
     {
         DriveKind.Fixed => FixedGlyph,
         DriveKind.Removable => RemovableGlyph,
         DriveKind.Optical => OpticalGlyph,
         DriveKind.Network => NetworkGlyph,
-        _ => null,
+        _ => Kind switch
+        {
+            SidebarRowKind.Cloud => CloudGlyph,
+            SidebarRowKind.Network => NetworkPlacesGlyph,
+            _ => null,
+        },
     };
 
     /// <summary>
@@ -119,6 +153,7 @@ public sealed partial class SidebarItemViewModel : ObservableObject, ICascadeAnc
         SidebarItemState.Missing when IsDrive => Path + "\nドライブを使用できません",
         SidebarItemState.Missing => Path + "\nフォルダが見つかりません",
         SidebarItemState.NoResponse => Path + "\n応答がありません",
+        _ when Kind == SidebarRowKind.Network => "ネットワーク上の PC\nクリックで新しいタブに開く",
         _ => Path + "\nクリックで新しいタブに開く",
     };
 
@@ -130,7 +165,7 @@ public sealed partial class SidebarItemViewModel : ObservableObject, ICascadeAnc
     {
         get
         {
-            if (IsDrive)
+            if (IsPcRow)
             {
                 return null;
             }
@@ -157,7 +192,15 @@ public sealed partial class SidebarItemViewModel : ObservableObject, ICascadeAnc
     /// state stays <see cref="SidebarItemState.Checking"/> until the caller has probed the drive.
     /// </summary>
     public static SidebarItemViewModel ForDrive(DriveEntry drive, IconCache icons) =>
-        new(drive.Root, drive.Root, DriveRules.DisplayName(drive), drive.Kind, icons);
+        new(drive.Root, drive.Root, DriveRules.DisplayName(drive), SidebarRowKind.Drive, drive.Kind, icons);
+
+    /// <summary>The row of a pinned cloud folder, under the name Explorer shows. Its state stays <see cref="SidebarItemState.Checking"/> until the caller has checked the folder.</summary>
+    public static SidebarItemViewModel ForCloudFolder(CloudFolderEntry folder, IconCache icons) =>
+        new(folder.Path, folder.Path, folder.Name, SidebarRowKind.Cloud, null, icons);
+
+    /// <summary>The row ネットワーク: its path is <see cref="NetworkPaths.Root"/>, listed by the network browser; never probed.</summary>
+    public static SidebarItemViewModel ForNetwork(IconCache icons) =>
+        new(NetworkPaths.Root, NetworkPaths.Root, NetworkPaths.RootName, SidebarRowKind.Network, null, icons) { State = SidebarItemState.Ok };
 
     /// <summary>A drive row takes the name of what the drive is now (a label that was read or changed, the mapped path).</summary>
     public void UpdateDrive(DriveEntry drive)
@@ -169,7 +212,7 @@ public sealed partial class SidebarItemViewModel : ObservableObject, ICascadeAnc
     }
 
     public ItemRef ToItemRef() =>
-        new(Path, true, Target, IsDrive ? ItemContext.Drive : ItemContext.Sidebar) { NewTab = true, IsDisabled = IsDisabled };
+        new(Path, true, Target, IsPcRow ? ItemContext.Drive : ItemContext.Sidebar) { NewTab = true, IsDisabled = IsDisabled };
 
     private async Task LoadIconAsync()
     {

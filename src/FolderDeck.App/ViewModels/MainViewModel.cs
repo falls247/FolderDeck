@@ -1168,12 +1168,16 @@ public sealed partial class MainViewModel : ObservableObject
         NavLocation target = loc.Rel.Length > 0
             ? loc with { Rel = PathTools.ParentRel(loc.Rel) }
             : ActivePane.IsFolderTab
-                ? new NavLocation(TabKind.Folder, PathTools.ParentOf(loc.Root), string.Empty)
+                ? new NavLocation(TabKind.Folder, ParentPlaceOf(loc.Root), string.Empty)
                 : NavLocation.Top(loc.Tab);
         return NavigateAsync(target, NavMode.New);
     }
 
     private bool CanGoUpNow() => ActivePane.CanGoUp;
+
+    /// <summary>The folder above <paramref name="root"/>; above a share its computer, above a computer ネットワーク (<see cref="NetworkPaths.ParentOf"/>).</summary>
+    private static string ParentPlaceOf(string root) =>
+        PathTools.ParentOf(root) is { Length: > 0 } parent ? parent : NetworkPaths.ParentOf(root) ?? string.Empty;
 
     [RelayCommand(AllowConcurrentExecutions = true)]
     private Task GoBack()
@@ -1392,6 +1396,14 @@ public sealed partial class MainViewModel : ObservableObject
         var tab = ActivePane; // the placeholder too (no tab, an empty pane): nothing in it moves, see AddressLocation
         var location = tab.Location;
         string? shown = tab.BannerText is null ? tab.FolderTargetPath : null; // a folder that is not there is no place to start in
+        if (NetworkPlaceOf(typed) is { } place)
+        {
+            // ネットワーク and a computer (\\server) are no folders the file system can check: opened as they are.
+            leaving?.Invoke();
+            await NavigateAsync(AddressLocation(tab, place), NavMode.New);
+            return true;
+        }
+
         AddressTarget target;
         try
         {
@@ -1431,6 +1443,13 @@ public sealed partial class MainViewModel : ObservableObject
             default:
                 return await RunFromAddressAsync(target, shown);
         }
+    }
+
+    /// <summary>「ネットワーク」 (or Explorer's name of it) and <c>\\server</c> typed in the address bar, as the place to open; null for anything else.</summary>
+    private static string? NetworkPlaceOf(string typed)
+    {
+        string text = typed.Trim().Trim('"');
+        return text == NetworkPaths.RootName || NetworkPaths.IsRoot(text) ? NetworkPaths.Root : NetworkPaths.NormalizeServer(text);
     }
 
     /// <summary>
@@ -1931,7 +1950,7 @@ public sealed partial class MainViewModel : ObservableObject
             return false;
         }
 
-        var plan = OpenPlan.Of(cards, c => c.IsFolderLike, c => !c.IsDisabled && !c.IsBusy);
+        var plan = OpenPlan.Of(cards, c => c.OpensAsFolder, c => !c.IsDisabled && !c.IsBusy);
         if (plan.Single is { } one)
         {
             _ = ActivateCardAsync(one);
@@ -1952,7 +1971,7 @@ public sealed partial class MainViewModel : ObservableObject
     /// Null unless exactly one item is selected and it is a usable folder (a file, several items: the key does nothing).
     /// </summary>
     public CardViewModel? FolderToEnter() =>
-        HasTab && ActivePane.SelectedCards() is [{ IsFolderLike: true, IsDisabled: false, IsBusy: false } one] ? one : null;
+        HasTab && ActivePane.SelectedCards() is [{ OpensAsFolder: true, IsDisabled: false, IsBusy: false } one] ? one : null;
 
     private async Task OpenManyAsync(IReadOnlyList<CardViewModel> files, IReadOnlyList<CardViewModel> folders)
     {
@@ -1963,18 +1982,46 @@ public sealed partial class MainViewModel : ObservableObject
 
         foreach (var folder in folders)
         {
-            var item = folder.ToItemRef();
-            if (item.Target is { } target)
+            // A shortcut to a folder opens that folder (FolderTarget / FolderPath), as a click on it does.
+            if (folder.FolderTarget is { } target)
             {
                 // The shown tab cannot move into two folders: each opens a folder tab (as Explorer opens windows).
-                await OpenFolderTabAsync(target, item.Context == ItemContext.Drive ? null : item.Path);
+                await OpenFolderTabAsync(target, folder.Context == ItemContext.Drive ? null : folder.FolderPath);
             }
         }
     }
 
     /// <param name="item">The item to open.</param>
     /// <param name="askBeforeProgram">Passed to <see cref="OpenFileAsync"/> for a file (see <see cref="ActivateCardAsync"/>).</param>
-    public Task OpenItemAsync(ItemRef item, bool askBeforeProgram = true)
+    public async Task OpenItemAsync(ItemRef item, bool askBeforeProgram = true)
+    {
+        if (!item.IsFolder && LinkTargets.IsLink(item.Path))
+        {
+            // A shortcut to a folder opens the folder in the app (not in Explorer), as a click on that
+            // folder would; a link to a file or a program, or one that cannot be read, opens as a file.
+            string? folder = item.Card?.LinkFolder;
+            if (folder is null)
+            {
+                try
+                {
+                    folder = await _services.Links.FolderOfAsync(item.Path, CancellationToken.None);
+                }
+                catch (OperationCanceledException)
+                {
+                }
+            }
+
+            if (folder is not null)
+            {
+                await OpenItemAsync(new ItemRef(folder, true, new NavLocation(TabKind.Folder, folder, string.Empty), item.Context) { NewTab = item.NewTab }, askBeforeProgram);
+                return;
+            }
+        }
+
+        await OpenItemCoreAsync(item, askBeforeProgram);
+    }
+
+    private Task OpenItemCoreAsync(ItemRef item, bool askBeforeProgram)
     {
         if (item.IsFolder)
         {
@@ -2064,6 +2111,11 @@ public sealed partial class MainViewModel : ObservableObject
     /// <summary>Counts a use (§10.4) and refreshes the tabs built from usage.</summary>
     public void RecordUse(string path, ItemKind kind)
     {
+        if (NetworkPaths.IsVirtual(path))
+        {
+            return; // ネットワーク and a computer are always at hand in the PC section, and no path the history can check
+        }
+
         _services.Stores.History.Record(path, kind);
         RefreshUsageTabs();
     }
@@ -3319,7 +3371,8 @@ public sealed partial class MainViewModel : ObservableObject
             return (pane ?? ActivePane).TransferTargetPath;
         }
 
-        bool usable = item.IsFolder && !item.IsDisabled && item.Card?.IsDisabled != true;
+        // ネットワーク and a computer are no folders to put anything in (a share is).
+        bool usable = item.IsFolder && !item.IsDisabled && item.Card?.IsDisabled != true && !NetworkPaths.IsVirtual(item.Path);
         return usable && PathTools.IsFullyQualified(item.Path) ? item.Path : null;
     }
 

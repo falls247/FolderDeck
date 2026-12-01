@@ -1,4 +1,5 @@
 using FolderDeck.Core.Infrastructure;
+using FolderDeck.Core.Paths;
 
 namespace FolderDeck.Core.Listing;
 
@@ -50,6 +51,12 @@ public sealed class FolderListingCache
     }
 
     public IFileSystem FileSystem => _fs;
+
+    /// <summary>
+    /// Lists ネットワーク and the computers on it (<see cref="NetworkPaths.IsVirtual"/>) instead of the
+    /// file system; null = those paths are listed as any path (and fail). Set once, before use.
+    /// </summary>
+    public IVirtualFolderSource? VirtualFolders { get; init; }
 
     public ListingFilter Filter => _filter();
 
@@ -161,6 +168,12 @@ public sealed class FolderListingCache
     private async Task<FolderListing> RunAsync(InFlight flight)
     {
         var token = flight.Cts.Token;
+        if (VirtualFolders is { } source && NetworkPaths.IsVirtual(flight.Path))
+        {
+            // Not a volume: the throttle (one listing per drive or share) does not apply.
+            return await source.ListAsync(flight.Path, token).ConfigureAwait(false);
+        }
+
         using (await _throttle.EnterAsync(flight.Path, token).ConfigureAwait(false))
         {
             token.ThrowIfCancellationRequested();

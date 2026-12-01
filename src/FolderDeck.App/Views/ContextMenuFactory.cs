@@ -109,6 +109,10 @@ public sealed class ContextMenuFactory
         // offers to reconnect it) and have its path copied; only opening it here is off.
         bool drive = item.Context == ItemContext.Drive;
         bool topCard = card?.IsTopLevel == true;
+
+        // ネットワーク and a computer (\\server) are places, not folders: nothing is copied, pasted,
+        // registered or opened in a terminal there; ネットワーク has no path to copy either.
+        bool network = NetworkPaths.IsVirtual(item.Path);
         var entries = new List<MenuEntry>();
 
         // The keys act on the selection: shown only when this card is the whole of it (a right click
@@ -124,8 +128,16 @@ public sealed class ContextMenuFactory
             _ = card is not null ? _vm.ActivateCardAsync(card) : _vm.OpenItemAsync(item);
         }, IsDefault: true, Keys: keys ? ShortcutId.Open : null));
         entries.Add(new("エクスプローラーで表示", ExplorerGlyph, !disabled || drive, () => _ = _vm.ShowInExplorerAsync(item)));
-        entries.Add(new("パスをコピー", CopyGlyph, !disabled || drive, () => _vm.CopyPath(item)));
-        AddClipboardEntries(entries, [item], item, keys: keys);
+        if (!NetworkPaths.IsRoot(item.Path))
+        {
+            entries.Add(new("パスをコピー", CopyGlyph, !disabled || drive, () => _vm.CopyPath(item)));
+        }
+
+        if (!network)
+        {
+            AddClipboardEntries(entries, [item], item, keys: keys);
+        }
+
         if (card is not null && _vm.IsShownCard(card))
         {
             entries.Add(TypeSelectEntry());
@@ -136,13 +148,13 @@ public sealed class ContextMenuFactory
         // file in the folder it is in. Not for an item that cannot be used now (missing, no answer, a
         // drive that is not connected): the program would only fail.
         string openInFolder = item.IsFolder ? item.Path : PathTools.ParentOf(item.Path);
-        if (!disabled && openInFolder.Length > 0)
+        if (!disabled && !network && openInFolder.Length > 0)
         {
             AddOpenInEntries(entries, openInFolder);
         }
 
         bool pinned = _vm.IsPinned(item.Path);
-        bool canRegister = item.IsFolder && item.Context != ItemContext.Sidebar && !_vm.IsRegistered(item.Path);
+        bool canRegister = item.IsFolder && !network && item.Context != ItemContext.Sidebar && !_vm.IsRegistered(item.Path);
         if (!drive || canRegister)
         {
             entries.Add(MenuEntry.Separator);

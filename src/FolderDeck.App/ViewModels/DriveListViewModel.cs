@@ -29,12 +29,22 @@ public sealed class DriveListViewModel
     /// <summary>A refresh that was overtaken asked for every drive to be probed again: the one that lands does it.</summary>
     private bool _recheckPending;
 
+    /// <summary>The rows of the pinned cloud folders (first in <see cref="Drives"/>), by folder.</summary>
+    private readonly Dictionary<string, SidebarItemViewModel> _cloudRows = new(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>Counts the reads of the cloud folders, as <see cref="_generation"/> does for the drives.</summary>
+    private int _cloudGeneration;
+
     public DriveListViewModel(IconCache icons)
     {
         _icons = icons;
+        Drives.Add(SidebarItemViewModel.ForNetwork(icons)); // always last: cloud folders go before it, drives in between
     }
 
-    /// <summary>The rows, by drive letter.</summary>
+    /// <summary>
+    /// The rows of the PC section: the pinned cloud folders (in Explorer's order), then the drives
+    /// (by letter), then ネットワーク (always there, never probed).
+    /// </summary>
     public ObservableCollection<SidebarItemViewModel> Drives { get; } = [];
 
     /// <summary>
@@ -51,6 +61,7 @@ public sealed class DriveListViewModel
     /// </summary>
     public async Task RefreshAsync(bool recheck)
     {
+        _ = RefreshCloudAsync(recheck);
         int generation = ++_generation;
         _recheckPending |= recheck;
 
@@ -115,6 +126,97 @@ public sealed class DriveListViewModel
             }
         }
     }
+
+    /// <summary>
+    /// Brings the cloud folder rows in line with what Explorer pins now (registry only), and checks
+    /// that their folders exist: new rows, rows that were not usable, and every row on
+    /// <paramref name="recheck"/>. A folder that does not answer in 2 s reads 「応答がありません」
+    /// until it does.
+    /// </summary>
+    private async Task RefreshCloudAsync(bool recheck)
+    {
+        int generation = ++_cloudGeneration;
+        IReadOnlyList<CloudFolderEntry> found;
+        try
+        {
+            found = await Task.Run(CloudFolderCatalog.Enumerate);
+        }
+        catch (Exception ex)
+        {
+            AppLog.Warn("The cloud folders could not be listed.", ex);
+            return;
+        }
+
+        if (generation != _cloudGeneration)
+        {
+            return;
+        }
+
+        var paths = new HashSet<string>(found.Select(c => c.Path), StringComparer.OrdinalIgnoreCase);
+        foreach (var gone in _cloudRows.Where(p => !paths.Contains(p.Key)).ToList())
+        {
+            _cloudRows.Remove(gone.Key);
+            Drives.Remove(gone.Value);
+            RowRemoved?.Invoke(gone.Value);
+        }
+
+        for (int i = 0; i < found.Count; i++)
+        {
+            var entry = found[i];
+            bool probe = recheck;
+            if (_cloudRows.TryGetValue(entry.Path, out var row))
+            {
+                row.Name = entry.Name;
+                int at = Drives.IndexOf(row);
+                if (at != i)
+                {
+                    Drives.Move(at, i);
+                }
+
+                probe |= row.State != SidebarItemState.Ok;
+            }
+            else
+            {
+                row = SidebarItemViewModel.ForCloudFolder(entry, _icons);
+                _cloudRows[entry.Path] = row;
+                Drives.Insert(i, row);
+                probe = true;
+            }
+
+            if (probe)
+            {
+                _ = ProbeCloudAsync(row);
+            }
+        }
+    }
+
+    private async Task ProbeCloudAsync(SidebarItemViewModel row)
+    {
+        string path = row.Path;
+        Task<bool> exists = Task.Run(() => Directory.Exists(path));
+        bool found;
+        try
+        {
+            found = await exists.WaitAsync(ProbeTimeout);
+        }
+        catch (TimeoutException)
+        {
+            if (IsCurrentCloud(row))
+            {
+                row.State = SidebarItemState.NoResponse;
+            }
+
+            found = await exists;
+        }
+
+        if (IsCurrentCloud(row))
+        {
+            row.State = found ? SidebarItemState.Ok : SidebarItemState.Missing;
+        }
+    }
+
+    private bool IsCurrentCloud(SidebarItemViewModel row) =>
+        _cloudRows.TryGetValue(row.Path, out var current) && ReferenceEquals(current, row);
 
     /// <summary>One probe per drive at a time: a request that arrives meanwhile runs after it.</summary>
     private void StartProbe(Slot slot)
@@ -211,11 +313,16 @@ public sealed class DriveListViewModel
             };
     }
 
-    /// <summary>Where the row of <paramref name="root"/> goes: after the rows of the letters before it.</summary>
+    /// <summary>Where the row of <paramref name="root"/> goes: after the cloud folders and the rows of the letters before it.</summary>
     private int IndexFor(string root)
     {
         int index = 0;
-        while (index < Drives.Count && StringComparer.OrdinalIgnoreCase.Compare(Drives[index].Path, root) < 0)
+        while (index < Drives.Count && Drives[index].Kind == SidebarRowKind.Cloud)
+        {
+            index++;
+        }
+
+        while (index < Drives.Count && Drives[index].IsDrive && StringComparer.OrdinalIgnoreCase.Compare(Drives[index].Path, root) < 0)
         {
             index++;
         }

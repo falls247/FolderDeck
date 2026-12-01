@@ -99,12 +99,13 @@ public sealed class CardAnchor : ICascadeAnchor
         _icons = icons;
     }
 
-    public string Path => _card.Path;
+    /// <summary>The folder that is listed (a shortcut's folder, <see cref="CardViewModel.FolderPath"/>), or the previewed file.</summary>
+    public string Path => Target is not null ? _card.FolderPath : _card.Path;
 
     public NavLocation? Target { get; }
 
     /// <summary>The row the preview is made from, created on first use (<see cref="For"/> runs on every mouse move).</summary>
-    public AnchorFile? File => _card.IsFile ? _file ??= new AnchorFile(Row(), _card) : null;
+    public AnchorFile? File => _card.IsFile && Target is null ? _file ??= new AnchorFile(Row(), _card) : null;
 
     public bool IsDisabled => _card.IsDisabled;
 
@@ -128,13 +129,13 @@ public sealed class CardAnchor : ICascadeAnchor
     public bool YieldsToModifiers => true;
 
     /// <summary>
-    /// The anchor of <paramref name="card"/>: a folder that can be navigated to, or a file that can
+    /// The anchor of <paramref name="card"/>: a folder that can be navigated to (or a shortcut to one), or a file that can
     /// be previewed (missing and not responding items are not files). Null for anything else.
     /// A file of unknown size is left out, so that the preview caches are not keyed on a wrong length.
     /// </summary>
     public static CardAnchor? For(CardViewModel card, IconCache icons)
     {
-        if (card is { IsFolderLike: true, Target: { } target })
+        if (card is { OpensAsFolder: true, FolderTarget: { } target })
         {
             return new CardAnchor(card, target, icons);
         }

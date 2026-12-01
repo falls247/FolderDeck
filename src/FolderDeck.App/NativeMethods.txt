@@ -148,3 +148,8 @@ PropVariantClear
 PSGetPropertyDescription
 IPropertyDescription
 CoTaskMemFree
+IEnumShellItems
+BHID_EnumItems
+NetShareEnum
+SHARE_INFO_1
+NetApiBufferFree

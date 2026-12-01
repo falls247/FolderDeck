@@ -370,9 +370,9 @@ public partial class SidebarView : UserControl
             return;
         }
 
-        if (item.IsDrive)
+        if (item.IsPcRow)
         {
-            return; // a drive is neither moved nor handed to another app: the press stays a click
+            return; // a drive (a cloud folder, ネットワーク) is neither moved nor handed to another app: the press stays a click
         }
 
         Vector moved = e.GetPosition(this) - _pressedAt;
