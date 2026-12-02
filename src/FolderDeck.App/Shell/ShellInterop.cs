@@ -222,9 +222,37 @@ internal static class ShellInterop
         return true;
     }
 
+    private static readonly Lazy<bool> SystemImageList = new(InitSystemImageList, LazyThreadSafetyMode.ExecutionAndPublication);
+
+    /// <summary>
+    /// Builds the process's system image list once (<c>FileIconInit</c>, ~20 ms) before any worker
+    /// asks <c>SHGetFileInfo</c> for an icon or an overlay. Left to the first calls after start (the
+    /// overlay, icon, type name and thumbnail workers at the same time), one of them can come back
+    /// with no icon (<c>iIcon</c> -1, no hIcon): the others wait here instead.
+    /// </summary>
+    public static void EnsureSystemImageList() => _ = SystemImageList.Value;
+
+    private static bool InitSystemImageList()
+    {
+        try
+        {
+            return FileIconInit(true);
+        }
+        catch (Exception ex) when (ex is EntryPointNotFoundException or DllNotFoundException)
+        {
+            return false;
+        }
+    }
+
+    /// <summary>Documented, but exported by ordinal only (660).</summary>
+    [DllImport("shell32.dll", EntryPoint = "#660")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool FileIconInit([MarshalAs(UnmanagedType.Bool)] bool restoreCache);
+
     /// <summary>Small (16 px) or large (32 px) icon via <c>SHGetFileInfo</c>.</summary>
     public static BitmapSource? GetFileInfoIcon(string pathOrName, bool isFolder, bool useAttributesOnly, bool small)
     {
+        EnsureSystemImageList();
         var info = default(SHFILEINFOW);
         var flags = SHGFI_FLAGS.SHGFI_ICON | (small ? SHGFI_FLAGS.SHGFI_SMALLICON : SHGFI_FLAGS.SHGFI_LARGEICON);
         var attributes = isFolder ? FILE_FLAGS_AND_ATTRIBUTES.FILE_ATTRIBUTE_DIRECTORY : FILE_FLAGS_AND_ATTRIBUTES.FILE_ATTRIBUTE_NORMAL;
@@ -258,6 +286,7 @@ internal static class ShellInterop
     /// <summary>48 px (extra large) or 256 px (jumbo) system image list icon, by name only.</summary>
     public static unsafe BitmapSource? GetSystemImageListIcon(string name, bool isFolder, bool jumbo)
     {
+        EnsureSystemImageList();
         var info = default(SHFILEINFOW);
         var attributes = isFolder ? FILE_FLAGS_AND_ATTRIBUTES.FILE_ATTRIBUTE_DIRECTORY : FILE_FLAGS_AND_ATTRIBUTES.FILE_ATTRIBUTE_NORMAL;
         nuint ok = PInvoke.SHGetFileInfo(name, attributes, ref info, SHGFI_FLAGS.SHGFI_SYSICONINDEX | SHGFI_FLAGS.SHGFI_USEFILEATTRIBUTES);
@@ -317,6 +346,7 @@ internal static class ShellInterop
     /// </summary>
     public static int GetOverlayIndex(string path)
     {
+        EnsureSystemImageList();
         var info = default(SHFILEINFOW);
         var flags = SHGFI_FLAGS.SHGFI_ICON | SHGFI_FLAGS.SHGFI_SMALLICON | SHGFI_FLAGS.SHGFI_OVERLAYINDEX;
         nuint ok = PInvoke.SHGetFileInfo(path, 0, ref info, flags);
