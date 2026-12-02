@@ -144,9 +144,10 @@
                             <RadioButton Style="{StaticResource Toggle.Choice}" GroupName="PreviewSize" Content="中（標準）" IsChecked="{Binding IsPreviewMedium}" Margin="3,0,0,0" />
                             <RadioButton Style="{StaticResource Toggle.Choice}" GroupName="PreviewSize" Content="大" IsChecked="{Binding IsPreviewLarge}" MinWidth="56" Margin="3,0,0,0" />
                             <RadioButton Style="{StaticResource Toggle.Choice}" GroupName="PreviewSize" Content="特大" IsChecked="{Binding IsPreviewExtraLarge}" MinWidth="56" Margin="3,0,0,0" />
+                            <RadioButton Style="{StaticResource Toggle.Choice}" GroupName="PreviewSize" Content="フリー" IsChecked="{Binding IsPreviewFree}" MinWidth="56" Margin="3,0,0,0" />
                         </StackPanel>
                     </Border>
-                    <TextBlock Text="ファイルの行に止まると出るプレビューの幅と高さです（文字の大きさは変わりません）。次に出すプレビューから変わります。"
+                    <TextBlock Text="ファイルの行に止まると出るプレビューの幅と高さです（文字の大きさは変わりません）。次に出すプレビューから変わります。フリーではプレビューの右下の角をドラッグして大きさを変えられ、その大きさを覚えます（はじめは大と同じ）。"
                                Style="{StaticResource Help}" Margin="0,6,0,8" />
                     <CheckBox Content="MD プレビューを有効化する" IsChecked="{Binding MarkdownPreview}" />
                     <TextBlock Text="オンにすると、Markdown のファイル（.md・.markdown）のプレビューに、見出し・リスト・表・コード・画像（同じパソコンにあるものだけ）を整えた文書を表示します。ホイールで上下に送り、Ctrl + ホイールで拡大・縮小し、拡大中はドラッグで動かせます。オフのときは、ほかのテキストと同じく色分けした行を表示します。次に出すプレビューから変わります。"

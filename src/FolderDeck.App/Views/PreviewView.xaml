@@ -78,7 +78,10 @@
                       the pointer rests on the preview: then PreviewView.BeginReading fixes the frame at its
                       shown height, and the lines read on (PreviewReading) scroll inside it. Held (F3):
                       the search row shows over the lines, inside the frame (PreviewView.BeginHold).
+                      Ctrl + wheel changes the lines' font size (OnLinesWheel → SetLinesZoom: a real reflow, so the
+                      lines' own scroll bars cover what no longer fits); LinesZoomBadge shows the size while not 100 %.
                     -->
+                    <Grid>
                     <ScrollViewer x:Name="LinesClip" MaxHeight="420" Focusable="False" CanContentScroll="False"
                                   VerticalScrollBarVisibility="Hidden" HorizontalScrollBarVisibility="Disabled"
                                   Visibility="{Binding HasLines, Converter={StaticResource BoolToVis}}">
@@ -96,7 +99,7 @@
                                                VerticalAlignment="Center" Margin="6,0,0,0" MaxWidth="184" TextTrimming="CharacterEllipsis"><Run x:Name="SearchCountRun" Foreground="{StaticResource Overlay.Text}" /><Run x:Name="SearchMessageRun" /></TextBlock>
                                 </Grid>
                                 <!-- long lines are not cut with "…": they scroll sideways (the scroll bar, Shift + wheel: OnLinesWheel) -->
-                                <local:PreviewLinesList x:Name="LinesList" ItemsSource="{Binding Lines}" Focusable="False"
+                                <local:PreviewLinesList x:Name="LinesList" ItemsSource="{Binding Lines}" Focusable="False" FontSize="11.5"
                                                         ScrollViewer.HorizontalScrollBarVisibility="Auto"
                                                         ScrollViewer.CanContentScroll="True"
                                                         VirtualizingPanel.IsVirtualizing="True"
@@ -135,10 +138,10 @@
                                             <Grid>
                                                 <!-- in colour by the file's language (SyntaxText; PreviewLine.Spans), plain without one -->
                                                 <TextBlock x:Name="Plain" local:SyntaxText.Spans="{Binding Spans}" local:SyntaxText.Text="{Binding Text}"
-                                                           FontFamily="{StaticResource Font.Mono}" FontSize="11.5"
+                                                           FontFamily="{StaticResource Font.Mono}"
                                                            TextWrapping="NoWrap" />
                                                 <!-- the search's current match (PreviewSearch): the line in three pieces -->
-                                                <TextBlock x:Name="Marked" FontFamily="{StaticResource Font.Mono}" FontSize="11.5"
+                                                <TextBlock x:Name="Marked" FontFamily="{StaticResource Font.Mono}"
                                                            TextWrapping="NoWrap" Visibility="Collapsed"><Run Text="{Binding Before, Mode=OneWay}" /><Run Text="{Binding Hit, Mode=OneWay}" Background="{DynamicResource Brush.Accent}" Foreground="{DynamicResource Brush.OnAccent}" /><Run Text="{Binding After, Mode=OneWay}" /></TextBlock>
                                             </Grid>
                                             <DataTemplate.Triggers>
@@ -153,6 +156,12 @@
                             </DockPanel>
                         </Border>
                     </ScrollViewer>
+                        <Border x:Name="LinesZoomBadge" Visibility="Collapsed" IsHitTestVisible="False" CornerRadius="4" Padding="6,1"
+                                Margin="0,0,16,16" HorizontalAlignment="Right" VerticalAlignment="Bottom"
+                                Background="{DynamicResource Brush.Surface}" BorderBrush="{DynamicResource Brush.Border}" BorderThickness="1">
+                            <TextBlock x:Name="LinesZoomText" FontSize="11" Foreground="{DynamicResource Brush.Text}" />
+                        </Border>
+                    </Grid>
 
                     <!-- Word document / sheet: clipped to the card, never scrolled -->
                     <ScrollViewer x:Name="Document" MaxHeight="420" Focusable="False" CanContentScroll="False"
@@ -225,6 +234,11 @@
                     </StackPanel>
                 </Grid>
             </DockPanel>
+        </Border>
+        <!-- フリー only: dragging the corner sizes the card (OnResizePress…; the size is remembered by CascadeController) -->
+        <Border x:Name="ResizeGrip" Width="16" Height="16" Margin="0,0,1,1" HorizontalAlignment="Right" VerticalAlignment="Bottom"
+                Background="Transparent" Cursor="SizeNWSE" Visibility="Collapsed">
+            <Path Data="M 12,4 L 4,12 M 12,8 L 8,12" Stroke="{StaticResource Overlay.Muted}" StrokeThickness="1.2" />
         </Border>
     </Grid>
 </UserControl>

@@ -1186,7 +1186,7 @@ public sealed class CascadeController
             }
         }
 
-        return _preview?.View.IsMouseOver == true;
+        return _preview?.View is { } view && (view.IsMouseOver || view.IsResizing);
     }
 
     private bool IsInsideDeeper(int index)
@@ -1759,7 +1759,7 @@ public sealed class CascadeController
             return; // frozen under Explorer's menu or a held preview
         }
 
-        if (_preview is not { } preview || preview.View.IsMouseOver)
+        if (_preview is not { } preview || preview.View.IsMouseOver || preview.View.IsResizing)
         {
             return;
         }
@@ -2042,8 +2042,16 @@ public sealed class CascadeController
         var model = new PreviewViewModel(row);
 
         // プレビューの大きさ, read once per preview: a change applies from the next preview on.
-        var size = PreviewSizes.FromSetting(_services.Stores.Settings.Current.PreviewSize);
+        var settings = _services.Stores.Settings.Current;
+        var size = PreviewSizes.FromSetting(settings.PreviewSize);
         var view = new PreviewView { DataContext = model, Size = size };
+        if (size == PreviewSize.Free)
+        {
+            // the remembered size (Large's until one is), never wider than the monitor
+            double fit = Math.Max(PreviewSizes.FreeMinWidth, (monitor.Work.Width / monitor.Scale) - (2 * PreviewView.ShadowMargin));
+            view.SetFreeSize(Math.Min(PreviewSizes.FreeWidth(settings.PreviewFreeWidth), fit), PreviewSizes.FreeHeight(settings.PreviewFreeHeight));
+        }
+
         view.CardMaxHeight = Math.Max(120, (monitor.Work.Height / monitor.Scale) - WorkMargin);
         var popup = new Popup
         {
@@ -2125,13 +2133,25 @@ public sealed class CascadeController
         WireHold(preview);
         TrackPointer(view);
         view.Clicked += _ => OnPreviewClicked(preview);
+        view.FreeSizeChanged += v =>
+        {
+            double width = v.CardWidth;
+            double height = v.BodyMaxHeight;
+            _services.Stores.Settings.Update(s =>
+            {
+                s.PreviewFreeWidth = width;
+                s.PreviewFreeHeight = height;
+            });
+            PositionPreview(preview, reveal: false); // grown past the screen: back inside it, now that the drag is over
+        };
         view.ContextMenuRequested += _ => ShowMenu(preview.Item, view.CardElement);
         view.DragRequested += _ => DragOut(row, preview.Item, "preview");
         view.CardElement.SizeChanged += (_, _) =>
         {
             // never move a held preview whose box has the keyboard (overview §7: a focused input box
             // that moves keeps the IME asking for its layout); before that, BeginHold's growth is placed
-            if (!preview.IsHeld || !view.IsKeyboardFocusWithin)
+            // nor while its corner is dragged (フリー): it grows from where it is, and is placed when let go
+            if (!view.IsResizing && (!preview.IsHeld || !view.IsKeyboardFocusWithin))
             {
                 PositionPreview(preview, reveal: false);
             }

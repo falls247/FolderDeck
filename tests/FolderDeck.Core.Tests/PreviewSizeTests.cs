@@ -10,6 +10,7 @@ public class PreviewSizeTests
     [InlineData(" Large ", PreviewSize.Large)]
     [InlineData("medium", PreviewSize.Medium)]
     [InlineData("extra_large", PreviewSize.ExtraLarge)]
+    [InlineData("free", PreviewSize.Free)]
     [InlineData("huge", PreviewSize.Medium)]
     [InlineData(null, PreviewSize.Medium)]
     public void FromSetting_UnknownIsMedium_AndRoundTrips(string? value, PreviewSize expected)
@@ -60,5 +61,41 @@ public class PreviewSizeTests
         var reloaded = new SettingsStore(file, FakeClock.Fixed());
         reloaded.Load();
         Assert.Equal(PreviewSizes.Large, reloaded.Current.PreviewSize);
+    }
+
+    [Fact]
+    public void FreeSize_NoneIsLarge_RangeKept_AndRemembered()
+    {
+        Assert.Equal(PreviewSizes.CardWidth(PreviewSize.Large), PreviewSizes.FreeWidth(0));
+        Assert.Equal(PreviewSizes.BodyMaxHeight(PreviewSize.Large), PreviewSizes.FreeHeight(0));
+        Assert.Equal(PreviewSizes.FreeMinWidth, PreviewSizes.FreeWidth(10));
+        Assert.Equal(PreviewSizes.FreeMaxHeight, PreviewSizes.FreeHeight(99999));
+
+        using var tmp = new TempDir();
+        string file = tmp.Combine("settings.json");
+        File.WriteAllText(file, """{"version":3,"preview_size":"free","preview_free_width":700.4,"preview_free_height":-5}""");
+        var store = new SettingsStore(file, FakeClock.Fixed());
+        store.Load();
+        Assert.Equal(PreviewSizes.Free, store.Current.PreviewSize);
+        Assert.Equal(700, store.Current.PreviewFreeWidth);
+        Assert.Equal(0, store.Current.PreviewFreeHeight); // invalid: none remembered
+
+        store.Update(s => s.PreviewFreeHeight = 500);
+        store.Flush();
+        var reloaded = new SettingsStore(file, FakeClock.Fixed());
+        reloaded.Load();
+        Assert.Equal(500, reloaded.Current.PreviewFreeHeight);
+    }
+
+    [Theory]
+    [InlineData(0.5, true, 0.67)]
+    [InlineData(0.9, true, 1.0)]
+    [InlineData(1.1, false, 1.0)]
+    [InlineData(0.98, true, 1.0)] // between levels: to the next level, not past 100 %
+    [InlineData(3.0, true, 3.0)] // at the top of the range: stays
+    [InlineData(0.5, false, 0.5)]
+    public void ZoomSteps_StepThroughFixedLevels(double current, bool up, double expected)
+    {
+        Assert.Equal(expected, ZoomSteps.Next(current, up, 0.5, 3), 3);
     }
 }

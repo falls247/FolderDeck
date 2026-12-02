@@ -387,10 +387,18 @@ public sealed class AppSettings
     public int CascadeNameLines { get; set; } = CascadeNameLinesDefault;
 
     /// <summary>
-    /// プレビューの大きさ: <c>small</c>, <c>medium</c> (the size before the setting existed) or <c>large</c>
+    /// プレビューの大きさ: <c>small</c>, <c>medium</c> (the size before the setting existed), <c>large</c>, <c>extra_large</c> or <c>free</c>
     /// (<see cref="PreviewSizes"/>). Read when a preview opens, so a change applies from the next one.
     /// </summary>
     public string? PreviewSize { get; set; } = PreviewSizes.Medium;
+
+    /// <summary>
+    /// The フリー preview size the user dragged to (DIP): the card width and the most height of its body.
+    /// 0: none remembered yet (Large's size is used: <see cref="PreviewSizes.FreeWidth"/> / <see cref="PreviewSizes.FreeHeight"/>).
+    /// </summary>
+    public double PreviewFreeWidth { get; set; }
+
+    public double PreviewFreeHeight { get; set; }
 
     /// <summary>
     /// Sort mode per kind of tab, as earlier versions kept it: <see cref="TabRecent"/> / <see cref="TabFrequent"/> /
@@ -908,6 +916,8 @@ public sealed class AppSettings
         CascadeNameLines = ClampCascadeNameLines(CascadeNameLines);
         ShortTabChars = ClampShortTabChars(ShortTabChars);
         PreviewSize = PreviewSizes.ToSetting(PreviewSizes.FromSetting(PreviewSize));
+        PreviewFreeWidth = PreviewFreeWidth > 0 ? PreviewSizes.FreeWidth(PreviewFreeWidth) : 0;
+        PreviewFreeHeight = PreviewFreeHeight > 0 ? PreviewSizes.FreeHeight(PreviewFreeHeight) : 0;
         ItemMenu = ItemMenuStyles.ToSetting(ItemMenuStyles.FromSetting(ItemMenu));
         MessagePosition = MessagePlacements.ToSetting(MessagePlacements.FromSetting(MessagePosition));
         RecentLimit = Math.Clamp(RecentLimit, 10, 500);
