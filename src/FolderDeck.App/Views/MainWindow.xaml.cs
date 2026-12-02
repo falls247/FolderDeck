@@ -272,10 +272,11 @@ public partial class MainWindow : Window, IMainView, ICardHost
             _vm.StopAutoRefresh();
             _hook?.Dispose();
         };
-        PreviewMouseWheel += (_, _) =>
+        PreviewMouseWheel += (_, e) =>
         {
             NoteInput();
             CancelSlowRename();
+            ZoomTextByWheel(e);
         };
 
         // A pointer on its way to a click counts as input (the list must not move under it). Only a
@@ -3986,6 +3987,20 @@ public partial class MainWindow : Window, IMainView, ICardHost
         }
     }
 
+    public void RevealItem(PaneViewModel pane, CardViewModel card)
+    {
+        // After the reload: the list lays out its new items first. The scroll moves items under a
+        // resting pointer, which must not open a list or a preview (as the arrow keys).
+        Dispatcher.BeginInvoke(DispatcherPriority.Loaded, () =>
+        {
+            if (_shownViews.TryGetValue(pane, out var view) && pane.Cards.Contains(card))
+            {
+                _cascade.NoteKeyMove();
+                view.ActiveList.BringItemIntoView(card);
+            }
+        });
+    }
+
     public nint WindowHandle => new WindowInteropHelper(this).Handle;
 
     public bool Confirm(string title, string body, string? path, string primaryText, bool danger, bool focusPrimary = false)
@@ -4114,6 +4129,22 @@ public partial class MainWindow : Window, IMainView, ICardHost
     {
         _cascade.CloseAll();
         _theme.Apply(theme); // swaps the colour dictionary and the title bars
+    }
+
+    /// <summary>
+    /// Ctrl + wheel over a details list (詳細表示) steps 文字の大きさ (<see cref="MainViewModel.StepTextScale"/>)
+    /// instead of scrolling. Not over the card views (they have no such zoom) nor with other keys held.
+    /// </summary>
+    private void ZoomTextByWheel(MouseWheelEventArgs e)
+    {
+        if (e.Handled || e.Delta == 0 || Keyboard.Modifiers != ModifierKeys.Control
+            || CardView.FindAncestor<DetailsListView>(e.OriginalSource as DependencyObject) is null)
+        {
+            return;
+        }
+
+        e.Handled = true;
+        _vm.StepTextScale(e.Delta > 0);
     }
 
     public void ApplyTextScale(int percent, int nameLines)

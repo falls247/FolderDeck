@@ -36,6 +36,9 @@ public interface IMainView
     /// <summary>Scrolls <paramref name="pane"/>'s view while it is on screen (once it is laid out); nothing otherwise.</summary>
     void ScrollTo(PaneViewModel pane, double offset);
 
+    /// <summary>Scrolls <paramref name="card"/> into <paramref name="pane"/>'s view once it is laid out (nothing while the pane is not on screen).</summary>
+    void RevealItem(PaneViewModel pane, CardViewModel card);
+
     /// <summary>
     /// Asks before an action: true when <paramref name="primaryText"/> was chosen. <paramref name="danger"/> draws it red and,
     /// unless <paramref name="focusPrimary"/>, focuses キャンセル (Enter alone does not confirm); <paramref name="focusPrimary"/>
@@ -1712,6 +1715,27 @@ public sealed partial class MainViewModel : ObservableObject
     }
 
     /// <summary>
+    /// Ctrl + wheel over the details list: 文字の大きさ one step (<see cref="AppSettings.TextScaleStep"/>) up
+    /// (<paramref name="up"/>) or down, saved like the settings dialog does and applied at once. At either end
+    /// it says so and changes nothing.
+    /// </summary>
+    public void StepTextScale(bool up)
+    {
+        var settings = _services.Stores.Settings.Current;
+        int now = settings.TextScale;
+        int next = AppSettings.ClampTextScale(now + (up ? AppSettings.TextScaleStep : -AppSettings.TextScaleStep));
+        if (next == now)
+        {
+            Message.Info($"文字の大きさは{(up ? "最大" : "最小")}（{now} %）です。");
+            return;
+        }
+
+        _services.Stores.Settings.Update(s => s.TextScale = next);
+        View?.ApplyTextScale(next, settings.CascadeNameLines);
+        Message.Info($"文字の大きさ：{next} %");
+    }
+
+    /// <summary>
     /// The 本文 switch of the search box (setting <c>search_contents</c>): the search also reads the
     /// text of Office documents and PDFs. Every tab's search under way follows at once.
     /// </summary>
@@ -2888,10 +2912,18 @@ public sealed partial class MainViewModel : ObservableObject
     /// <summary>Selects <paramref name="paths"/> in every pane on screen that shows <paramref name="folder"/> (only what its list shows).</summary>
     private void SelectArrivedIn(string folder, IReadOnlyCollection<string> paths)
     {
+        var arrived = new HashSet<string>(paths, PathTools.Comparer);
         foreach (var pane in VisiblePanes.Where(p => PathTools.PathEquals(p.TransferTargetPath, folder)))
         {
-            pane.Selection.Replace(paths);
+            // In display order, so the anchor and the cursor go to the first one shown, and that one is
+            // scrolled to: a paste landing below the viewport is otherwise not seen at all.
+            var shown = pane.Cards.Where(c => !c.IsDisabled && arrived.Contains(c.Path)).ToList();
+            pane.Selection.Replace(shown.Count > 0 ? shown.Select(c => c.Path) : paths);
             pane.Selection.Prune(pane.SelectableKeys());
+            if (shown.Count > 0)
+            {
+                View?.RevealItem(pane, shown[0]);
+            }
         }
     }
 

@@ -36,14 +36,57 @@ public partial class PreviewView : UserControl
         set
         {
             _size = value;
-            Root.Width = CardWidth;
-            Picture.MaxHeight = BodyMaxHeight;
-            Document.MaxHeight = BodyMaxHeight;
-            LinesClip.MaxHeight = BodyMaxHeight;
-            MarkdownClip.MaxHeight = BodyMaxHeight;
-            SearchStatusText.MaxWidth = SearchStatusMaxWidth;
+            _cardWidth = PreviewSizes.CardWidth(value);
+            _bodyMaxHeight = PreviewSizes.BodyMaxHeight(value);
+            ApplySize();
+            ResizeGrip.Visibility = value == PreviewSize.Free ? Visibility.Visible : Visibility.Collapsed;
         }
     }
+
+    private double _cardWidth = 320;
+    private double _bodyMaxHeight = 420;
+
+    /// <summary>The フリー size (<see cref="PreviewSizes.FreeWidth"/> / <see cref="PreviewSizes.FreeHeight"/>): set after <see cref="Size"/>, and while the corner is dragged.</summary>
+    public void SetFreeSize(double width, double bodyMaxHeight)
+    {
+        _cardWidth = width;
+        _bodyMaxHeight = bodyMaxHeight;
+        ApplySize();
+    }
+
+    private void ApplySize()
+    {
+        Root.Width = CardWidth;
+        Picture.MaxHeight = BodyMaxHeight;
+        Document.MaxHeight = BodyMaxHeight;
+        LinesClip.MaxHeight = BodyMaxHeight;
+        MarkdownClip.MaxHeight = BodyMaxHeight;
+        SearchStatusText.MaxWidth = SearchStatusMaxWidth;
+        FitPictureFrame();
+    }
+
+    /// <summary>
+    /// フリー with a picture shown: the picture area is the dragged size itself (the card's inner width ×
+    /// <see cref="BodyMaxHeight"/>), and the picture fits inside it keeping its aspect ratio, centred, also
+    /// grown past its pixels. Otherwise the area is as tall as the fitted picture, which kept a wide
+    /// picture's preview from growing downwards. The other sizes keep their picture-sized area.
+    /// </summary>
+    private void FitPictureFrame()
+    {
+        bool free = _size == PreviewSize.Free && Picture.Source is not null;
+        double width = free ? ImageWidth : double.NaN;
+        double height = free ? BodyMaxHeight : double.NaN;
+        if (!SameLength(PictureFrame.Width, width) || !SameLength(PictureFrame.Height, height))
+        {
+            PictureFrame.Width = width;
+            PictureFrame.Height = height;
+        }
+
+        Picture.StretchDirection = free ? StretchDirection.Both : StretchDirection.DownOnly;
+        Picture.VerticalAlignment = free ? VerticalAlignment.Center : VerticalAlignment.Top;
+    }
+
+    private static bool SameLength(double a, double b) => (double.IsNaN(a) && double.IsNaN(b)) || Math.Abs(a - b) < 0.01;
 
     /// <summary>
     /// Most width of the count and message beside the search box: the card width less 136 (card
@@ -53,7 +96,7 @@ public partial class PreviewView : UserControl
     private double SearchStatusMaxWidth => Math.Min(220, CardWidth - 136);
 
     /// <summary>Visible card width (DIP, without <see cref="ShadowMargin"/>).</summary>
-    public double CardWidth => PreviewSizes.CardWidth(_size);
+    public double CardWidth => _cardWidth;
 
     /// <summary>Width available to the picture: card width − padding − border.</summary>
     public double ImageWidth => CardWidth - CardChrome;
@@ -62,7 +105,7 @@ public partial class PreviewView : UserControl
     public double MarkdownWidth => ImageWidth - 14;
 
     /// <summary>Most height of the picture / text / table area (DIP).</summary>
-    public double BodyMaxHeight => PreviewSizes.BodyMaxHeight(_size);
+    public double BodyMaxHeight => _bodyMaxHeight;
 
     public static readonly DependencyProperty IsOverflowingProperty =
         DependencyProperty.Register(nameof(IsOverflowing), typeof(bool), typeof(PreviewView), new PropertyMetadata(false));
@@ -96,7 +139,11 @@ public partial class PreviewView : UserControl
         PictureFrame.MouseMove += OnPictureMove;
         PictureFrame.MouseLeftButtonUp += OnPictureRelease;
         PictureFrame.LostMouseCapture += (_, _) => _panning = false;
-        Picture.SizeChanged += (_, _) => ResetZoom(); // another picture (a larger one arrived): back to the whole of it
+        Picture.SizeChanged += (_, _) =>
+        {
+            ResetZoom(); // another picture (a larger one arrived): back to the whole of it
+            FitPictureFrame(); // the first picture arrived: フリー gives it the whole dragged area
+        };
         MarkdownClip.PreviewMouseWheel += OnMarkdownWheel;
         MarkdownFrame.MouseLeftButtonDown += OnMarkdownPress; // before Card's: a press on a zoomed page pans it
         MarkdownFrame.MouseMove += OnMarkdownMove;
@@ -130,6 +177,14 @@ public partial class PreviewView : UserControl
             }
         };
         Card.MouseMove += (_, e) => TryStartDrag(e);
+        ResizeGrip.MouseLeftButtonDown += OnResizePress;
+        ResizeGrip.MouseMove += OnResizeMove;
+        ResizeGrip.MouseLeftButtonUp += (_, e) =>
+        {
+            e.Handled = true;
+            EndResize();
+        };
+        ResizeGrip.LostMouseCapture += (_, _) => EndResize();
         Card.MouseLeave += (_, e) =>
         {
             TryStartDrag(e); // left the card with the button held: that is a drag too
@@ -462,11 +517,24 @@ public partial class PreviewView : UserControl
     }
 
     /// <summary>
-    /// The wheel over the text lines: Shift + wheel scrolls long lines sideways (always); the plain wheel
-    /// scrolls them up and down once reading on (their own scroll viewer takes it), and before that does nothing.
+    /// The wheel over the text lines: Ctrl + wheel changes their font size (<see cref="SetLinesZoom"/>);
+    /// Shift + wheel scrolls long lines sideways (always); the plain wheel scrolls them up and down once
+    /// reading on (their own scroll viewer takes it), and before that does nothing.
     /// </summary>
     private void OnLinesWheel(object sender, MouseWheelEventArgs e)
     {
+        if ((Keyboard.Modifiers & ModifierKeys.Control) != 0)
+        {
+            e.Handled = true;
+            double to = ZoomSteps.Next(_linesZoom, e.Delta > 0, LinesMinZoom, LinesMaxZoom);
+            if (Math.Abs(to - _linesZoom) > 0.0001)
+            {
+                SetLinesZoom(to);
+            }
+
+            return;
+        }
+
         if ((Keyboard.Modifiers & ModifierKeys.Shift) != 0 && LinesList.Template?.FindName("PART_Scroll", LinesList) is ScrollViewer scroll)
         {
             e.Handled = true;
@@ -479,6 +547,97 @@ public partial class PreviewView : UserControl
 
     /// <summary>One Shift + wheel notch scrolls the lines sideways this far (DIP).</summary>
     private const double LinesWheelPixels = 60;
+
+    /// <summary>The lines' font size at 100 % (as in the XAML).</summary>
+    private const double LinesFontSize = 11.5;
+
+    /// <summary>Zoom range of the text lines (font size × this).</summary>
+    private const double LinesMinZoom = 0.5;
+
+    private const double LinesMaxZoom = 3;
+
+    private double _linesZoom = 1;
+
+    /// <summary>
+    /// Sets the text lines' font size to <paramref name="scale"/> × <see cref="LinesFontSize"/>. The frame is
+    /// fixed first (<see cref="BeginReading"/>), so the card neither grows nor moves; what no longer fits
+    /// scrolls (the vertical bar shows from here on, the horizontal one as before when a line is too long).
+    /// The zoom lasts as long as this preview.
+    /// </summary>
+    private void SetLinesZoom(double scale)
+    {
+        BeginReading();
+        LinesList.SetValue(ScrollViewer.VerticalScrollBarVisibilityProperty, ScrollBarVisibility.Auto);
+        _linesZoom = scale;
+        LinesList.FontSize = LinesFontSize * scale;
+        bool zoomed = Math.Abs(scale - 1) > 0.001;
+        LinesZoomBadge.Visibility = zoomed ? Visibility.Visible : Visibility.Collapsed;
+        LinesZoomText.Text = $"{scale * 100:0}%";
+    }
+
+    // ---- フリー: dragging the corner -------------------------------------------------------------
+
+    private bool _resizing;
+    private Point _resizeFrom;
+    private double _resizeWidth;
+    private double _resizeBody;
+    private double _resizeFrame;
+
+    /// <summary>The corner is being dragged: the preview stays open and in place until it is let go.</summary>
+    public bool IsResizing => _resizing;
+
+    /// <summary>A drag of the corner ended (<see cref="CardWidth"/> / <see cref="BodyMaxHeight"/> hold the new size).</summary>
+    public event Action<PreviewView>? FreeSizeChanged;
+
+    private void OnResizePress(object sender, MouseButtonEventArgs e)
+    {
+        e.Handled = true; // not the card's click or drag
+        if (_size != PreviewSize.Free || !ResizeGrip.CaptureMouse())
+        {
+            return;
+        }
+
+        _resizing = true;
+        _resizeFrom = e.GetPosition(this); // the popup does not move during the drag: its own coordinates hold
+        _resizeWidth = CardWidth;
+        _resizeBody = BodyMaxHeight;
+        _resizeFrame = _reading ? LinesFrame.Height : double.NaN;
+    }
+
+    private void OnResizeMove(object sender, MouseEventArgs e)
+    {
+        if (!_resizing)
+        {
+            return;
+        }
+
+        e.Handled = true;
+        Vector moved = e.GetPosition(this) - _resizeFrom;
+        double width = Math.Clamp(_resizeWidth + moved.X, PreviewSizes.FreeMinWidth, PreviewSizes.FreeMaxWidth);
+        double body = Math.Clamp(_resizeBody + moved.Y, PreviewSizes.FreeMinHeight, PreviewSizes.FreeMaxHeight);
+        SetFreeSize(width, body);
+        if (!double.IsNaN(_resizeFrame))
+        {
+            // reading on, the lines' frame has a fixed height (BeginReading): it follows the body
+            LinesFrame.Height = Math.Max(40, _resizeFrame + (body - _resizeBody));
+        }
+    }
+
+    private void EndResize()
+    {
+        if (!_resizing)
+        {
+            return;
+        }
+
+        _resizing = false;
+        if (ResizeGrip.IsMouseCaptured)
+        {
+            ResizeGrip.ReleaseMouseCapture();
+        }
+
+        FreeSizeChanged?.Invoke(this);
+    }
 
     /// <summary>The visible card (without the shadow margin).</summary>
     public FrameworkElement CardElement => Card;
@@ -500,9 +659,6 @@ public partial class PreviewView : UserControl
 
     /// <summary>The picture is drawn at most this many times its fitted size (it is a thumbnail: more is only blur).</summary>
     private const double MaxZoom = 8;
-
-    /// <summary>One wheel notch zooms by this factor.</summary>
-    private const double ZoomStep = 1.25;
 
     private bool _panning;
     private bool _panMoved;
@@ -526,7 +682,7 @@ public partial class PreviewView : UserControl
         e.Handled = true;
         var m = PictureZoom.Matrix;
         double from = m.M11;
-        double to = Math.Clamp(from * Math.Pow(ZoomStep, e.Delta / 120.0), 1, MaxZoom);
+        double to = ZoomSteps.Next(from, e.Delta > 0, 1, MaxZoom);
         if (Math.Abs(to - from) < 0.0001)
         {
             return;
@@ -671,7 +827,7 @@ public partial class PreviewView : UserControl
         }
 
         double from = MarkdownZoom.ScaleX;
-        double to = Math.Clamp(from * Math.Pow(ZoomStep, e.Delta / 120.0), MarkdownMinZoom, MarkdownMaxZoom);
+        double to = ZoomSteps.Next(from, e.Delta > 0, MarkdownMinZoom, MarkdownMaxZoom);
         if (Math.Abs(to - from) < 0.0001)
         {
             return;

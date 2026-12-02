@@ -9,7 +9,7 @@ namespace FolderDeck.ViewModels;
 /// <summary>Settings dialog (§14). Values apply only on OK.</summary>
 public sealed partial class SettingsViewModel : ObservableObject
 {
-    /// <summary>Colour theme: follow Windows, light or dark. The three switches below show and set it.</summary>
+    /// <summary>Colour theme: follow Windows, light or dark. The five switches below show and set it.</summary>
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(IsThemeSystem), nameof(IsThemeLight), nameof(IsThemeDark))]
     private AppTheme _theme;
@@ -24,7 +24,7 @@ public sealed partial class SettingsViewModel : ObservableObject
 
     /// <summary>プレビューの大きさ (<see cref="AppSettings.PreviewSize"/>). The three switches below show and set it.</summary>
     [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(IsPreviewSmall), nameof(IsPreviewMedium), nameof(IsPreviewLarge))]
+    [NotifyPropertyChangedFor(nameof(IsPreviewSmall), nameof(IsPreviewMedium), nameof(IsPreviewLarge), nameof(IsPreviewExtraLarge), nameof(IsPreviewFree))]
     private PreviewSize _previewSize;
 
     [ObservableProperty]
@@ -260,6 +260,18 @@ public sealed partial class SettingsViewModel : ObservableObject
     {
         get => PreviewSize == PreviewSize.Large;
         set => SelectPreviewSize(value, PreviewSize.Large);
+    }
+
+    public bool IsPreviewExtraLarge
+    {
+        get => PreviewSize == PreviewSize.ExtraLarge;
+        set => SelectPreviewSize(value, PreviewSize.ExtraLarge);
+    }
+
+    public bool IsPreviewFree
+    {
+        get => PreviewSize == PreviewSize.Free;
+        set => SelectPreviewSize(value, PreviewSize.Free);
     }
 
     // Same as the theme: only "checked" counts.
