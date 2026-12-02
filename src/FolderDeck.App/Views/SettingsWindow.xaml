@@ -337,6 +337,11 @@
                     <Button Style="{StaticResource Btn}" Content="データフォルダを開く" Command="{Binding OpenDataFolderCommand}" HorizontalAlignment="Left" />
                     <TextBlock Text="設定・登録フォルダ・履歴・ログ・サムネイルのキャッシュを置いているフォルダを、エクスプローラーで開きます。"
                                Style="{StaticResource Help}" Margin="0,6,0,0" />
+
+                    <TextBlock Text="このアプリについて" Style="{StaticResource Section}" />
+                    <Button Style="{StaticResource Btn}" Content="このアプリについて" Click="OnAbout" HorizontalAlignment="Left" />
+                    <TextBlock Text="バージョンと配布の種類（圧縮版・無圧縮版・依存版）を表示します。コピーで不具合の報告に貼れます。"
+                               Style="{StaticResource Help}" Margin="0,6,0,0" />
                 </StackPanel>
 
                 <!-- ペイン (the two buttons act at once, as 統計のリセット does; the check boxes apply on OK) -->

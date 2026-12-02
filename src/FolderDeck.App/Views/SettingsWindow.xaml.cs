@@ -56,6 +56,9 @@ public partial class SettingsWindow : Window
         PageScroller.ScrollToTop();
     }
 
+    /// <summary>このアプリについて (データ): read-only, so it opens from here without the view model.</summary>
+    private void OnAbout(object sender, RoutedEventArgs e) => new AboutDialog { Owner = this }.ShowDialog();
+
     /// <summary>Ctrl+Tab / Ctrl+PageDown: the next tab; with Shift / Ctrl+PageUp: the previous one.</summary>
     private void OnWindowKeyDown(object sender, KeyEventArgs e)
     {

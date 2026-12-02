@@ -59,6 +59,22 @@
     </ItemGroup>
   </Target>
 
+  <!--
+    配布の種類（このアプリについて、AppBuildInfo）: written to FolderDeck.runtimeconfig.json, read with
+    AppContext.GetData. Not an assembly attribute: the IL stays the same for both self-contained exes, so they
+    still share the composite ReadyToRun output (tools\dev.ps1 publish all). The SDK hashes these options into
+    the runtimeconfig inputs, so switching the kind regenerates the file. No value: a dotnet build / run.
+  -->
+  <PropertyGroup Condition="'$(PublishSingleFile)' == 'true'">
+    <FolderDeckDistribution Condition="'$(SelfContained)' == 'true' and '$(EnableCompressionInSingleFile)' == 'true'">self-contained-compressed</FolderDeckDistribution>
+    <FolderDeckDistribution Condition="'$(SelfContained)' == 'true' and '$(EnableCompressionInSingleFile)' != 'true'">self-contained-uncompressed</FolderDeckDistribution>
+    <FolderDeckDistribution Condition="'$(SelfContained)' != 'true'">framework-dependent</FolderDeckDistribution>
+  </PropertyGroup>
+
+  <ItemGroup Condition="'$(FolderDeckDistribution)' != ''">
+    <RuntimeHostConfigurationOption Include="FolderDeck.Distribution" Value="$(FolderDeckDistribution)" />
+  </ItemGroup>
+
   <ItemGroup>
     <PackageReference Include="CommunityToolkit.Mvvm" Version="8.4.2" />
     <!-- Markdown preview (MD プレビューを有効化する): parsed here, drawn as WPF elements by MarkdownRenderer -->
