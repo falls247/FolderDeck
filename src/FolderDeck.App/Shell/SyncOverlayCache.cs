@@ -1,7 +1,9 @@
 using System.Collections.Concurrent;
+using System.IO;
 using System.Windows;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
+using FolderDeck.Core.Infrastructure;
 using FolderDeck.Core.Listing;
 using FolderDeck.Core.Paths;
 
@@ -32,6 +34,9 @@ public sealed class SyncOverlayCache : IDisposable
     private readonly ConcurrentDictionary<string, Task<int>> _pending = new(StringComparer.OrdinalIgnoreCase);
     private readonly ConcurrentDictionary<(int Overlay, int Size), ImageSource?> _images = new();
     private readonly ConcurrentDictionary<int, ImageSource?> _marks = new();
+    private readonly ConcurrentDictionary<string, byte> _failuresLogged = new();
+    private int _cloudNoteState;  // 1: the line about a cloud file without an overlay is written
+    private int _cloudNoteChecks; // items without an overlay looked at for it
 
     /// <summary>The overlay of <paramref name="path"/> when it was read lately (any thread).</summary>
     public bool TryGet(string path, out int overlay) => _indexes.TryGet(path, out overlay);
@@ -130,6 +135,11 @@ public sealed class SyncOverlayCache : IDisposable
             int overlay = await _pool.RunAsync(() => ShellInterop.GetOverlayIndex(ShellActions.ShellPath(path)), cancellationToken, CallTimeout)
                 .ConfigureAwait(false);
             _indexes.Set(path, overlay);
+            if (overlay == 0)
+            {
+                NoteCloudFileWithoutOverlay(path);
+            }
+
             return overlay;
         }
         catch (QueueTimeoutException)
@@ -140,14 +150,65 @@ public sealed class SyncOverlayCache : IDisposable
         {
             return -1;
         }
-        catch (Exception)
+        catch (Exception ex)
         {
             _indexes.Set(path, 0); // a handler that hangs or fails is not asked again until the entry expires
+
+            // The pool logs its own timeouts; anything else once per kind (an empty 状態 column says nothing by itself).
+            if (ex is not TimeoutException && _failuresLogged.TryAdd(ex.GetType().FullName ?? "?", 0))
+            {
+                AppLog.Warn($"overlays: reading the overlay failed (logged once per kind of error): {path}", ex);
+            }
+
             return 0;
         }
         finally
         {
             _pending.TryRemove(path, out _);
+        }
+    }
+
+    /// <summary>
+    /// Once per session: a file with a cloud attribute (online only, or always kept on this device)
+    /// for which no overlay handler answered. Explorer shows OneDrive's state from the cloud files
+    /// API, not from the overlay handlers, so its 状態 column can be filled where this one is empty:
+    /// Windows loads only the first 15 registered handlers (by name), and other products' handlers
+    /// may push OneDrive's out. The line names the registered ones. Only the first 200 items without
+    /// an overlay are looked at (their attributes are read: a pool thread, never the UI thread).
+    /// </summary>
+    private void NoteCloudFileWithoutOverlay(string path)
+    {
+        const int PinnedOrUnpinned = 0x80000 | 0x100000;
+        if (Volatile.Read(ref _cloudNoteState) != 0 || Interlocked.Increment(ref _cloudNoteChecks) > 200)
+        {
+            return;
+        }
+
+        try
+        {
+            var attributes = File.GetAttributes(path);
+            if (!FileContent.IsCloudOnly(path) && ((int)attributes & PinnedOrUnpinned) == 0)
+            {
+                return;
+            }
+
+            if (Interlocked.Exchange(ref _cloudNoteState, 1) != 0)
+            {
+                return;
+            }
+
+            string[] handlers = [];
+            using (var key = Microsoft.Win32.Registry.LocalMachine.OpenSubKey(@"SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\ShellIconOverlayIdentifiers"))
+            {
+                handlers = key?.GetSubKeyNames() ?? [];
+            }
+
+            Array.Sort(handlers, StringComparer.OrdinalIgnoreCase);
+            AppLog.Info($"overlays: no overlay for a cloud file (attributes 0x{(int)attributes:x}): {path}; "
+                + $"{handlers.Length} overlay handlers are registered and Windows loads the first 15: {string.Join(", ", handlers.Select(h => $"\"{h}\""))}");
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException or System.Security.SecurityException)
+        {
         }
     }
 }

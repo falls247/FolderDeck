@@ -198,6 +198,41 @@ internal static class ShellMenuDiagnostics
     }
 
     /// <summary>
+    /// The DLLs loaded since the last call from outside Windows, the app and the .NET runtime, each
+    /// with its company and version ("C:\…\FileSyncShell64.dll (Microsoft Corporation 25.1.2)"):
+    /// the <c>modules:</c> line of app.log, written once a minute when there are new ones
+    /// (<see cref="Services.DesktopInputProbe"/>). Other vendors' code in this process (shell
+    /// extensions, security software) is where memory and threads the app did not ask for come from.
+    /// Not the UI thread (reads each new DLL's version resource). Never throws.
+    /// </summary>
+    public static string[] TakeNewModules()
+    {
+        string[] modules;
+        lock (Gate)
+        {
+            modules = NewModules();
+        }
+
+        for (int i = 0; i < modules.Length; i++)
+        {
+            try
+            {
+                var info = FileVersionInfo.GetVersionInfo(modules[i]);
+                string detail = $"{info.CompanyName} {info.FileVersion}".Trim();
+                if (detail.Length > 0)
+                {
+                    modules[i] = $"{modules[i]} ({detail})";
+                }
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
+            {
+            }
+        }
+
+        return modules;
+    }
+
+    /// <summary>
     /// The DLLs in the process from outside the Windows folder and the app's folder, not named by an
     /// earlier description (under <see cref="Gate"/>).
     /// </summary>
@@ -206,6 +241,15 @@ internal static class ShellMenuDiagnostics
         string windows = Environment.GetFolderPath(Environment.SpecialFolder.Windows);
         string app = AppContext.BaseDirectory;
         string runtime = System.Runtime.InteropServices.RuntimeEnvironment.GetRuntimeDirectory();
+
+        // The framework-dependent exe: the whole shared runtime (the WPF libraries and the host under
+        // the same dotnet folder too), not only coreclr's folder.
+        int shared = runtime.IndexOf(@"\shared\Microsoft.NETCore.App\", StringComparison.OrdinalIgnoreCase);
+        if (shared > 0)
+        {
+            runtime = runtime[..shared];
+        }
+
         var listed = _modulesListed ??= new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var found = new List<string>();
         try
