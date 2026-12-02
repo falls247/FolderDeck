@@ -113,6 +113,30 @@ public sealed class SessionMonitor
         _marker.Delete();
     }
 
+    /// <summary>
+    /// The memory line now, whatever moved (the start's milestones: the first frame, a start in the
+    /// background). The minute's record compares with this one. UI thread.
+    /// </summary>
+    public void LogMemoryNow()
+    {
+        if (DescribeMemory is not { } describe)
+        {
+            return;
+        }
+
+        try
+        {
+            using var self = Process.GetCurrentProcess();
+            _loggedWorkingSetMb = self.WorkingSet64 / (1024 * 1024);
+            _loggedPrivateMb = self.PrivateMemorySize64 / (1024 * 1024);
+        }
+        catch (Exception ex) when (ex is InvalidOperationException or System.ComponentModel.Win32Exception or NotSupportedException)
+        {
+        }
+
+        AppLog.Info(describe());
+    }
+
     private void Touch()
     {
         long workingSet = 0;

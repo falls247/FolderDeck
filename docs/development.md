@@ -31,6 +31,7 @@ FolderDeck をビルド・テスト・起動し、配布用の exe を作ると�
 | [7.13 メモリを多く使う（タブをたくさん開いたとき）](#713-メモリを多く使うタブをたくさん開いたとき) | `app.log` の `memory:` の行の読み方 |
 | [7.14 エクスプローラーのメニューが時間切れになる](#714-エクスプローラーのメニューが時間切れになる) | `Shell menu timed out in …` の段階の読み方、拡張機能の切り分け（ShellExView） |
 | [7.15 画面構成の変化のあと、前面に出ない](#715-画面構成の変化のあと前面に出ない) | `app.log` の `display:` の行の読み方、再現のしかた（Win + P、解像度・拡大率、HDMI の抜き差し） |
+| [7.16 デスクトップ全体でクリックが効かなくなる](#716-デスクトップ全体でクリックが効かなくなる) | 入力の見張りの記録（`input:`）、他社の DLL・スレッド・ランタイムの記録、再発時に取るもの |
 
 ## 1. 必要なもの
 
@@ -316,6 +317,12 @@ powershell -NoProfile -ExecutionPolicy Bypass -File tools\analyze-log.ps1 -LogDi
   - `handles` / `gdi` / `user` / `threads`：カーネルのハンドル、GDI・USER のオブジェクト、スレッドの数。操作を繰り返すたびに増え続けるならリーク。
   - `listings`：フォルダの中身の一覧のキャッシュの一覧数と項目の合計。上限は 1,500 件・20 万項目（巨大な一覧 1 つは上限の 1/4 までと数えるので、項目の合計は上限を超えて見えることがあります）。期限（60 秒）の切れた一覧は、次に一覧を入れるときに 60 秒に 1 回捨てます。
 - **切り分け**：`managed` が大きく伸び続けるなら .NET 側（一覧・カードの部品）、`private`（プライベート バイト）と `gc committed` の差が大きいならネイティブ側（サムネイルの画素、描画、拡張機能）です。`ws` が大きくても `private` が小さいなら、使われていないページか共有の分で、Windows が必要に応じて外します（リークではない）。タブの切り替えを 20 回ほど繰り返したり、ウィンドウの幅を何度も変えたりしたあとに F5 を押し、その前後の行を比べます。同じ操作を繰り返すたびに `managed` が増え続けるなら、ビューが残っている（リーク）可能性があります（`dev/docs/codebase_overview.md` §7 の「ビューから VM のイベントを購読するのは読み込まれている間だけ」）。
+- **起動時から多いとき**（タブを開く前から `private` が数百 MB 以上。依存版を別の PC で使ったときに 1.7 GB・スレッド 137 の例）：`gc committed` が小さければアプリのデータではなく、プロセスの中で動くほかのコード（シェルの拡張機能、セキュリティ ソフト、PC に入っている .NET）の分です。次の行で出どころを見ます。
+  - `runtime:`（起動のたびに 1 行）：.NET の版と場所（依存版は PC の共有ランタイム）、WPF の版、GC の種類、`DOTNET_` / `COMPlus_` / `CORECLR_` で始まる環境変数（プロファイラーや GC の設定が PC 全体に入っていないか）、タッチ・ペンの有無。
+  - 最初の描画（常駐で始めたときは `resident: started in the background`）の直後の `memory:`：シェルの拡張機能が読み込まれる前の量。ここですでに多ければ、ランタイムか、起動時に入り込む DLL。
+  - `modules:`（1 分ごと、増えたときだけ）：Windows・アプリ・.NET のフォルダの外から読み込まれた DLL と、その会社名・版。
+  - `memory detail:`（起動の 1 分後と、`private` が前回から 256 MB 増えたとき）：スレッドを開始アドレスのある DLL ごとに数えたもの（`coreclr.dll` は .NET 自身とアプリのスレッド。ほかの DLL が多ければ、その製品のスレッド）、プライベートの確保の数と大きい順 8 件（`コミット of 予約 MB`。数百 MB の塊が 1 つならどれか 1 つの部品のバッファ、中くらいが多数ならヒープの伸び）、ネイティブ ヒープの数。
+  - 同じ PC で自己完結版（`dist\FolderDeck.exe`）と比べる：自己完結版で起きなければ、PC に入っている .NET（版・環境変数）か、依存版が 1 つずつ読み込む共有ランタイムの DLL への介入を疑います。
 - `--data-dir` で起動したときは、その下の `logs\app.log` です。
 
 ### 7.14 エクスプローラーのメニューが時間切れになる
@@ -363,3 +370,28 @@ powershell -NoProfile -ExecutionPolicy Bypass -File tools\analyze-log.ps1 -LogDi
   - HDMI を抜く・別のモニターへ差し替えて戻す。GPU が 2 つある PC では、別の GPU のポートをまたぐ組み合わせも試す。
   - 通常の状態のウィンドウをセカンダリに置いてセカンダリを外す（プライマリに戻ることを見る。Windows が先に動かした場合は `was on no monitor` の行は出ない）。
   - サイドバーの行の一覧やファイルの行のプレビューを開いたまま切り替え、閉じることを見る。
+
+### 7.16 デスクトップ全体でクリックが効かなくなる
+
+- **症状**（2026-12-02、会社の PC、依存版 0.8.6）：FolderDeck の起動中に、タスク バー・エクスプローラー・タスク マネージャーなどデスクトップ全体でクリックが効かなくなる（キーボードは効く。しばらくすると一部のアプリは戻る）。常駐で一度も前面に出していないときにも起きた。自己完結版では起きていない。**原因は未特定**です。アプリ自身はマウスのフックも入力の遮断もしておらず、そのときの `app.log` に UI スレッドの応答なし（[7.12](#712-folderdeck-が応答しなくなるファイルの多いフォルダ)）もありませんでした。なお設定画面を開いている間は、メイン ウィンドウはクリックに反応しません（設定画面を先に閉じます）。
+- **記録**：入力の見張り（`DesktopInputProbe`。2 秒ごと、別のスレッド）が、次のときだけ `app.log` に書きます。
+
+  ```
+  WARN input: closed a menu left open for 7 s behind OUTLOOK (1234) (it would take every click on the desktop): thread 5678 (starts in coreclr.dll) in a menu (flags 0x14, menu owner 0x… class "…" hidden 0,0 0x0, capture …)
+  WARN input: the UI thread (2) holding the mouse capture (…) for 60 s; foreground: FolderDeck (4321)
+  INFO input: another program has held the mouse for 30 s: SomeTool (2468) (flags 0x0, capture 0x… class "…" …)
+  WARN input: thread 9012 "Overlays-3" (starts in coreclr.dll) owns 2 top-level window(s) and has not answered a message for 10 s (a program that broadcasts a message waits for it): 0x… class "…" hidden …
+  WARN input: a topmost window of this process covers a whole monitor (it takes the clicks there): 0x… class "…" visible topmost layered 0,0 1920x1080
+  ```
+
+- **読み方**：
+  - `closed a menu left open`：FolderDeck のメニュー（通知領域のアイコンのメニュー、エクスプローラーのメニュー）が、ほかのアプリが前面になって 5 秒たっても開いたままだったので閉じた。開いたままのメニューはデスクトップ全体のクリックを受け取るので、これが出ていれば原因の候補。直後に `… ended after … s` が出なければ、そのスレッドは閉じる合図にも答えていない（`starts in` の DLL と、メニューを出した対象を見る）。
+  - `holding the mouse capture` / `in a menu` … `for N s`：ほかのアプリが前面のまま 10 秒、または 60 秒続いた。ほかのアプリへのドラッグの途中なら正常。閉じない（記録だけ）。
+  - `another program has held the mouse`：前面のスレッドのキャプチャかメニューを、ほかのプログラムが 30 秒持っている。原因が FolderDeck の外にあるときの手がかり。
+  - `has not answered a message`：UI スレッド以外のスレッド（シェルの拡張機能を動かすワーカー、エクスプローラーのメニューのスレッド）がウィンドウを持ったまま止まっている。メッセージを全ウィンドウへ送るプログラム（Office の DDE など）が、そのウィンドウの返事を待って止まることがある。`starts in` が他社の DLL なら、その製品のスレッド。
+  - `input:` の行が 1 つもない：FolderDeck のメニュー・キャプチャ・ウィンドウは原因ではない。プロセスの中の他社のコード（`modules:`、`memory detail:` の開始 DLL ごとのスレッド数。[7.13](#713-メモリを多く使うタブをたくさん開いたとき)）か、FolderDeck の外を疑う。
+- **再発したときに取るもの**：
+  1. 再起動する前に、キーボードでタスク マネージャー（Ctrl + Shift + Esc）→「詳細」で FolderDeck.exe を選び、メニュー キー（Shift + F10）→「メモリ ダンプ ファイルの作成」。できなければ、FolderDeck だけを終了（Alt + F4、またはタスク マネージャーで Delete）して、クリックが戻るかを見る（戻れば FolderDeck のプロセスの中が原因）。
+  2. `%LOCALAPPDATA%\FolderDeck\logs\app.log`（`--data-dir` のときはその下）。`runtime:`・`modules:`・`memory detail:`・`input:` の行が要ります。`modules:` には PC に入っている他社製品の DLL のパスが出るので、外へ渡すときは確認します。
+  3. 同じ操作を自己完結版で試した結果。
+- **当面の回避**：その PC では自己完結版を使います。

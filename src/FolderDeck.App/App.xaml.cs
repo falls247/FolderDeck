@@ -17,6 +17,7 @@ public partial class App : Application
     private AppServices? _services;
     private SessionMonitor? _session;
     private UiWatchdog? _watchdog;
+    private DesktopInputProbe? _inputProbe;
     private TrayIcon? _tray;
     private MainWindow? _window;
     private bool _background;
@@ -57,6 +58,9 @@ public partial class App : Application
         _session.Start(Dispatcher);
         _watchdog = new UiWatchdog(Dispatcher); // a UI thread that stops answering is logged (a hang logs nothing by itself)
         _watchdog.Start();
+        _inputProbe = new DesktopInputProbe(); // what the watchdog cannot see: a menu or a capture left held, other vendors' DLLs and threads
+        _inputProbe.Start();
+        AppLog.Info(DescribeRuntime());
         var startedAt = System.Diagnostics.Process.GetCurrentProcess().StartTime;
         string Since() => $"{(DateTime.Now - startedAt).TotalMilliseconds:F0} ms";
         AppLog.Info($"startup: OnStartup at {Since()}");
@@ -93,7 +97,11 @@ public partial class App : Application
         ShutdownMode = ShutdownMode.OnMainWindowClose;
         SessionEnding += (_, _) => window.AllowClose(); // a hidden window must not refuse the sign-out
         AppLog.Info($"startup: window built at {Since()}");
-        window.ContentRendered += (_, _) => AppLog.Info($"startup: first frame at {Since()}");
+        window.ContentRendered += (_, _) =>
+        {
+            AppLog.Info($"startup: first frame at {Since()}");
+            _session.LogMemoryNow(); // the first minute's line is too late to tell what was there before the shell's extensions loaded
+        };
 
         // 常駐モード: the icon in the notification area, while resident (either setting or --background).
         _tray = new TrayIcon();
@@ -107,6 +115,7 @@ public partial class App : Application
             // No window yet: its handle only (the hooks, the session monitor and the tray need it). The first tab loads below.
             window.PrepareHidden();
             AppLog.Info($"resident: started in the background at {Since()}");
+            _session.LogMemoryNow();
         }
         else
         {
@@ -205,10 +214,44 @@ public partial class App : Application
             Theme?.Dispose();
             _instance?.Dispose();
             _watchdog?.Dispose();
+            _inputProbe?.Dispose();
             _session?.MarkCleanExit();
         }
 
         base.OnExit(e);
+    }
+
+    /// <summary>
+    /// The runtime the process runs on, once at the start (<c>runtime:</c>): the framework-dependent
+    /// exe uses whatever .NET the PC has installed, and machine-wide variables (a profiler, GC
+    /// settings) change how every .NET process behaves. Touch and pen: WPF runs its own input stack for them.
+    /// </summary>
+    private static string DescribeRuntime()
+    {
+        try
+        {
+            string directory = System.Runtime.InteropServices.RuntimeEnvironment.GetRuntimeDirectory();
+            bool shared = directory.Contains(@"\shared\Microsoft.NETCore.App\", StringComparison.OrdinalIgnoreCase);
+            string wpf = typeof(Window).Assembly.GetCustomAttributes(typeof(System.Reflection.AssemblyFileVersionAttribute), false)
+                .OfType<System.Reflection.AssemblyFileVersionAttribute>().FirstOrDefault()?.Version ?? "?";
+            var variables = Environment.GetEnvironmentVariables().Cast<System.Collections.DictionaryEntry>()
+                .Select(v => (Name: v.Key?.ToString() ?? "", Value: v.Value?.ToString() ?? ""))
+                .Where(v => v.Name.StartsWith("DOTNET_", StringComparison.OrdinalIgnoreCase)
+                    || v.Name.StartsWith("COMPlus_", StringComparison.OrdinalIgnoreCase)
+                    || v.Name.StartsWith("CORECLR_", StringComparison.OrdinalIgnoreCase))
+                .OrderBy(v => v.Name, StringComparer.OrdinalIgnoreCase)
+                .Select(v => $"{v.Name}={v.Value}")
+                .ToList();
+            int digitizer = (int)global::Windows.Win32.PInvoke.GetSystemMetrics((global::Windows.Win32.UI.WindowsAndMessaging.SYSTEM_METRICS_INDEX)94); // SM_DIGITIZER
+            return $"runtime: {System.Runtime.InteropServices.RuntimeInformation.FrameworkDescription} "
+                + $"({(shared ? "framework-dependent: the PC's shared runtime" : "self-contained")}; {directory}), WPF {wpf}, "
+                + $"{(System.Runtime.GCSettings.IsServerGC ? "server" : "workstation")} GC, {Environment.ProcessorCount} processors, "
+                + $"touch or pen 0x{digitizer:x}, variables: {(variables.Count == 0 ? "none" : string.Join("; ", variables))}";
+        }
+        catch (Exception ex)
+        {
+            return $"runtime: unavailable ({ex.GetType().Name})";
+        }
     }
 
     /// <summary>Exe path and build time: a close right before a newer build points at a build script.</summary>
