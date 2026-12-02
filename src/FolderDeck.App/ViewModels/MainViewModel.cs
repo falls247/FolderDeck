@@ -4339,6 +4339,7 @@ public sealed partial class MainViewModel : ObservableObject
 
         OnPropertyChanged(nameof(HasNoRegistered));
         OnPropertyChanged(nameof(RegisteredCountText));
+        ArrangeRegisteredRows();
         foreach (var item in items)
         {
             if (recheck || item.State == SidebarItemState.Checking)
@@ -4424,22 +4425,23 @@ public sealed partial class MainViewModel : ObservableObject
     }
 
     /// <summary>
-    /// A sidebar row was dropped at <paramref name="insertIndex"/> (0…Count, counted with the row
-    /// still in place): the new order is saved in registered_folders.json.
+    /// A sidebar row was dropped at <paramref name="insertIndex"/> of <see cref="RegisteredRows"/> (0…Count,
+    /// counted with the row still in place; the group headings count): it goes into the group of the row
+    /// above the drop (<see cref="RegisteredGrouping.Drop"/>), and the new order and group are saved in
+    /// registered_folders.json.
     /// </summary>
     public void MoveRegistered(SidebarItemViewModel item, int insertIndex)
     {
-        var items = Registered.ToList();
-        int from = items.IndexOf(item);
-        insertIndex = Math.Clamp(insertIndex, 0, items.Count);
-        if (from < 0 || insertIndex == from || insertIndex == from + 1)
+        var store = _services.Stores.Registered;
+        var entries = store.GroupedEntries;
+        var rows = RegisteredGrouping.Arrange(entries, store.Groups);
+        if (RegisteredGrouping.Drop(rows, entries, item.Id, insertIndex) is not { } drop)
         {
             return;
         }
 
-        items.RemoveAt(from);
-        items.Insert(insertIndex > from ? insertIndex - 1 : insertIndex, item);
-        _services.Stores.Registered.Reorder(items.Select(i => i.Id).ToList());
+        store.SetGroup(item.Id, drop.GroupId);
+        store.Reorder(drop.Order);
         RefreshRegistered();
     }
 

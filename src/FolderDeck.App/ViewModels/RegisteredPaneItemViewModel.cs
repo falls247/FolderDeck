@@ -21,4 +21,8 @@ public sealed partial class RegisteredPaneItemViewModel(string id) : ObservableO
     /// <summary>The pane group on screen was opened from (or registered as) this entry: the row is highlighted.</summary>
     [ObservableProperty]
     private bool _isCurrent;
+
+    /// <summary>The row is listed under a 登録グループ (indented).</summary>
+    [ObservableProperty]
+    private bool _isGrouped;
 }

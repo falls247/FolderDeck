@@ -44,11 +44,12 @@ public sealed record RegisterSummary(IReadOnlyList<RegisterResult> Results)
 }
 
 /// <summary>registered_folders.json (same format as imgtool).</summary>
-public sealed class RegisteredFoldersStore : StoreBase
+public sealed class RegisteredFoldersStore : StoreBase, IRegisteredGroupStore
 {
     public const string DefaultFileName = "registered_folders.json";
 
     private readonly List<RegisteredFolder> _folders = [];
+    private readonly RegisteredGroupList _groups = new();
 
     public RegisteredFoldersStore(string filePath, IClock clock)
         : base(filePath, clock)
@@ -73,6 +74,7 @@ public sealed class RegisteredFoldersStore : StoreBase
         lock (Gate)
         {
             _folders.Clear();
+            _groups.Load(result.Data.Groups);
             foreach (var dto in result.Data.Folders ?? [])
             {
                 if (dto is null || string.IsNullOrWhiteSpace(dto.Id) || string.IsNullOrWhiteSpace(dto.Path))
@@ -85,9 +87,120 @@ public sealed class RegisteredFoldersStore : StoreBase
                     continue;
                 }
 
-                _folders.Add(new RegisteredFolder(dto.Id, dto.Path, dto.AddedAt ?? string.Empty, string.IsNullOrWhiteSpace(dto.FileId) ? null : dto.FileId));
+                _folders.Add(new RegisteredFolder(dto.Id, dto.Path, dto.AddedAt ?? string.Empty, string.IsNullOrWhiteSpace(dto.FileId) ? null : dto.FileId, _groups.Known(dto.Group)));
             }
         }
+    }
+
+    /// <summary>The 登録グループ of this section, in their order.</summary>
+    public IReadOnlyList<RegisteredGroup> Groups
+    {
+        get
+        {
+            lock (Gate)
+            {
+                return _groups.Items;
+            }
+        }
+    }
+
+    public IReadOnlyList<GroupedEntry> GroupedEntries
+    {
+        get
+        {
+            lock (Gate)
+            {
+                return _folders.Select(e => new GroupedEntry(e.Id, e.GroupId)).ToArray();
+            }
+        }
+    }
+
+    /// <summary>Adds a 登録グループ at the end and returns its id. ArgumentException for a blank name.</summary>
+    public string AddGroup(string name)
+    {
+        string id;
+        lock (Gate)
+        {
+            id = _groups.Add(name);
+        }
+
+        RequestSave();
+        return id;
+    }
+
+    /// <summary>Removes a 登録グループ; its members stay registered, in no group. False when the id is not a group.</summary>
+    public bool RemoveGroup(string id)
+    {
+        lock (Gate)
+        {
+            if (!_groups.Remove(id))
+            {
+                return false;
+            }
+
+            for (int i = 0; i < _folders.Count; i++)
+            {
+                if (string.Equals(_folders[i].GroupId, id, StringComparison.Ordinal))
+                {
+                    _folders[i] = _folders[i] with { GroupId = null };
+                }
+            }
+        }
+
+        RequestSave();
+        return true;
+    }
+
+    /// <summary>Gives a 登録グループ a new name (trimmed). Saves only when it changed.</summary>
+    public bool RenameGroup(string id, string name) => ChangeGroups(g => g.Rename(id, name));
+
+    /// <summary>Folds (only the heading) or unfolds a 登録グループ. Saves only when it changed.</summary>
+    public bool SetGroupCollapsed(string id, bool collapsed) => ChangeGroups(g => g.SetCollapsed(id, collapsed));
+
+    /// <summary>
+    /// Puts the folder <paramref name="folderId"/> into the 登録グループ <paramref name="groupId"/> (null: none). False when
+    /// either id is unknown; saves only when it changed.
+    /// </summary>
+    public bool SetGroup(string folderId, string? groupId)
+    {
+        bool changed;
+        lock (Gate)
+        {
+            int i = _folders.FindIndex(e => e.Id == folderId);
+            if (i < 0 || (groupId is not null && !_groups.Contains(groupId)))
+            {
+                return false;
+            }
+
+            changed = !string.Equals(_folders[i].GroupId, groupId, StringComparison.Ordinal);
+            if (changed)
+            {
+                _folders[i] = _folders[i] with { GroupId = groupId };
+            }
+        }
+
+        if (changed)
+        {
+            RequestSave();
+        }
+
+        return true;
+    }
+
+    private bool ChangeGroups(Func<RegisteredGroupList, bool> change)
+    {
+        bool changed;
+        lock (Gate)
+        {
+            changed = change(_groups);
+        }
+
+        if (changed)
+        {
+            RequestSave();
+        }
+
+        return changed;
     }
 
     public RegisteredFolder? FindById(string id)
@@ -296,7 +409,8 @@ public sealed class RegisteredFoldersStore : StoreBase
         var doc = new RegisteredFoldersDocument
         {
             Version = 1,
-            Folders = _folders.Select(f => new RegisteredFolderDto { Id = f.Id, Path = f.Path, AddedAt = f.AddedAt, FileId = f.FileId }).ToList(),
+            Folders = _folders.Select(f => new RegisteredFolderDto { Id = f.Id, Path = f.Path, AddedAt = f.AddedAt, FileId = f.FileId, Group = f.GroupId }).ToList(),
+            Groups = _groups.ToDtos(),
         };
         return JsonFile.Serialize(doc);
     }

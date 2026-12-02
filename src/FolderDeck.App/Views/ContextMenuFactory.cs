@@ -196,6 +196,7 @@ public sealed class ContextMenuFactory
         {
             // Also for a missing folder: that is how it gets off the sidebar.
             entries.Add(MenuEntry.Separator);
+            entries.Add(MoveToGroupEntry(RegisteredSectionKind.Folders, registered.Id));
             entries.Add(new("登録を解除", RemoveGlyph, true, () =>
             {
                 BeforeNavigate?.Invoke();
@@ -527,8 +528,57 @@ public sealed class ContextMenuFactory
             MenuEntry.Separator,
             new("名前の変更", RenameGlyph, true, () => _vm.RenameRegisteredPane(row)),
             new("削除", DeleteGlyph, true, () => _vm.DeleteRegisteredPane(row)),
+            MenuEntry.Separator,
+            MoveToGroupEntry(RegisteredSectionKind.Panes, row.Id),
         };
         Open(Render(entries, target));
+    }
+
+    /// <summary>
+    /// The menu of a section's header or blank area (<paramref name="group"/> null): 登録グループ追加, 登録グループ削除 ▶
+    /// (each group). Of a 登録グループ heading: 登録グループ追加, 名前の変更, 登録グループ削除 (that group).
+    /// </summary>
+    public void ShowRegisteredGroups(RegisteredSectionKind kind, SidebarGroupViewModel? group, FrameworkElement target)
+    {
+        var entries = new List<MenuEntry> { new("登録グループ追加", AddGlyph, true, () => _vm.AddRegisteredGroup(kind)) };
+        if (group is not null)
+        {
+            entries.Add(new("名前の変更", RenameGlyph, true, () => _vm.RenameRegisteredGroup(group)));
+            entries.Add(new("登録グループ削除", DeleteGlyph, true, () => _vm.DeleteRegisteredGroup(group)));
+        }
+        else
+        {
+            var children = _vm.RegisteredGroupsOf(kind)
+                .Select(g => new MenuEntry(g.Name, FolderGlyph, true, () => _vm.DeleteRegisteredGroup(g)))
+                .ToList();
+            entries.Add(new("登録グループ削除", DeleteGlyph, children.Count > 0, null, Children: children));
+        }
+
+        Open(Render(entries, target));
+    }
+
+    /// <summary>
+    /// 「登録グループへ移動」 ▶ of a 登録フォルダ / 登録ペイン row: each group of its section (a check at the one it
+    /// is in), 新しいグループ… (adds one and puts the row in it), グループから外す.
+    /// </summary>
+    private MenuEntry MoveToGroupEntry(RegisteredSectionKind kind, string entryId)
+    {
+        string? current = _vm.RegisteredGroupIdOf(kind, entryId);
+        var children = new List<MenuEntry>();
+        foreach (var group in _vm.RegisteredGroupsOf(kind))
+        {
+            string id = group.Id;
+            children.Add(new(group.Name, id == current ? CheckGlyph : FolderGlyph, id != current, () => _vm.MoveToRegisteredGroup(kind, entryId, id)));
+        }
+
+        if (children.Count > 0)
+        {
+            children.Add(MenuEntry.Separator);
+        }
+
+        children.Add(new("新しいグループ…", AddGlyph, true, () => _vm.AddRegisteredGroup(kind, entryId)));
+        children.Add(new("グループから外す", RemoveGlyph, current is not null, () => _vm.MoveToRegisteredGroup(kind, entryId, null)));
+        return new("登録グループへ移動", FolderGlyph, true, null, Children: children);
     }
 
     /// <summary>
