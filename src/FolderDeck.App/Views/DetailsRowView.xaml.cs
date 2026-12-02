@@ -134,14 +134,15 @@ public partial class DetailsRowView : UserControl
     }
 
     /// <summary>
-    /// The 状態 column's cell: the item's cloud sync mark (<see cref="CardViewModel.SyncMark"/>, the overlay's mark
-    /// without its empty margin) at the size of the row's icon, bound only while the column is shown.
+    /// The 状態 column's cell: the item's cloud sync mark (<see cref="CardViewModel.SyncMarkImage"/>, the overlay's
+    /// mark without its empty margin, or the app's cloud files mark) at the size of the row's icon, bound only
+    /// while the column is shown.
     /// </summary>
     private Image BuildSyncMarkCell(DetailsPropertyColumn column, RelativeSource listView)
     {
         var shown = new DataTrigger { Binding = new Binding($"Metrics.Slots[{column.Id}].IsShown") { RelativeSource = listView }, Value = true };
         shown.Setters.Add(new Setter(VisibilityProperty, Visibility.Visible));
-        shown.Setters.Add(new Setter(Image.SourceProperty, new Binding(nameof(CardViewModel.SyncMark))));
+        shown.Setters.Add(new Setter(Image.SourceProperty, new Binding(nameof(CardViewModel.SyncMarkImage))));
         var style = new Style(typeof(Image));
         style.Setters.Add(new Setter(VisibilityProperty, Visibility.Collapsed));
         style.Triggers.Add(shown);

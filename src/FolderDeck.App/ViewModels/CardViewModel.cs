@@ -57,7 +57,7 @@ public sealed partial class CardViewModel : ObservableObject
     private bool _coverSearched;
     private ImageSource? _icon;
     private bool _iconRequested;
-    private int _overlay;
+    private SyncMark _syncMark;
     private int _overlayViews;
     private CancellationTokenSource? _overlayCts;
     private string? _typeText;
@@ -314,13 +314,13 @@ public sealed partial class CardViewModel : ObservableObject
     public static bool ShowsSyncOverlay { get; set; } = true;
 
     /// <summary>The overlay for a 16 px icon (details rows), null for none.</summary>
-    public ImageSource? SyncOverlaySmall => _services.Overlays.ImageOf(_overlay, 16);
+    public ImageSource? SyncOverlaySmall => _services.Overlays.ImageOf(_syncMark, 16);
 
     /// <summary>The overlay for a 32 px corner of a card, null for none.</summary>
-    public ImageSource? SyncOverlayLarge => _services.Overlays.ImageOf(_overlay, 32);
+    public ImageSource? SyncOverlayLarge => _services.Overlays.ImageOf(_syncMark, 32);
 
     /// <summary>The mark alone (the overlay without its empty margin), for the details view's 状態 column; null for none.</summary>
-    public ImageSource? SyncMark => _services.Overlays.MarkOf(_overlay);
+    public ImageSource? SyncMarkImage => _services.Overlays.MarkOf(_syncMark);
 
     /// <summary>
     /// A view shows this item (a realized card, a details row bound to it): its overlay is read, and
@@ -359,7 +359,7 @@ public sealed partial class CardViewModel : ObservableObject
         }
         else if (!ShowsSyncOverlay)
         {
-            SetOverlay(0);
+            SetSyncMark(SyncMark.None);
         }
     }
 
@@ -367,28 +367,28 @@ public sealed partial class CardViewModel : ObservableObject
     {
         if (!ShowsSyncOverlay || IsDisabled)
         {
-            SetOverlay(0);
+            SetSyncMark(SyncMark.None);
             return;
         }
 
-        int overlay = await _services.Overlays.GetAsync(Path, ct);
-        if (overlay >= 0 && !ct.IsCancellationRequested && ShowsSyncOverlay)
+        var mark = await _services.Overlays.GetAsync(Path, ct);
+        if (!mark.IsUnknown && !ct.IsCancellationRequested && ShowsSyncOverlay)
         {
-            SetOverlay(overlay);
+            SetSyncMark(mark);
         }
     }
 
-    private void SetOverlay(int overlay)
+    private void SetSyncMark(SyncMark mark)
     {
-        if (_overlay == overlay)
+        if (_syncMark == mark)
         {
             return;
         }
 
-        _overlay = overlay;
+        _syncMark = mark;
         OnPropertyChanged(nameof(SyncOverlaySmall));
         OnPropertyChanged(nameof(SyncOverlayLarge));
-        OnPropertyChanged(nameof(SyncMark));
+        OnPropertyChanged(nameof(SyncMarkImage));
     }
 
     /// <summary>更新日時 column: <c>yyyy/MM/dd HH:mm</c> in local time, empty when the time is not known.</summary>

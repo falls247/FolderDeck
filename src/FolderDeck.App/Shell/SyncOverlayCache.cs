@@ -18,6 +18,9 @@ namespace FolderDeck.Shell;
 /// The index is cached per path for a short time only: a sync changes it without changing the
 /// listing (<see cref="ListingChanges"/> ignores the attributes), so shown items ask again on every
 /// poll of the auto refresh once it has expired. The pictures are cached per index and size.
+/// Under a cloud files sync root (OneDrive's Files On-Demand) Windows draws the sync state itself and the
+/// sync app's overlay handlers answer "none": there the state comes from System.StorageProviderState and
+/// the attributes (<see cref="CloudSyncRules"/>), drawn by <see cref="CloudStateIcons"/>.
 /// </summary>
 public sealed class SyncOverlayCache : IDisposable
 {
@@ -30,54 +33,56 @@ public sealed class SyncOverlayCache : IDisposable
     private static readonly HashSet<string> Shortcuts = new(StringComparer.OrdinalIgnoreCase) { ".lnk", ".url", ".pif", ".appref-ms", ".website" };
 
     private readonly StaWorkerPool _pool = new(2, "Overlays", ThreadPriority.BelowNormal);
-    private readonly TtlCache<string, int> _indexes = new(TimeSpan.FromSeconds(20), 8000, StringComparer.OrdinalIgnoreCase);
-    private readonly ConcurrentDictionary<string, Task<int>> _pending = new(StringComparer.OrdinalIgnoreCase);
+    private readonly TtlCache<string, SyncMark> _indexes = new(TimeSpan.FromSeconds(20), 8000, StringComparer.OrdinalIgnoreCase);
+    private readonly ConcurrentDictionary<string, Task<SyncMark>> _pending = new(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>Folders known to be under a cloud files sync root or not (their own provider state), for a while.</summary>
+    private readonly TtlCache<string, bool> _syncRootFolders = new(TimeSpan.FromMinutes(5), 2000, StringComparer.OrdinalIgnoreCase);
     private readonly ConcurrentDictionary<(int Overlay, int Size), ImageSource?> _images = new();
     private readonly ConcurrentDictionary<int, ImageSource?> _marks = new();
     private readonly ConcurrentDictionary<string, byte> _failuresLogged = new();
-    private int _cloudNoteState;  // 1: the line about a cloud file without an overlay is written
-    private int _cloudNoteChecks; // items without an overlay looked at for it
-
-    /// <summary>The overlay of <paramref name="path"/> when it was read lately (any thread).</summary>
-    public bool TryGet(string path, out int overlay) => _indexes.TryGet(path, out overlay);
+    private int _cloudNoteState;  // 1: the line about a cloud file without a mark is written
+    private int _cloudNoteChecks; // items without a mark looked at for it
+    private int _providerReads;   // items whose provider state was asked (the first is logged, with the time taken)
 
     /// <summary>
-    /// The overlay index of <paramref name="path"/> (0: none; -1: not known, the call was dropped or
-    /// no worker was free: keep what is shown). A call not started when <paramref name="cancellationToken"/>
-    /// fires is dropped (an item scrolled away); another caller waiting for it gets -1 too.
+    /// The sync mark of <paramref name="path"/>: an overlay, a cloud files state, <see cref="SyncMark.None"/>,
+    /// or <see cref="SyncMark.Unknown"/> (the call was dropped or no worker was free: keep what is shown). A
+    /// call not started when <paramref name="cancellationToken"/> fires is dropped (an item scrolled away);
+    /// another caller waiting for it gets Unknown too.
     /// </summary>
-    public Task<int> GetAsync(string path, CancellationToken cancellationToken)
+    public Task<SyncMark> GetAsync(string path, CancellationToken cancellationToken)
     {
-        if (_indexes.TryGet(path, out int overlay))
+        if (_indexes.TryGet(path, out var mark))
         {
-            return Task.FromResult(overlay);
+            return Task.FromResult(mark);
         }
 
         if (Shortcuts.Contains(PathTools.ExtensionOf(path)))
         {
-            return Task.FromResult(0);
+            return Task.FromResult(SyncMark.None);
         }
 
         return _pending.GetOrAdd(path, p => LoadAsync(p, cancellationToken));
     }
 
     /// <summary>
-    /// The picture of <paramref name="overlay"/> for an icon of <paramref name="sizePx"/> pixels
-    /// (16, 32 or 48: the system image lists), null for none. Read once per size (UI thread: the
-    /// system image list is in this process, no handler is asked).
+    /// The picture of <paramref name="mark"/> for an icon of <paramref name="sizePx"/> pixels (16, 32 or
+    /// 48: the system image lists), the mark in its lower left corner; null for none. Read once per size
+    /// (UI thread: the system image list is in this process, no handler is asked).
     /// </summary>
-    public ImageSource? ImageOf(int overlay, int sizePx)
+    public ImageSource? ImageOf(SyncMark mark, int sizePx)
     {
-        if (overlay <= 0)
+        int size = sizePx <= 16 ? 16 : sizePx <= 32 ? 32 : 48;
+        if (mark.Overlay <= 0)
         {
-            return null;
+            return CloudStateIcons.Corner(mark.Cloud, size);
         }
 
         const int SHIL_LARGE = 0;
         const int SHIL_SMALL = 1;
         const int SHIL_EXTRALARGE = 2;
-        int size = sizePx <= 16 ? 16 : sizePx <= 32 ? 32 : 48;
-        return _images.GetOrAdd((overlay, size), key =>
+        return _images.GetOrAdd((mark.Overlay, size), key =>
             ShellInterop.GetOverlayImage(key.Overlay, key.Size == 16 ? SHIL_SMALL : key.Size == 32 ? SHIL_LARGE : SHIL_EXTRALARGE));
     }
 
@@ -86,11 +91,17 @@ public sealed class SyncOverlayCache : IDisposable
     /// pixels, so that a small cell (the details view's 状態 column) shows it as large as an icon.
     /// Null for none. Made once per overlay (UI thread).
     /// </summary>
-    public ImageSource? MarkOf(int overlay) =>
-        overlay <= 0 ? null : _marks.GetOrAdd(overlay, o => ImageOf(o, 48) is BitmapSource full ? CropToMark(full) : null);
+    public ImageSource? MarkOf(SyncMark mark) =>
+        mark.Overlay <= 0
+            ? CloudStateIcons.Mark(mark.Cloud)
+            : _marks.GetOrAdd(mark.Overlay, o => ImageOf(new SyncMark(o, CloudSyncState.None), 48) is BitmapSource full ? CropToMark(full) : null);
 
     /// <summary>Everything is asked again (F5).</summary>
-    public void Forget() => _indexes.Clear();
+    public void Forget()
+    {
+        _indexes.Clear();
+        _syncRootFolders.Clear();
+    }
 
     public void Dispose() => _pool.Dispose();
 
@@ -128,31 +139,30 @@ public sealed class SyncOverlayCache : IDisposable
         return cropped;
     }
 
-    private async Task<int> LoadAsync(string path, CancellationToken cancellationToken)
+    private async Task<SyncMark> LoadAsync(string path, CancellationToken cancellationToken)
     {
         try
         {
-            int overlay = await _pool.RunAsync(() => ShellInterop.GetOverlayIndex(ShellActions.ShellPath(path)), cancellationToken, CallTimeout)
-                .ConfigureAwait(false);
-            _indexes.Set(path, overlay);
-            if (overlay == 0)
+            var read = await _pool.RunAsync(() => Read(path), cancellationToken, CallTimeout).ConfigureAwait(false);
+            _indexes.Set(path, read.Mark);
+            if (read.Mark.IsNone && read.Attributes >= 0)
             {
-                NoteCloudFileWithoutOverlay(path);
+                NoteCloudFileWithoutMark(path, read.Attributes, read.ProviderState);
             }
 
-            return overlay;
+            return read.Mark;
         }
         catch (QueueTimeoutException)
         {
-            return -1; // no worker was free: asked again when shown again
+            return SyncMark.Unknown; // no worker was free: asked again when shown again
         }
         catch (OperationCanceledException)
         {
-            return -1;
+            return SyncMark.Unknown;
         }
         catch (Exception ex)
         {
-            _indexes.Set(path, 0); // a handler that hangs or fails is not asked again until the entry expires
+            _indexes.Set(path, SyncMark.None); // a handler that hangs or fails is not asked again until the entry expires
 
             // The pool logs its own timeouts; anything else once per kind (an empty 状態 column says nothing by itself).
             if (ex is not TimeoutException && _failuresLogged.TryAdd(ex.GetType().FullName ?? "?", 0))
@@ -160,7 +170,7 @@ public sealed class SyncOverlayCache : IDisposable
                 AppLog.Warn($"overlays: reading the overlay failed (logged once per kind of error): {path}", ex);
             }
 
-            return 0;
+            return SyncMark.None;
         }
         finally
         {
@@ -169,14 +179,77 @@ public sealed class SyncOverlayCache : IDisposable
     }
 
     /// <summary>
-    /// Once per session: a file with a cloud attribute (online only, or always kept on this device)
-    /// for which no overlay handler answered. Explorer shows OneDrive's state from the cloud files
-    /// API, not from the overlay handlers, so its 状態 column can be filled where this one is empty:
-    /// Windows loads only the first 15 registered handlers (by name), and other products' handlers
-    /// may push OneDrive's out. The line names the registered ones. Only the first 200 items without
-    /// an overlay are looked at (their attributes are read: a pool thread, never the UI thread).
+    /// On a worker: the overlay first (Google Drive, Dropbox…: their handlers draw the state), then, for an
+    /// item that may be under a cloud files sync root, the provider's state (OneDrive's Files On-Demand: its
+    /// handlers answer "none" there), the attributes when that cannot be read. Attributes -1: not read or
+    /// not a cloud item.
     /// </summary>
-    private void NoteCloudFileWithoutOverlay(string path)
+    private (SyncMark Mark, int Attributes, uint? ProviderState) Read(string path)
+    {
+        string shellPath = ShellActions.ShellPath(path);
+        int overlay = ShellInterop.GetOverlayIndex(shellPath);
+        if (overlay > 0)
+        {
+            return (new SyncMark(overlay, CloudSyncState.None), -1, null);
+        }
+
+        int attributes;
+        try
+        {
+            // read now, not the listing's: a download or "free up space" changes them without changing the listing
+            attributes = (int)File.GetAttributes(path);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException or System.Security.SecurityException)
+        {
+            return (SyncMark.None, -1, null);
+        }
+
+        // Windows disguises the placeholders to processes other than Explorer (the placeholder compatibility
+        // mode): a downloaded OneDrive file reads as a plain file here, without its reparse point. So an item
+        // without a cloud bit is asked only when its folder is under a sync root.
+        if (!CloudSyncRules.MayBeCloudItem(attributes) && !IsUnderSyncRoot(Path.GetDirectoryName(path)))
+        {
+            return (SyncMark.None, -1, null);
+        }
+
+        long started = Environment.TickCount64;
+        uint? state = ShellInterop.GetStorageProviderState(shellPath);
+        if (Interlocked.Increment(ref _providerReads) == 1)
+        {
+            AppLog.Info($"overlays: cloud files state {StateText(state)} (attributes 0x{attributes:x}, {Environment.TickCount64 - started} ms; "
+                + $"the first item asked only): {path}");
+        }
+
+        return (new SyncMark(0, CloudSyncRules.Resolve(state, attributes)), attributes, state);
+    }
+
+    /// <summary>Whether <paramref name="folder"/> has a cloud files state (is under a sync root); asked once per folder for a while (a worker).</summary>
+    private bool IsUnderSyncRoot(string? folder)
+    {
+        if (string.IsNullOrEmpty(folder))
+        {
+            return false;
+        }
+
+        if (!_syncRootFolders.TryGet(folder, out bool under))
+        {
+            under = ShellInterop.GetStorageProviderState(ShellActions.ShellPath(folder)) is not null;
+            _syncRootFolders.Set(folder, under);
+        }
+
+        return under;
+    }
+
+    private static string StateText(uint? state) => state is { } s ? s.ToString(System.Globalization.CultureInfo.InvariantCulture) : "none";
+
+    /// <summary>
+    /// Once per session: a file with a cloud attribute (online only, always kept on this device, or not
+    /// kept) for which neither an overlay handler nor the cloud files state gave a mark: Windows loads only
+    /// the first 15 registered overlay handlers (by name), so other products' handlers may push a sync
+    /// app's out, and the provider's state may be one the app draws no mark for (excluded). The line names
+    /// the state and the registered handlers. Only the first 200 items without a mark are looked at.
+    /// </summary>
+    private void NoteCloudFileWithoutMark(string path, int attributes, uint? providerState)
     {
         const int PinnedOrUnpinned = 0x80000 | 0x100000;
         if (Volatile.Read(ref _cloudNoteState) != 0 || Interlocked.Increment(ref _cloudNoteChecks) > 200)
@@ -184,19 +257,18 @@ public sealed class SyncOverlayCache : IDisposable
             return;
         }
 
+        if (CloudSyncRules.FromAttributes(attributes) == CloudSyncState.None && (attributes & PinnedOrUnpinned) == 0)
+        {
+            return;
+        }
+
+        if (Interlocked.Exchange(ref _cloudNoteState, 1) != 0)
+        {
+            return;
+        }
+
         try
         {
-            var attributes = File.GetAttributes(path);
-            if (!FileContent.IsCloudOnly(path) && ((int)attributes & PinnedOrUnpinned) == 0)
-            {
-                return;
-            }
-
-            if (Interlocked.Exchange(ref _cloudNoteState, 1) != 0)
-            {
-                return;
-            }
-
             string[] handlers = [];
             using (var key = Microsoft.Win32.Registry.LocalMachine.OpenSubKey(@"SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\ShellIconOverlayIdentifiers"))
             {
@@ -204,11 +276,27 @@ public sealed class SyncOverlayCache : IDisposable
             }
 
             Array.Sort(handlers, StringComparer.OrdinalIgnoreCase);
-            AppLog.Info($"overlays: no overlay for a cloud file (attributes 0x{(int)attributes:x}): {path}; "
+            AppLog.Info($"overlays: no sync mark for a cloud file (attributes 0x{attributes:x}, cloud files state {StateText(providerState)}): {path}; "
                 + $"{handlers.Length} overlay handlers are registered and Windows loads the first 15: {string.Join(", ", handlers.Select(h => $"\"{h}\""))}");
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException or System.Security.SecurityException)
         {
         }
     }
+}
+
+/// <summary>
+/// What is drawn over an item's icon: a shell overlay (<see cref="Overlay"/> 1–15: Google Drive, Dropbox…),
+/// else a cloud files state the app draws (<see cref="Cloud"/>: OneDrive's Files On-Demand), or nothing.
+/// <see cref="Overlay"/> -1 is <see cref="Unknown"/>: not read, keep what is shown.
+/// </summary>
+public readonly record struct SyncMark(int Overlay, CloudSyncState Cloud)
+{
+    public static SyncMark None => default;
+
+    public static SyncMark Unknown => new(-1, CloudSyncState.None);
+
+    public bool IsUnknown => Overlay < 0;
+
+    public bool IsNone => Overlay == 0 && Cloud == CloudSyncState.None;
 }
