@@ -86,6 +86,10 @@ public sealed partial class SidebarItemViewModel : ObservableObject, ICascadeAnc
     [ObservableProperty]
     private bool _isDropTarget;
 
+    /// <summary>A 登録フォルダ listed under a 登録グループ (indented). Never for a drive.</summary>
+    [ObservableProperty]
+    private bool _isGrouped;
+
     public SidebarItemViewModel(string id, string path, IconCache icons)
         : this(id, path, PathTools.DisplayName(path), SidebarRowKind.Registered, null, icons)
     {

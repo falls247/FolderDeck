@@ -80,6 +80,7 @@ public sealed partial class MainViewModel
 
         OnPropertyChanged(nameof(HasNoRegisteredPanes));
         OnPropertyChanged(nameof(RegisteredPanesCountText));
+        ArrangeRegisteredPaneRows();
         OnRegisteredPanesStateChanged();
     }
 

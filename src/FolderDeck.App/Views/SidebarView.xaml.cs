@@ -39,6 +39,9 @@ public partial class SidebarView : UserControl
     /// <summary>The 登録ペイン row pressed with the left button (a release on it is a click).</summary>
     private RegisteredPaneItemViewModel? _pressedPane;
 
+    /// <summary>The 登録グループ heading pressed with the left button (a release on it folds or unfolds the group).</summary>
+    private SidebarGroupViewModel? _pressedGroup;
+
     /// <summary>
     /// A 登録ペイン row was left-clicked with the right button held: that is no gesture of these rows,
     /// so the release of the right button shows no menu either.
@@ -75,6 +78,7 @@ public partial class SidebarView : UserControl
             _rocker.Cancel();
             _paneRocker = false;
             _pressedPane = null;
+            _pressedGroup = null;
         };
         Scroller.ScrollChanged += OnRowsScrolled;
         PanesScroller.ScrollChanged += OnRowsScrolled;
@@ -128,6 +132,15 @@ public partial class SidebarView : UserControl
 
     /// <summary>A 登録ペイン row was right-clicked (its menu: 開く / 現在のペインで上書き / 名前の変更 / 削除), placed at the row.</summary>
     public event Action<RegisteredPaneItemViewModel, FrameworkElement>? PaneItemContextMenu;
+
+    /// <summary>A 登録グループ heading was clicked (its members are shown or hidden).</summary>
+    public event Action<SidebarGroupViewModel>? GroupClicked;
+
+    /// <summary>
+    /// The 登録フォルダ or 登録ペイン section was right-clicked: its header or blank area (group null), or a
+    /// 登録グループ heading (the menu: 登録グループ追加 / 登録グループ削除…).
+    /// </summary>
+    public event Action<RegisteredSectionKind, SidebarGroupViewModel?, FrameworkElement>? GroupAreaContextMenu;
 
     private void OnRowsScrolled(object sender, ScrollChangedEventArgs e)
     {
@@ -361,6 +374,84 @@ public partial class SidebarView : UserControl
         {
             PaneItemContextMenu?.Invoke(item, row);
         }
+    }
+
+    // ---- 登録グループ headings and the sections' blank area ---------------------------------------------
+
+    private static SidebarGroupViewModel? GroupOf(object sender) => (sender as FrameworkElement)?.DataContext as SidebarGroupViewModel;
+
+    private void OnGroupLeftDown(object sender, MouseButtonEventArgs e)
+    {
+        e.Handled = true;
+        bool rightHeld = e.RightButton == MouseButtonState.Pressed;
+        _rocker.LeftDown(rightHeld, null); // never arms on a heading
+        if (rightHeld)
+        {
+            _paneRocker = true; // neither a click nor (on the right release) the menu
+        }
+
+        _pressedGroup = !rightHeld && e.ClickCount == 1 ? GroupOf(sender) : null;
+    }
+
+    private void OnGroupLeftUp(object sender, MouseButtonEventArgs e)
+    {
+        e.Handled = true;
+        var pressed = _pressedGroup;
+        _pressedGroup = null;
+        if (_rocker.LeftUp() || _paneRocker)
+        {
+            return;
+        }
+
+        if (GroupOf(sender) is { } group && ReferenceEquals(group, pressed))
+        {
+            GroupClicked?.Invoke(group);
+        }
+    }
+
+    private void OnGroupRightUp(object sender, MouseButtonEventArgs e)
+    {
+        e.Handled = true;
+        if (!TakeRockerRelease() && sender is FrameworkElement row && GroupOf(sender) is { } group)
+        {
+            GroupAreaContextMenu?.Invoke(group.Section, group, row);
+        }
+    }
+
+    private void OnRegisteredAreaRightUp(object sender, MouseButtonEventArgs e) => AreaRightUp(RegisteredSectionKind.Folders, sender, e);
+
+    private void OnPanesAreaRightUp(object sender, MouseButtonEventArgs e) => AreaRightUp(RegisteredSectionKind.Panes, sender, e);
+
+    /// <summary>A right-click on a section's header or on the blank area around its rows (the rows handle their own).</summary>
+    private void AreaRightUp(RegisteredSectionKind kind, object sender, MouseButtonEventArgs e)
+    {
+        e.Handled = true;
+        if (!TakeRockerRelease() && sender is FrameworkElement area)
+        {
+            GroupAreaContextMenu?.Invoke(kind, null, area);
+        }
+    }
+
+    /// <summary>
+    /// The release of the right button after a left click with it held: on a folder row that click shows
+    /// the folder in Explorer (wherever the release lands), elsewhere it is no gesture. Either way no menu.
+    /// </summary>
+    private bool TakeRockerRelease()
+    {
+        if (_rocker.RightUp() is { } armed)
+        {
+            ItemExplorerRequested?.Invoke(armed);
+            _paneRocker = false;
+            return true;
+        }
+
+        if (_paneRocker)
+        {
+            _paneRocker = false;
+            return true;
+        }
+
+        return false;
     }
 
     private void TryStartDrag(object sender, MouseEventArgs e)

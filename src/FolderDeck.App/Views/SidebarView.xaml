@@ -2,6 +2,7 @@
              xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:vm="clr-namespace:FolderDeck.ViewModels"
+             xmlns:views="clr-namespace:FolderDeck.Views"
              Focusable="False" Background="Transparent" FontSize="{DynamicResource Size.Sidebar.Font}">
     <!-- The sidebar: collapsible sections, each a header and its rows. The text and the row heights
          follow 文字の大きさ (Size.Sidebar.*, TextScale); icons keep their sizes.
@@ -10,7 +11,10 @@
          a click opens the folder in a new tab, a drag moves the row (or hands the folder to another app).
          登録ペイン: one row per saved pane layout (registered_panes.json); a click opens it, a right-click its menu;
          no hover, no drag. The header's button registers the pane group on screen.
-         PC: one row per drive; the same hover and click, no drag; right-click on the header: エクスプローラーで開く. -->
+         PC: one row per drive; the same hover and click, no drag; right-click on the header: エクスプローラーで開く.
+         登録グループ (登録フォルダ and 登録ペイン): after the rows in no group, each group's heading (a click on「＞」 or
+         the name shows or hides its members, listed under it, indented). A right-click on the section's
+         header or blank area: 登録グループ追加 / 登録グループ削除; on a heading: also its 名前の変更. -->
     <UserControl.Resources>
         <!-- Header of a section (DataContext: SidebarSectionViewModel). The whole header folds or
              unfolds the section; Tag is an optional text after the title (a count). -->
@@ -143,6 +147,9 @@
                 <DataTrigger Binding="{Binding IsDropTarget}" Value="True">
                     <Setter TargetName="Row" Property="Background" Value="{DynamicResource Brush.AccentSoft}" />
                 </DataTrigger>
+                <DataTrigger Binding="{Binding IsGrouped}" Value="True">
+                    <Setter TargetName="Row" Property="Padding" Value="26,0,6,0" />
+                </DataTrigger>
             </DataTemplate.Triggers>
         </DataTemplate>
 
@@ -172,8 +179,47 @@
                     <Setter TargetName="Row" Property="Background" Value="{DynamicResource Brush.AccentSoft}" />
                     <Setter TargetName="NameText" Property="FontWeight" Value="SemiBold" />
                 </DataTrigger>
+                <DataTrigger Binding="{Binding IsGrouped}" Value="True">
+                    <Setter TargetName="Row" Property="Padding" Value="26,0,6,0" />
+                </DataTrigger>
             </DataTemplate.Triggers>
         </DataTemplate>
+
+        <!-- The heading of a 登録グループ: 「＞」 (down while open), the name and how many are in it. A click shows or
+             hides the members; a right-click opens the group's menu. Not a drop target of its own: a row
+             dragged right below it lands first in the group. -->
+        <DataTemplate x:Key="GroupRow" DataType="{x:Type vm:SidebarGroupViewModel}">
+            <Border x:Name="Row" Height="{DynamicResource Size.Sidebar.Row}" CornerRadius="6" Padding="6,0,6,0" Background="Transparent" Cursor="Hand"
+                    ToolTip="クリックで開く / 折りたたむ（右クリックでグループのメニュー）" ToolTipService.InitialShowDelay="900" ToolTipService.Placement="Mouse"
+                    AutomationProperties.Name="{Binding Name}"
+                    MouseLeftButtonDown="OnGroupLeftDown" MouseLeftButtonUp="OnGroupLeftUp" MouseRightButtonUp="OnGroupRightUp">
+                <DockPanel>
+                    <TextBlock x:Name="Chevron" DockPanel.Dock="Left" Text="&#xE70D;" FontFamily="{StaticResource Font.Icons}" FontSize="9"
+                               Width="16" TextAlignment="Center" VerticalAlignment="Center" Margin="0,1,2,0"
+                               Foreground="{DynamicResource Brush.Muted}" RenderTransformOrigin="0.5,0.5" />
+                    <TextBlock DockPanel.Dock="Left" Text="&#xE8B7;" FontFamily="{StaticResource Font.Icons}" FontSize="13" Margin="0,0,6,0"
+                               VerticalAlignment="Center" Foreground="{DynamicResource Brush.Muted}" />
+                    <TextBlock DockPanel.Dock="Right" Text="{Binding CountText}" Margin="6,0,0,0" VerticalAlignment="Center"
+                               Foreground="{DynamicResource Brush.Muted}" Typography.NumeralAlignment="Tabular" />
+                    <TextBlock Text="{Binding Name}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" FontWeight="SemiBold" />
+                </DockPanel>
+            </Border>
+            <DataTemplate.Triggers>
+                <Trigger SourceName="Row" Property="IsMouseOver" Value="True">
+                    <Setter TargetName="Row" Property="Background" Value="{DynamicResource Brush.Surface3}" />
+                </Trigger>
+                <DataTrigger Binding="{Binding IsExpanded}" Value="False">
+                    <Setter TargetName="Chevron" Property="RenderTransform">
+                        <Setter.Value>
+                            <RotateTransform Angle="-90" />
+                        </Setter.Value>
+                    </Setter>
+                </DataTrigger>
+            </DataTemplate.Triggers>
+        </DataTemplate>
+
+        <views:SidebarRowTemplateSelector x:Key="FolderRows" Group="{StaticResource GroupRow}" Item="{StaticResource SidebarRow}" />
+        <views:SidebarRowTemplateSelector x:Key="PaneRows" Group="{StaticResource GroupRow}" Item="{StaticResource PaneRow}" />
     </UserControl.Resources>
 
     <Grid>
@@ -204,7 +250,7 @@
                     Command="{Binding DataContext.OpenQuickTabCommand, RelativeSource={RelativeSource AncestorType={x:Type UserControl}}}" />
         </StackPanel>
 
-        <DockPanel x:Name="RegisteredHeader" Grid.Row="2" Margin="6,2,6,0" Background="Transparent">
+        <DockPanel x:Name="RegisteredHeader" Grid.Row="2" Margin="6,2,6,0" Background="Transparent" MouseRightButtonUp="OnRegisteredAreaRightUp">
             <Button DockPanel.Dock="Right" Style="{StaticResource Btn.Icon}" Width="30" Height="28" FontSize="14" Content="&#xE8F4;" AutomationProperties.Name="フォルダを選んで登録" Margin="2,0,0,0"
                     ToolTip="フォルダを選んで登録…（フォルダをここへドロップしても登録できます）" Command="{Binding BrowseCommand}" />
             <Button Style="{StaticResource SectionHeader}" DataContext="{Binding RegisteredSection}" Foreground="{DynamicResource Brush.Folder}"
@@ -212,24 +258,24 @@
         </DockPanel>
 
         <!-- The rows of 登録フォルダ. A dragged row is dropped here only (the line shows where it lands). -->
-        <Grid x:Name="RegisteredBody" Grid.Row="3" Background="Transparent" AllowDrop="True"
+        <Grid x:Name="RegisteredBody" Grid.Row="3" Background="Transparent" AllowDrop="True" MouseRightButtonUp="OnRegisteredAreaRightUp"
               Visibility="{Binding RegisteredSection.IsExpanded, Converter={StaticResource BoolToVis}}">
             <ScrollViewer x:Name="Scroller" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" Focusable="False">
-                <ItemsControl x:Name="Rows" ItemsSource="{Binding Registered}" ItemTemplate="{StaticResource SidebarRow}"
+                <ItemsControl x:Name="Rows" ItemsSource="{Binding RegisteredRows}" ItemTemplateSelector="{StaticResource FolderRows}"
                               Focusable="False" Margin="6,2,6,8" />
             </ScrollViewer>
 
             <TextBlock Margin="14,6,12,0" VerticalAlignment="Top" TextWrapping="Wrap" FontSize="{DynamicResource Size.Sidebar.HintFont}"
                        Foreground="{DynamicResource Brush.Muted}" IsHitTestVisible="False"
                        Text="登録フォルダはまだありません。見出しの右のボタンでフォルダを選ぶか、フォルダ（エクスプローラーやこのアプリのカード・行）をここへドロップして追加してください。"
-                       Visibility="{Binding HasNoRegistered, Converter={StaticResource BoolToVis}}" />
+                       Visibility="{Binding HasNoRegisteredRows, Converter={StaticResource BoolToVis}}" />
 
             <!-- where a dragged row lands -->
             <Border x:Name="DropLine" Height="2" CornerRadius="1" Margin="8,0" VerticalAlignment="Top" Background="{DynamicResource Brush.Accent}"
                     Visibility="Collapsed" IsHitTestVisible="False" />
         </Grid>
 
-        <DockPanel Grid.Row="4" Margin="6,2,6,0">
+        <DockPanel x:Name="PanesHeader" Grid.Row="4" Margin="6,2,6,0" Background="Transparent" MouseRightButtonUp="OnPanesAreaRightUp">
             <Button DockPanel.Dock="Right" Style="{StaticResource Btn.Icon}" Width="30" Height="28" FontSize="14" Content="&#xE710;" Margin="2,0,0,0"
                     ToolTip="現在のペインを登録" ToolTipService.ShowOnDisabled="True" AutomationProperties.Name="現在のペインを登録"
                     Command="{Binding RegisterPanesFromSidebarCommand}" />
@@ -238,15 +284,15 @@
         </DockPanel>
 
         <!-- The rows of 登録ペイン (no drop target, no drag). -->
-        <Grid Grid.Row="5" Visibility="{Binding PanesSection.IsExpanded, Converter={StaticResource BoolToVis}}">
+        <Grid x:Name="PanesBody" Grid.Row="5" Background="Transparent" MouseRightButtonUp="OnPanesAreaRightUp" Visibility="{Binding PanesSection.IsExpanded, Converter={StaticResource BoolToVis}}">
             <ScrollViewer x:Name="PanesScroller" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" Focusable="False">
-                <ItemsControl ItemsSource="{Binding RegisteredPanes}" ItemTemplate="{StaticResource PaneRow}" Focusable="False" Margin="6,2,6,8" />
+                <ItemsControl ItemsSource="{Binding RegisteredPaneRows}" ItemTemplateSelector="{StaticResource PaneRows}" Focusable="False" Margin="6,2,6,8" />
             </ScrollViewer>
 
             <TextBlock Margin="14,4,12,8" VerticalAlignment="Top" TextWrapping="Wrap" FontSize="{DynamicResource Size.Sidebar.HintFont}"
                        Foreground="{DynamicResource Brush.Muted}" IsHitTestVisible="False"
                        Text="ペインを分割して、見出しの右のボタンで登録できます"
-                       Visibility="{Binding HasNoRegisteredPanes, Converter={StaticResource BoolToVis}}" />
+                       Visibility="{Binding HasNoRegisteredPaneRows, Converter={StaticResource BoolToVis}}" />
         </Grid>
 
         <Button Grid.Row="6" Margin="6,2,6,0" Style="{StaticResource SectionHeader}" DataContext="{Binding PcSection}"

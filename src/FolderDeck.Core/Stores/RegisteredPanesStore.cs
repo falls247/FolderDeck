@@ -10,11 +10,12 @@ namespace FolderDeck.Core.Stores;
 /// Layouts are kept in their written form (<see cref="PaneLayoutSettings.NormalizeSaved"/>); entries that
 /// are not valid are skipped on load. Every layout handed out is a copy.
 /// </summary>
-public sealed class RegisteredPanesStore : StoreBase
+public sealed class RegisteredPanesStore : StoreBase, IRegisteredGroupStore
 {
     public const string DefaultFileName = "registered_panes.json";
 
     private readonly List<RegisteredPane> _panes = [];
+    private readonly RegisteredGroupList _groups = new();
 
     public RegisteredPanesStore(string filePath, IClock clock)
         : base(filePath, clock)
@@ -40,6 +41,7 @@ public sealed class RegisteredPanesStore : StoreBase
         lock (Gate)
         {
             _panes.Clear();
+            _groups.Load(result.Data.Groups);
             foreach (var dto in result.Data.Panes ?? [])
             {
                 if (dto is null || string.IsNullOrWhiteSpace(dto.Id) || string.IsNullOrWhiteSpace(dto.Name)
@@ -50,9 +52,120 @@ public sealed class RegisteredPanesStore : StoreBase
                 }
 
                 string addedAt = dto.AddedAt ?? string.Empty;
-                _panes.Add(new RegisteredPane(dto.Id, dto.Name.Trim(), layout, ActiveIn(layout, dto.Active), addedAt, dto.UpdatedAt ?? addedAt));
+                _panes.Add(new RegisteredPane(dto.Id, dto.Name.Trim(), layout, ActiveIn(layout, dto.Active), addedAt, dto.UpdatedAt ?? addedAt, _groups.Known(dto.Group)));
             }
         }
+    }
+
+    /// <summary>The 登録グループ of this section, in their order.</summary>
+    public IReadOnlyList<RegisteredGroup> Groups
+    {
+        get
+        {
+            lock (Gate)
+            {
+                return _groups.Items;
+            }
+        }
+    }
+
+    public IReadOnlyList<GroupedEntry> GroupedEntries
+    {
+        get
+        {
+            lock (Gate)
+            {
+                return _panes.Select(e => new GroupedEntry(e.Id, e.GroupId)).ToArray();
+            }
+        }
+    }
+
+    /// <summary>Adds a 登録グループ at the end and returns its id. ArgumentException for a blank name.</summary>
+    public string AddGroup(string name)
+    {
+        string id;
+        lock (Gate)
+        {
+            id = _groups.Add(name);
+        }
+
+        RequestSave();
+        return id;
+    }
+
+    /// <summary>Removes a 登録グループ; its members stay registered, in no group. False when the id is not a group.</summary>
+    public bool RemoveGroup(string id)
+    {
+        lock (Gate)
+        {
+            if (!_groups.Remove(id))
+            {
+                return false;
+            }
+
+            for (int i = 0; i < _panes.Count; i++)
+            {
+                if (string.Equals(_panes[i].GroupId, id, StringComparison.Ordinal))
+                {
+                    _panes[i] = _panes[i] with { GroupId = null };
+                }
+            }
+        }
+
+        RequestSave();
+        return true;
+    }
+
+    /// <summary>Gives a 登録グループ a new name (trimmed). Saves only when it changed.</summary>
+    public bool RenameGroup(string id, string name) => ChangeGroups(g => g.Rename(id, name));
+
+    /// <summary>Folds (only the heading) or unfolds a 登録グループ. Saves only when it changed.</summary>
+    public bool SetGroupCollapsed(string id, bool collapsed) => ChangeGroups(g => g.SetCollapsed(id, collapsed));
+
+    /// <summary>
+    /// Puts the pane <paramref name="paneId"/> into the 登録グループ <paramref name="groupId"/> (null: none). False when
+    /// either id is unknown; saves only when it changed.
+    /// </summary>
+    public bool SetGroup(string paneId, string? groupId)
+    {
+        bool changed;
+        lock (Gate)
+        {
+            int i = _panes.FindIndex(e => e.Id == paneId);
+            if (i < 0 || (groupId is not null && !_groups.Contains(groupId)))
+            {
+                return false;
+            }
+
+            changed = !string.Equals(_panes[i].GroupId, groupId, StringComparison.Ordinal);
+            if (changed)
+            {
+                _panes[i] = _panes[i] with { GroupId = groupId };
+            }
+        }
+
+        if (changed)
+        {
+            RequestSave();
+        }
+
+        return true;
+    }
+
+    private bool ChangeGroups(Func<RegisteredGroupList, bool> change)
+    {
+        bool changed;
+        lock (Gate)
+        {
+            changed = change(_groups);
+        }
+
+        if (changed)
+        {
+            RequestSave();
+        }
+
+        return changed;
     }
 
     public RegisteredPane? Find(string id)
@@ -262,7 +375,9 @@ public sealed class RegisteredPanesStore : StoreBase
                 UpdatedAt = p.UpdatedAt,
                 Layout = p.Layout,
                 Active = p.Active,
+                Group = p.GroupId,
             }).ToList(),
+            Groups = _groups.ToDtos(),
         };
         return JsonFile.Serialize(doc);
     }

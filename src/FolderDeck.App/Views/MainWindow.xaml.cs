@@ -212,6 +212,16 @@ public partial class MainWindow : Window, IMainView, ICardHost
             _cascade.CloseAll();
             _menus.ShowRegisteredPane(row, element);
         };
+        Sidebar.GroupClicked += group =>
+        {
+            _cascade.CloseAll(); // the rows below the heading move
+            _vm.ToggleRegisteredGroup(group);
+        };
+        Sidebar.GroupAreaContextMenu += (kind, group, element) =>
+        {
+            _cascade.CloseAll();
+            _menus.ShowRegisteredGroups(kind, group, element);
+        };
 
         // §9.6 rule 5: these close every flyout at once (Popups are topmost windows). Not when the
         // activation goes to the held preview (F3: its search box takes the keyboard).
