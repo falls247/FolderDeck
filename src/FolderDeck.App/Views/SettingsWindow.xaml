@@ -143,6 +143,7 @@
                             <RadioButton Style="{StaticResource Toggle.Choice}" GroupName="PreviewSize" Content="小" IsChecked="{Binding IsPreviewSmall}" MinWidth="56" />
                             <RadioButton Style="{StaticResource Toggle.Choice}" GroupName="PreviewSize" Content="中（標準）" IsChecked="{Binding IsPreviewMedium}" Margin="3,0,0,0" />
                             <RadioButton Style="{StaticResource Toggle.Choice}" GroupName="PreviewSize" Content="大" IsChecked="{Binding IsPreviewLarge}" MinWidth="56" Margin="3,0,0,0" />
+                            <RadioButton Style="{StaticResource Toggle.Choice}" GroupName="PreviewSize" Content="特大" IsChecked="{Binding IsPreviewExtraLarge}" MinWidth="56" Margin="3,0,0,0" />
                         </StackPanel>
                     </Border>
                     <TextBlock Text="ファイルの行に止まると出るプレビューの幅と高さです（文字の大きさは変わりません）。次に出すプレビューから変わります。"

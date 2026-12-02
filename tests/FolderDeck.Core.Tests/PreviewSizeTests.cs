@@ -9,6 +9,7 @@ public class PreviewSizeTests
     [InlineData("small", PreviewSize.Small)]
     [InlineData(" Large ", PreviewSize.Large)]
     [InlineData("medium", PreviewSize.Medium)]
+    [InlineData("extra_large", PreviewSize.ExtraLarge)]
     [InlineData("huge", PreviewSize.Medium)]
     [InlineData(null, PreviewSize.Medium)]
     public void FromSetting_UnknownIsMedium_AndRoundTrips(string? value, PreviewSize expected)
@@ -25,7 +26,9 @@ public class PreviewSizeTests
     [InlineData(PreviewSize.Large, 687, 768)]
     [InlineData(PreviewSize.Large, 916, 1024)]
     [InlineData(PreviewSize.Large, 5000, 1024)]
-    public void PictureBucket_OnlyLargeGoesPast512(PreviewSize size, double pixels, int expected)
+    [InlineData(PreviewSize.ExtraLarge, 927, 1024)]
+    [InlineData(PreviewSize.ExtraLarge, 1236, 1536)]
+    public void PictureBucket_OnlyLargeSizesGoPast512(PreviewSize size, double pixels, int expected)
     {
         Assert.Equal(expected, PreviewSizes.PictureBucket(size, pixels));
 
@@ -34,6 +37,8 @@ public class PreviewSizeTests
         Assert.Equal(420, PreviewSizes.BodyMaxHeight(PreviewSize.Medium));
         Assert.True(PreviewSizes.CardWidth(PreviewSize.Small) < PreviewSizes.CardWidth(PreviewSize.Medium));
         Assert.True(PreviewSizes.CardWidth(PreviewSize.Medium) < PreviewSizes.CardWidth(PreviewSize.Large));
+        Assert.True(PreviewSizes.CardWidth(PreviewSize.Large) < PreviewSizes.CardWidth(PreviewSize.ExtraLarge));
+        Assert.True(PreviewSizes.BodyMaxHeight(PreviewSize.Large) < PreviewSizes.BodyMaxHeight(PreviewSize.ExtraLarge));
         Assert.True(PreviewSizes.BodyMaxHeight(PreviewSize.Small) < PreviewSizes.BodyMaxHeight(PreviewSize.Large));
     }
 
