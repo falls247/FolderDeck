@@ -1,0 +1,29 @@
+<Window x:Class="FolderDeck.Views.AboutDialog"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="このアプリについて" SizeToContent="WidthAndHeight" ResizeMode="NoResize"
+        WindowStartupLocation="CenterOwner" ShowInTaskbar="False"
+        Background="{DynamicResource Brush.Surface}" Foreground="{DynamicResource Brush.Text}"
+        FontFamily="{StaticResource Font.UI}" FontSize="13" UseLayoutRounding="True">
+    <StackPanel Margin="22,18,22,16" MinWidth="380" MaxWidth="560">
+        <StackPanel Orientation="Horizontal" Margin="0,0,0,12">
+            <Image Source="pack://application:,,,/FolderDeck;component/Assets/FolderDeck.ico" Width="32" Height="32" Margin="0,0,10,0" VerticalAlignment="Center" />
+            <TextBlock Text="FolderDeck" FontSize="18" FontWeight="SemiBold" VerticalAlignment="Center" />
+        </StackPanel>
+        <!-- Label | value rows, filled from AppBuildInfo.Lines (the same text コピー puts on the clipboard) -->
+        <Border Padding="12,8" CornerRadius="6" Background="{DynamicResource Brush.Surface3}">
+            <Grid x:Name="InfoGrid">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="*" />
+                </Grid.ColumnDefinitions>
+            </Grid>
+        </Border>
+        <TextBlock x:Name="CopiedText" Text="クリップボードにコピーしました。" Margin="0,8,0,0"
+                   Foreground="{DynamicResource Brush.Muted}" Visibility="Hidden" />
+        <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,10,0,0">
+            <Button x:Name="CopyButton" Style="{StaticResource Btn}" MinWidth="100" Margin="0,0,8,0" Content="コピー" Click="OnCopy" />
+            <Button Style="{StaticResource Btn.Primary}" MinWidth="100" Content="閉じる" IsDefault="True" IsCancel="True" />
+        </StackPanel>
+    </StackPanel>
+</Window>

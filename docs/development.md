@@ -11,6 +11,7 @@ FolderDeck をビルド・テスト・起動し、配布用の exe を作ると�
 | [3. ビルド・テスト・起動（コマンドで直接）](#3-ビルドテスト起動コマンドで直接) | `dotnet build` / `test`（`--filter`）/ `run`、`--data-dir` |
 | [3.1 開発用オプション（データの置き場所を差し替える）](#31-開発用オプションデータの置き場所を差し替える) | `--data-dir` で本番のデータを汚さずに試す |
 | [4. 配布用の exe を作る](#4-配布用の-exe-を作る) | `dotnet publish` の 3 種類、ReadyToRun、サイズ・起動時間・メモリ |
+| [4.1 リリースとバージョン](#41-リリースとバージョン) | リリースのたびに `Directory.Build.props` の `<Version>` を上げる、手順 |
 | [5. 検証用フォルダ](#5-検証用フォルダ) | `tools\make-fixture.ps1` |
 | [5.1 名前の行数・プレビュー・打鍵検索用のフォルダ](#51-名前の行数プレビュー打鍵検索用のフォルダ) | `tools\make-feature-fixture.ps1`、検索の目印の行 |
 | [5.2 クリップボードに画像を置く](#52-クリップボードに画像を置く) | `tools\set-clipboard-image.ps1` の形式 |
@@ -107,10 +108,29 @@ ReadyToRun（事前コンパイル）を有効にしてあり、起動を速く�
 
 - `--self-contained false` ではなく `-p:SelfContained=false` を使ってください。この環境（.NET SDK 10）では `--self-contained false` を付けても .NET が同梱され、約 150 MB になりました（[7.5](#75-net-を同梱しないはずの-exe-が約-150-mb-になる)）。
 - self-contained と framework-dependent を続けて作っても大丈夫です。ReadyToRun の作り方が 2 つで違う（self-contained は .NET ごと 1 つにまとめる composite）ため、切り替えたときは事前コンパイルをやり直します（ログに `ReadyToRun: mode changed ... recompiling.` と出ます。self-contained へ戻すときは 45 秒ほど）。以前は切り替えても作り直さず、`publish.bat` の直後の `publish.bat framework` が起動直後に必ず落ちる exe を作っていました（[7.3](#73-framework-版の-exe-が起動直後に落ちる0xc0000602)）。
+- どの種類の exe かは `FolderDeck.runtimeconfig.json`（exe に同梱）の `FolderDeck.Distribution` に書かれ、設定 → データ →「このアプリについて」に出ます。`SelfContained` と `EnableCompressionInSingleFile` から csproj が決めるので、上のコマンドのまま作れば合います。
 - WPF はトリミング（`PublishTrimmed`、使わないコードを削る機能）に対応していないため使っていません。
 
 > 新しくビルドした exe を初めて起動するときは、ウイルス対策ソフトのスキャンで 30〜40 秒ほどかかることがあります（この環境で計測）。2 回目からは約 1.4 秒（`publish.bat framework` の exe は約 0.9 秒）で最初の画面が出ます。
 > 圧縮した exe は展開した中身をメモリに置くため、起動直後のメモリ（ワーキングセット）が約 200 MB と、圧縮しない場合・`publish.bat framework` の exe（約 130 MB）より約 70 MB 多くなります。
+
+### 4.1 リリースとバージョン
+
+**リリースのたびに `Directory.Build.props` の `<Version>` を上げてください。** 自動では上がらず、上げ忘れても何も止めません。この値は次に使われます。
+
+- 設定 → データ →「このアプリについて」のバージョン（「コピー」で不具合の報告に貼る内容）
+- `app.log` の起動の行（`lifecycle: start FolderDeck <版>`）
+- exe のファイルのプロパティの製品バージョン（`<版>+<コミット>`）
+
+上げ忘れると、別の版の exe が同じ版を名乗り、報告からどの版か分からなくなります。
+
+手順：
+
+1. topic ブランチで `<Version>` を上げてコミットする（`chore: bump version to <版>`。機能の変更と同じコミットでもよい）。リリースの前に `dotnet test tests/FolderDeck.Core.Tests -c Debug` を一度通す（CI はありません）。
+2. PR を main にマージし、ローカルの main を pull する。
+3. マージ後の main で `publish-all.bat` を実行して 3 種類の exe を作る。マージ後に作るのは、製品バージョンのコミットをマージ コミットに合わせるためです。
+4. 各 exe を空の `--data-dir` で起動して確かめる。「このアプリについて」の版と配布の種類が合っていることも見る。
+5. GitHub のリリース `v<版>`（タイトル「FolderDeck <版>」、対象はマージ後の main）に、3 つの exe を `FolderDeck-<版>-win-x64.exe` / `-uncompressed.exe` / `-framework-dependent.exe` の名前で載せる。
 
 ## 5. 検証用フォルダ
 
