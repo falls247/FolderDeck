@@ -358,6 +358,54 @@ internal static class ShellInterop
         return ok == 0 ? 0 : (info.iIcon >> 24) & 0xFF;
     }
 
+    /// <summary>PKEY_StorageProviderState (System.StorageProviderState, VT_UI4).</summary>
+    private static readonly PROPERTYKEY StorageProviderStateKey = new()
+    {
+        fmtid = new Guid("E77E90DF-6271-4F5B-834F-2DD1F245DDA4"),
+        pid = 3,
+    };
+
+    /// <summary>
+    /// System.StorageProviderState of <paramref name="path"/> (the state Explorer shows for an item under a
+    /// cloud files sync root: OneDrive's Files On-Demand…), null when it has none (not under a sync root) or
+    /// it cannot be read. Only the extrinsic properties are asked (GPS_EXTRINSICPROPERTIESONLY): the file's
+    /// own property handler is not created, so an online-only file is not opened, nor downloaded. Asks the
+    /// sync provider (tens of ms): a worker only.
+    /// </summary>
+    public static unsafe uint? GetStorageProviderState(string path)
+    {
+        const Windows.Win32.UI.Shell.PropertiesSystem.GETPROPERTYSTOREFLAGS GPS_EXTRINSICPROPERTIESONLY =
+            (Windows.Win32.UI.Shell.PropertiesSystem.GETPROPERTYSTOREFLAGS)0x200;
+        Guid storeIid = typeof(Windows.Win32.UI.Shell.PropertiesSystem.IPropertyStore).GUID;
+        object raw;
+        fixed (char* p = path)
+        {
+            if (PInvoke.SHGetPropertyStoreFromParsingName(new PCWSTR(p), null, GPS_EXTRINSICPROPERTIESONLY, &storeIid, out raw).Failed)
+            {
+                return null;
+            }
+        }
+
+        var store = (Windows.Win32.UI.Shell.PropertiesSystem.IPropertyStore)raw;
+        Windows.Win32.System.Com.StructuredStorage.PROPVARIANT value = default;
+        try
+        {
+            store.GetValue(in StorageProviderStateKey, out value);
+            return value.Anonymous.Anonymous.vt == Windows.Win32.System.Variant.VARENUM.VT_UI4
+                ? value.Anonymous.Anonymous.Anonymous.ulVal
+                : null;
+        }
+        catch (Exception ex) when (ex is COMException or ArgumentException or NotImplementedException or InvalidCastException)
+        {
+            return null;
+        }
+        finally
+        {
+            PInvoke.PropVariantClear(ref value);
+            Marshal.ReleaseComObject(store);
+        }
+    }
+
     /// <summary>
     /// The picture of overlay <paramref name="overlay"/> (from <see cref="GetOverlayIndex"/>) in the
     /// system image list <paramref name="imageList"/> (SHIL_SMALL 1 = 16 px, SHIL_LARGE 0 = 32 px,

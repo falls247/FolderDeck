@@ -134,20 +134,20 @@ public partial class DetailsRowView : UserControl
     }
 
     /// <summary>
-    /// The 状態 column's cell: the item's cloud sync mark (<see cref="CardViewModel.SyncMark"/>, the overlay's mark
-    /// without its empty margin) at the size of the row's icon, bound only while the column is shown. Its tool
-    /// tip is the state in words as Explorer's 可用性の状態 has it (このデバイスで使用可能, オンライン時に使用可能,
-    /// 同期保留中…: <see cref="DetailsPropertyColumn.ValueName"/>), read again each time the pointer comes in
-    /// (cheap: no file's handler is made, see ShellPropertyCache; the last state shows until the new one is
-    /// read, 状態を読み込み中… before the first), also where no mark is drawn (an overlay
-    /// handler past Windows' 15); the row's own tip where the item has no state (not in a sync folder).
+    /// The 状態 column's cell: the item's cloud sync mark (<see cref="CardViewModel.SyncMarkImage"/>, the overlay's
+    /// mark without its empty margin, or the app's cloud files mark) at the size of the row's icon, bound only
+    /// while the column is shown. Its tool tip is the state in words as Explorer's 可用性の状態 has it
+    /// (このデバイスで使用可能, オンライン時に使用可能, 同期保留中…: <see cref="DetailsPropertyColumn.ValueName"/>), read
+    /// again each time the pointer comes in (cheap: no file's handler is made, see ShellPropertyCache; the last
+    /// state shows until the new one is read, 状態を読み込み中… before the first), also where no mark is drawn;
+    /// the row's own tip where the item has no state (not in a sync folder).
     /// </summary>
     private Border BuildSyncMarkCell(DetailsPropertyColumn column, RelativeSource listView)
     {
         var shownBinding = new Binding($"Metrics.Slots[{column.Id}].IsShown") { RelativeSource = listView };
         var shown = new DataTrigger { Binding = shownBinding, Value = true };
         shown.Setters.Add(new Setter(VisibilityProperty, Visibility.Visible));
-        shown.Setters.Add(new Setter(Image.SourceProperty, new Binding(nameof(CardViewModel.SyncMark))));
+        shown.Setters.Add(new Setter(Image.SourceProperty, new Binding(nameof(CardViewModel.SyncMarkImage))));
         var style = new Style(typeof(Image));
         style.Triggers.Add(shown);
         var mark = new Image
