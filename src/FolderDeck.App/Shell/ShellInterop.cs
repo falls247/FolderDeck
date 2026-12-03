@@ -222,9 +222,37 @@ internal static class ShellInterop
         return true;
     }
 
+    private static readonly Lazy<bool> SystemImageList = new(InitSystemImageList, LazyThreadSafetyMode.ExecutionAndPublication);
+
+    /// <summary>
+    /// Builds the process's system image list once (<c>FileIconInit</c>, ~20 ms) before any worker
+    /// asks <c>SHGetFileInfo</c> for an icon or an overlay. Left to the first calls after start (the
+    /// overlay, icon, type name and thumbnail workers at the same time), one of them can come back
+    /// with no icon (<c>iIcon</c> -1, no hIcon): the others wait here instead.
+    /// </summary>
+    public static void EnsureSystemImageList() => _ = SystemImageList.Value;
+
+    private static bool InitSystemImageList()
+    {
+        try
+        {
+            return FileIconInit(true);
+        }
+        catch (Exception ex) when (ex is EntryPointNotFoundException or DllNotFoundException)
+        {
+            return false;
+        }
+    }
+
+    /// <summary>Documented, but exported by ordinal only (660).</summary>
+    [DllImport("shell32.dll", EntryPoint = "#660")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool FileIconInit([MarshalAs(UnmanagedType.Bool)] bool restoreCache);
+
     /// <summary>Small (16 px) or large (32 px) icon via <c>SHGetFileInfo</c>.</summary>
     public static BitmapSource? GetFileInfoIcon(string pathOrName, bool isFolder, bool useAttributesOnly, bool small)
     {
+        EnsureSystemImageList();
         var info = default(SHFILEINFOW);
         var flags = SHGFI_FLAGS.SHGFI_ICON | (small ? SHGFI_FLAGS.SHGFI_SMALLICON : SHGFI_FLAGS.SHGFI_LARGEICON);
         var attributes = isFolder ? FILE_FLAGS_AND_ATTRIBUTES.FILE_ATTRIBUTE_DIRECTORY : FILE_FLAGS_AND_ATTRIBUTES.FILE_ATTRIBUTE_NORMAL;
@@ -258,6 +286,7 @@ internal static class ShellInterop
     /// <summary>48 px (extra large) or 256 px (jumbo) system image list icon, by name only.</summary>
     public static unsafe BitmapSource? GetSystemImageListIcon(string name, bool isFolder, bool jumbo)
     {
+        EnsureSystemImageList();
         var info = default(SHFILEINFOW);
         var attributes = isFolder ? FILE_FLAGS_AND_ATTRIBUTES.FILE_ATTRIBUTE_DIRECTORY : FILE_FLAGS_AND_ATTRIBUTES.FILE_ATTRIBUTE_NORMAL;
         nuint ok = PInvoke.SHGetFileInfo(name, attributes, ref info, SHGFI_FLAGS.SHGFI_SYSICONINDEX | SHGFI_FLAGS.SHGFI_USEFILEATTRIBUTES);
@@ -317,6 +346,7 @@ internal static class ShellInterop
     /// </summary>
     public static int GetOverlayIndex(string path)
     {
+        EnsureSystemImageList();
         var info = default(SHFILEINFOW);
         var flags = SHGFI_FLAGS.SHGFI_ICON | SHGFI_FLAGS.SHGFI_SMALLICON | SHGFI_FLAGS.SHGFI_OVERLAYINDEX;
         nuint ok = PInvoke.SHGetFileInfo(path, 0, ref info, flags);
@@ -326,6 +356,54 @@ internal static class ShellInterop
         }
 
         return ok == 0 ? 0 : (info.iIcon >> 24) & 0xFF;
+    }
+
+    /// <summary>PKEY_StorageProviderState (System.StorageProviderState, VT_UI4).</summary>
+    private static readonly PROPERTYKEY StorageProviderStateKey = new()
+    {
+        fmtid = new Guid("E77E90DF-6271-4F5B-834F-2DD1F245DDA4"),
+        pid = 3,
+    };
+
+    /// <summary>
+    /// System.StorageProviderState of <paramref name="path"/> (the state Explorer shows for an item under a
+    /// cloud files sync root: OneDrive's Files On-Demand…), null when it has none (not under a sync root) or
+    /// it cannot be read. Only the extrinsic properties are asked (GPS_EXTRINSICPROPERTIESONLY): the file's
+    /// own property handler is not created, so an online-only file is not opened, nor downloaded. Asks the
+    /// sync provider (tens of ms): a worker only.
+    /// </summary>
+    public static unsafe uint? GetStorageProviderState(string path)
+    {
+        const Windows.Win32.UI.Shell.PropertiesSystem.GETPROPERTYSTOREFLAGS GPS_EXTRINSICPROPERTIESONLY =
+            (Windows.Win32.UI.Shell.PropertiesSystem.GETPROPERTYSTOREFLAGS)0x200;
+        Guid storeIid = typeof(Windows.Win32.UI.Shell.PropertiesSystem.IPropertyStore).GUID;
+        object raw;
+        fixed (char* p = path)
+        {
+            if (PInvoke.SHGetPropertyStoreFromParsingName(new PCWSTR(p), null, GPS_EXTRINSICPROPERTIESONLY, &storeIid, out raw).Failed)
+            {
+                return null;
+            }
+        }
+
+        var store = (Windows.Win32.UI.Shell.PropertiesSystem.IPropertyStore)raw;
+        Windows.Win32.System.Com.StructuredStorage.PROPVARIANT value = default;
+        try
+        {
+            store.GetValue(in StorageProviderStateKey, out value);
+            return value.Anonymous.Anonymous.vt == Windows.Win32.System.Variant.VARENUM.VT_UI4
+                ? value.Anonymous.Anonymous.Anonymous.ulVal
+                : null;
+        }
+        catch (Exception ex) when (ex is COMException or ArgumentException or NotImplementedException or InvalidCastException)
+        {
+            return null;
+        }
+        finally
+        {
+            PInvoke.PropVariantClear(ref value);
+            Marshal.ReleaseComObject(store);
+        }
     }
 
     /// <summary>

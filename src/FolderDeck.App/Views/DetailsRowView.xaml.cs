@@ -134,18 +134,23 @@ public partial class DetailsRowView : UserControl
     }
 
     /// <summary>
-    /// The 状態 column's cell: the item's cloud sync mark (<see cref="CardViewModel.SyncMark"/>, the overlay's mark
-    /// without its empty margin) at the size of the row's icon, bound only while the column is shown.
+    /// The 状態 column's cell: the item's cloud sync mark (<see cref="CardViewModel.SyncMarkImage"/>, the overlay's
+    /// mark without its empty margin, or the app's cloud files mark) at the size of the row's icon, bound only
+    /// while the column is shown. Its tool tip is the state in words as Explorer's 可用性の状態 has it
+    /// (このデバイスで使用可能, オンライン時に使用可能, 同期保留中…: <see cref="DetailsPropertyColumn.ValueName"/>), read
+    /// again each time the pointer comes in (cheap: no file's handler is made, see ShellPropertyCache; the last
+    /// state shows until the new one is read, 状態を読み込み中… before the first), also where no mark is drawn;
+    /// the row's own tip where the item has no state (not in a sync folder).
     /// </summary>
-    private Image BuildSyncMarkCell(DetailsPropertyColumn column, RelativeSource listView)
+    private Border BuildSyncMarkCell(DetailsPropertyColumn column, RelativeSource listView)
     {
-        var shown = new DataTrigger { Binding = new Binding($"Metrics.Slots[{column.Id}].IsShown") { RelativeSource = listView }, Value = true };
+        var shownBinding = new Binding($"Metrics.Slots[{column.Id}].IsShown") { RelativeSource = listView };
+        var shown = new DataTrigger { Binding = shownBinding, Value = true };
         shown.Setters.Add(new Setter(VisibilityProperty, Visibility.Visible));
-        shown.Setters.Add(new Setter(Image.SourceProperty, new Binding(nameof(CardViewModel.SyncMark))));
+        shown.Setters.Add(new Setter(Image.SourceProperty, new Binding(nameof(CardViewModel.SyncMarkImage))));
         var style = new Style(typeof(Image));
-        style.Setters.Add(new Setter(VisibilityProperty, Visibility.Collapsed));
         style.Triggers.Add(shown);
-        var cell = new Image
+        var mark = new Image
         {
             Style = style,
             Width = 16,
@@ -155,7 +160,67 @@ public partial class DetailsRowView : UserControl
             VerticalAlignment = VerticalAlignment.Center,
             IsHitTestVisible = false,
         };
-        System.Windows.Media.RenderOptions.SetBitmapScalingMode(cell, System.Windows.Media.BitmapScalingMode.HighQuality);
+        System.Windows.Media.RenderOptions.SetBitmapScalingMode(mark, System.Windows.Media.BitmapScalingMode.HighQuality);
+
+        var cellShown = new DataTrigger { Binding = shownBinding, Value = true };
+        cellShown.Setters.Add(new Setter(VisibilityProperty, Visibility.Visible));
+        var cellStyle = new Style(typeof(Border));
+        cellStyle.Setters.Add(new Setter(VisibilityProperty, Visibility.Collapsed));
+        cellStyle.Triggers.Add(cellShown);
+        var cell = new Border
+        {
+            Style = cellStyle,
+            Background = System.Windows.Media.Brushes.Transparent, // the whole cell, not only the 16 px mark, shows the tip
+            Child = mark,
+        };
+
+        // A ToolTip of its own (not a string), so that a state read after the tip opened still shows in it: moving
+        // down the column with a tip open, WPF opens the next one at once, before that row's state is read.
+        var tip = new ToolTip { Content = column.Title };
+        cell.ToolTip = tip;
+        ToolTipService.SetInitialShowDelay(cell, 500);
+        ToolTipService.SetPlacement(cell, System.Windows.Controls.Primitives.PlacementMode.Mouse);
+        CardViewModel? shownFor = null;
+        void Fill(object? sender, System.ComponentModel.PropertyChangedEventArgs? e)
+        {
+            if (shownFor is { } vm && ReferenceEquals(vm, _vm))
+            {
+                tip.Content = vm.Props.TryGetValue(column.Id, out string state)
+                    ? state.Length > 0 ? state : vm.ToolTipText // no state (not in a sync folder): the row's own tip
+                    : "状態を読み込み中…";
+            }
+        }
+
+        tip.Closed += (_, _) =>
+        {
+            if (shownFor is { } vm)
+            {
+                vm.Props.PropertyChanged -= Fill;
+                shownFor = null;
+            }
+        };
+        cell.MouseEnter += (_, _) => _vm?.Props.Refresh(column.Id); // read again: the state changes without a write
+        cell.ToolTipOpening += (_, e) =>
+        {
+            if (_vm is not { } vm)
+            {
+                e.Handled = true;
+                return;
+            }
+
+            if (!ReferenceEquals(shownFor, vm))
+            {
+                if (shownFor is { } before)
+                {
+                    before.Props.PropertyChanged -= Fill;
+                }
+
+                shownFor = vm;
+                vm.Props.PropertyChanged += Fill;
+            }
+
+            Fill(null, null); // the row's handler, as it bubbles, sets only the row's own tip
+        };
         RowGrid.Children.Add(cell);
         return cell;
     }

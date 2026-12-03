@@ -107,6 +107,7 @@ public sealed class TypeNameCache
 
         // The name is never looked up on disk: only the attributes and the extension count.
         string name = isFolder ? "folder" : "x" + key;
+        ShellInterop.EnsureSystemImageList();
         nuint ok = PInvoke.SHGetFileInfo(name, attributes, ref info, SHGFI_FLAGS.SHGFI_TYPENAME | SHGFI_FLAGS.SHGFI_USEFILEATTRIBUTES);
         if (ok == 0)
         {

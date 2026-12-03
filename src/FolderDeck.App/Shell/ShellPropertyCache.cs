@@ -15,7 +15,8 @@ namespace FolderDeck.Shell;
 /// Explorer shows them (<c>PSFormatForDisplay</c>), on workers of their own (property handlers open
 /// the file and may hang: they must not hold up the type names, thumbnails or other shell calls).
 /// Only for rows that are realized and only for the shown columns (see <c>CardViewModel.Props</c>).
-/// A file that is only in the cloud is read with the fast properties only (no download). The store
+/// A file that is only in the cloud is read with the fast properties only (no download); the 状態
+/// column's sync state with a store that makes no file's handler (<c>GPS_DELAYCREATION</c>). The store
 /// is released at once: a handler keeps the file open, and a rename or a delete would find it in use.
 /// Cached by path and write time; failures are cached as empty (a queue timeout is not).
 /// </summary>
@@ -93,7 +94,7 @@ public sealed class ShellPropertyCache
         foreach (var column in DetailsPropertyColumns.All)
         {
             titles[column.Id] = column.Title;
-            if (KeyFor(column) is not { } key)
+            if (KeyFor(column.CanonicalName) is not { } key)
             {
                 continue;
             }
@@ -131,21 +132,21 @@ public sealed class ShellPropertyCache
         return titles;
     }
 
-    private PROPERTYKEY? KeyFor(DetailsPropertyColumn column)
+    private PROPERTYKEY? KeyFor(string canonicalName)
     {
         lock (_keysGate)
         {
-            if (!_keys.TryGetValue(column.Id, out var key))
+            if (!_keys.TryGetValue(canonicalName, out var key))
             {
-                key = PInvoke.PSGetPropertyKeyFromName(column.CanonicalName, out PROPERTYKEY found).Succeeded ? found : null;
-                _keys[column.Id] = key;
+                key = PInvoke.PSGetPropertyKeyFromName(canonicalName, out PROPERTYKEY found).Succeeded ? found : null;
+                _keys[canonicalName] = key;
             }
 
             return key;
         }
     }
 
-    private unsafe Dictionary<string, string> Read(string path, IReadOnlyList<string> ids)
+    private Dictionary<string, string> Read(string path, IReadOnlyList<string> ids)
     {
         var values = new Dictionary<string, string>(StringComparer.Ordinal);
         foreach (string id in ids)
@@ -153,9 +154,27 @@ public sealed class ShellPropertyCache
             values[id] = string.Empty;
         }
 
-        var flags = FileContent.IsCloudOnly(path)
-            ? GETPROPERTYSTOREFLAGS.GPS_FASTPROPERTIESONLY
-            : GETPROPERTYSTOREFLAGS.GPS_BESTEFFORT;
+        // The sync state comes from the sync app, not from the file: a store that makes no file's handler
+        // (GPS_DELAYCREATION) has it, also for a file only in the cloud, whose fast properties lack it.
+        var syncIds = ids.Where(id => DetailsPropertyColumns.ById(id)?.IsSyncMark == true).ToList();
+        var fileIds = ids.Except(syncIds).ToList();
+        if (syncIds.Count > 0)
+        {
+            ReadInto(values, path, syncIds, GETPROPERTYSTOREFLAGS.GPS_DELAYCREATION);
+        }
+
+        if (fileIds.Count > 0)
+        {
+            ReadInto(values, path, fileIds, FileContent.IsCloudOnly(path)
+                ? GETPROPERTYSTOREFLAGS.GPS_FASTPROPERTIESONLY
+                : GETPROPERTYSTOREFLAGS.GPS_BESTEFFORT);
+        }
+
+        return values;
+    }
+
+    private unsafe void ReadInto(Dictionary<string, string> values, string path, IReadOnlyList<string> ids, GETPROPERTYSTOREFLAGS flags)
+    {
         Guid storeIid = typeof(IPropertyStore).GUID;
         object raw;
         fixed (char* shellPath = ShellActions.ShellPath(path))
@@ -168,7 +187,7 @@ public sealed class ShellPropertyCache
         {
             foreach (string id in ids)
             {
-                if (DetailsPropertyColumns.ById(id) is not { } column || KeyFor(column) is not { } key)
+                if (DetailsPropertyColumns.ById(id) is not { } column || KeyFor(column.ValueCanonicalName) is not { } key)
                 {
                     continue;
                 }
@@ -202,7 +221,5 @@ public sealed class ShellPropertyCache
         {
             Marshal.ReleaseComObject(store); // at once: the handler may keep the file open
         }
-
-        return values;
     }
 }
