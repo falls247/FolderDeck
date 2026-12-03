@@ -246,7 +246,7 @@ public sealed class SyncOverlayCache : IDisposable
     /// Once per session: a file with a cloud attribute (online only, always kept on this device, or not
     /// kept) for which neither an overlay handler nor the cloud files state gave a mark: Windows loads only
     /// the first 15 registered overlay handlers (by name), so other products' handlers may push a sync
-    /// app's out, and the provider's state may be one the app draws no mark for (excluded). The line names
+    /// app's out, and the provider's state may be one the app draws no mark for (none, or a value it does not know). The line names
     /// the state and the registered handlers. Only the first 200 items without a mark are looked at.
     /// </summary>
     private void NoteCloudFileWithoutMark(string path, int attributes, uint? providerState)

@@ -7,7 +7,7 @@ namespace FolderDeck.Core.Listing;
 /// </summary>
 public enum CloudSyncState
 {
-    /// <summary>No mark: not a cloud item, excluded from the sync, or a state the app does not know.</summary>
+    /// <summary>No mark: not a cloud item, or a state the app does not know.</summary>
     None = 0,
 
     /// <summary>オンライン時に使用可能 (a placeholder: opening it downloads it).</summary>
@@ -27,6 +27,9 @@ public enum CloudSyncState
 
     /// <summary>エラー.</summary>
     Error,
+
+    /// <summary>同期から除外 (Explorer's grey circle with a bar: a .lnk OneDrive does not sync, desktop.ini…).</summary>
+    Excluded,
 }
 
 /// <summary>Numbers and bits only: which <see cref="CloudSyncState"/> an item is in.</summary>
@@ -70,7 +73,7 @@ public static class CloudSyncRules
     /// <summary>
     /// <c>System.StorageProviderState</c> (VT_UI4) → state. The values are those of the property's own
     /// description in Windows (propsys: 0 none, 1 online only, 2 available, 3 always available, 4 / 5 / 10
-    /// pending, 6 syncing, 7 error, 8 warning, 9 excluded); excluded and anything else give no mark.
+    /// pending, 6 syncing, 7 error, 8 warning, 9 excluded); anything else gives no mark.
     /// </summary>
     public static CloudSyncState FromProviderState(uint value) => value switch
     {
@@ -80,6 +83,7 @@ public static class CloudSyncRules
         4 or 5 or 6 or 10 => CloudSyncState.Syncing,
         7 => CloudSyncState.Error,
         8 => CloudSyncState.Warning,
+        9 => CloudSyncState.Excluded,
         _ => CloudSyncState.None,
     };
 

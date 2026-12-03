@@ -14,7 +14,7 @@ public class CloudSyncRulesTests
     [InlineData(7u, CloudSyncState.Error)]
     [InlineData(8u, CloudSyncState.Warning)]
     [InlineData(0u, CloudSyncState.None)]
-    [InlineData(9u, CloudSyncState.None)]  // excluded from the sync
+    [InlineData(9u, CloudSyncState.Excluded)] // excluded from the sync (Explorer's grey circle with a bar)
     [InlineData(99u, CloudSyncState.None)] // a value Windows may add later: no mark rather than a wrong one
     public void ProviderStateMapsToTheMarkExplorerShows(uint value, CloudSyncState expected) =>
         Assert.Equal(expected, CloudSyncRules.FromProviderState(value));

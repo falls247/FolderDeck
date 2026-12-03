@@ -21,6 +21,7 @@ public static class CloudStateIcons
     private static readonly Brush Green = Frozen(new SolidColorBrush(Color.FromRgb(0x10, 0x7C, 0x10)));
     private static readonly Brush Red = Frozen(new SolidColorBrush(Color.FromRgb(0xC4, 0x2B, 0x1C)));
     private static readonly Brush Amber = Frozen(new SolidColorBrush(Color.FromRgb(0xFF, 0xB9, 0x00)));
+    private static readonly Brush Grey = Frozen(new SolidColorBrush(Color.FromRgb(0x8A, 0x8A, 0x8A)));
     private static readonly Brush Ink = Frozen(new SolidColorBrush(Color.FromRgb(0x20, 0x20, 0x20)));
 
     /// <summary>
@@ -94,6 +95,11 @@ public static class CloudStateIcons
                 group.Children.Add(Shape("M8,1.5 L15,14 H1 Z", Amber, Pen(Brushes.White, 1)));
                 group.Children.Add(Shape("M8,5.6 V9.6", null, Pen(Ink, 1.6)));
                 group.Children.Add(new GeometryDrawing(Ink, null, new EllipseGeometry(new Point(8, 11.8), 0.95, 0.95)));
+                break;
+            case CloudSyncState.Excluded:
+                // a grey ring with a bar, white inside (Explorer's "excluded from the sync")
+                group.Children.Add(new GeometryDrawing(Brushes.White, Pen(Grey, 1.4), new EllipseGeometry(new Point(8, 8), 6.3, 6.3)));
+                group.Children.Add(Shape("M5,8 H11", null, Pen(Grey, 1.6)));
                 break;
             default:
                 return null;
