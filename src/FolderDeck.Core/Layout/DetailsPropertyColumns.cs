@@ -7,8 +7,14 @@ namespace FolderDeck.Core.Layout;
 /// until Windows' own (localized) name is read. <paramref name="IsSyncMark"/>: the cell shows the item's cloud
 /// sync mark (the shell icon overlay, App's SyncOverlayCache), not the property's text: the property is only
 /// read for the header's name (Google Drive's streamed drive leaves it empty, its overlay is the only sign).
+/// <paramref name="ValueName"/>: the property whose text is read for the rows when it is not
+/// <paramref name="CanonicalName"/> (the sync mark's tool tip: このデバイスで使用可能, オンライン時に使用可能…).
 /// </summary>
-public sealed record DetailsPropertyColumn(string Id, string CanonicalName, string Title, double DefaultWidth, bool AlignRight = false, bool IsSyncMark = false);
+public sealed record DetailsPropertyColumn(string Id, string CanonicalName, string Title, double DefaultWidth, bool AlignRight = false, bool IsSyncMark = false, string? ValueName = null)
+{
+    /// <summary>The property read for the rows' values (<see cref="ValueName"/>, else <see cref="CanonicalName"/>).</summary>
+    public string ValueCanonicalName => ValueName ?? CanonicalName;
+}
 
 /// <summary>
 /// The extra columns of the details view, as in Explorer's column chooser (the header's right-click
@@ -30,7 +36,7 @@ public static class DetailsPropertyColumns
         new("tags", "System.Keywords", "タグ", 130),
         new("duration", "System.Media.Duration", "長さ", 80, AlignRight: true),
         new("rating", "System.Rating", "評価", 90),
-        new("sync_status", "System.StorageProviderUIStatus", "状態", 50, IsSyncMark: true),
+        new("sync_status", "System.StorageProviderUIStatus", "状態", 50, IsSyncMark: true, ValueName: "System.StorageProviderState"),
     ];
 
     public static DetailsPropertyColumn? ById(string? id)

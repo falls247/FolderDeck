@@ -47,6 +47,28 @@ public sealed class DetailsPropertyValues(CardViewModel card, ShellPropertyCache
         }
     }
 
+    /// <summary>The value of column <paramref name="id"/> when it was read (false while it is not), without asking for it.</summary>
+    public bool TryGetValue(string id, out string text) => cache.TryGet(_key, id, out text);
+
+    /// <summary>
+    /// Reads column <paramref name="id"/> again in the background, keeping what it holds until then: for a value
+    /// that changes without a write (the sync state, read when the pointer comes to the 状態 cell, so its tool tip
+    /// is not the state of half an hour ago). "Item[]" changes when it is read.
+    /// </summary>
+    public void Refresh(string id)
+    {
+        if (card.IsDisabled || !(card.IsFile || card.IsFolder) || _inFlight.Contains(id))
+        {
+            return;
+        }
+
+        if ((_pending ??= new(StringComparer.Ordinal)).Add(id) && !_flushQueued)
+        {
+            _flushQueued = true;
+            Dispatcher.CurrentDispatcher.BeginInvoke(DispatcherPriority.Background, Flush);
+        }
+    }
+
     /// <summary>The row went to another item (or away): what has not started is not read for it.</summary>
     public void CancelPending()
     {
