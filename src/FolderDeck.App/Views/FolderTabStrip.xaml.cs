@@ -335,13 +335,16 @@ public partial class FolderTabStrip : UserControl
 
     /// <summary>
     /// Scrolls the strip so the shown tab is in view (after layout: a new tab has no element yet). A tab of a
-    /// collapsed group is not on the strip: its group's item is brought into view instead.
+    /// collapsed group is not on the strip: its group's item is brought into view instead. Not while a press on
+    /// a tab is held: scrolling under the pointer would read as a drag (<see cref="OnMouseMove"/>); its release asks
+    /// again (<see cref="EndPress"/>).
     /// </summary>
     private void RevealSelected()
     {
         Dispatcher.BeginInvoke(DispatcherPriority.Loaded, () =>
         {
             if (_vm?.SelectedTab is { IsPlaceholder: false } selected && !_moving
+                && !(_pressed is not null && Mouse.LeftButton == MouseButtonState.Pressed)
                 && (selected.IsCollapsedHidden ? _vm.Tabs.FirstOrDefault(t => t.IsCollapsedHead && t.CollapsedMembers.Contains(selected)) ?? selected : selected) is var tab
                 && Tabs.ItemContainerGenerator.ContainerFromItem(tab) is FrameworkElement container)
             {
@@ -938,6 +941,13 @@ public partial class FolderTabStrip : UserControl
                 {
                     _vm.SelectTabCommand.Execute(tab);
                 }
+            }
+
+            // A click on a tab cut off at an edge of the strip (its × too) brings it fully into view: also the
+            // tab shown already, and the one shown at the press (RevealSelected waits while the button is held).
+            if (!(group && onBar))
+            {
+                RevealSelected();
             }
 
             return;
