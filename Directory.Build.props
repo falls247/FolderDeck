@@ -9,7 +9,7 @@
     <Company>FolderDeck</Company>
     <Product>FolderDeck</Product>
     <!-- Raise on every release (docs/development.md 4.1): このアプリについて, app.log and the exe ProductVersion show it. -->
-    <Version>0.8.8</Version>
+    <Version>0.8.9</Version>
     <SatelliteResourceLanguages>ja</SatelliteResourceLanguages>
   </PropertyGroup>
 </Project>
