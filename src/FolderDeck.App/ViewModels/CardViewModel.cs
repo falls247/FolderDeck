@@ -313,11 +313,17 @@ public sealed partial class CardViewModel : ObservableObject
     /// </summary>
     public static bool ShowsSyncOverlay { get; set; } = true;
 
-    /// <summary>The overlay for a 16 px icon (details rows), null for none.</summary>
-    public ImageSource? SyncOverlaySmall => _services.Overlays.ImageOf(_syncMark, 16);
+    /// <summary>The overlay for a 16 px icon (details rows), null for none (and for a shortcut: see <see cref="OverlaysIcon"/>).</summary>
+    public ImageSource? SyncOverlaySmall => OverlaysIcon ? _services.Overlays.ImageOf(_syncMark, 16) : null;
 
-    /// <summary>The overlay for a 32 px corner of a card, null for none.</summary>
-    public ImageSource? SyncOverlayLarge => _services.Overlays.ImageOf(_syncMark, 32);
+    /// <summary>The overlay for a 32 px corner of a card, null for none (and for a shortcut).</summary>
+    public ImageSource? SyncOverlayLarge => OverlaysIcon ? _services.Overlays.ImageOf(_syncMark, 32) : null;
+
+    /// <summary>
+    /// False for a shortcut file: the mark would cover the shell's arrow in the same corner of its icon. Its
+    /// cloud files state still shows in the details view's 状態 column (<see cref="SyncMarkImage"/>).
+    /// </summary>
+    private bool OverlaysIcon => !(IsFile && SyncOverlayCache.IsShortcut(Path));
 
     /// <summary>The mark alone (the overlay without its empty margin), for the details view's 状態 column; null for none.</summary>
     public ImageSource? SyncMarkImage => _services.Overlays.MarkOf(_syncMark);

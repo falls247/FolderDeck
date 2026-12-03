@@ -28,9 +28,14 @@ public sealed class SyncOverlayCache : IDisposable
 
     /// <summary>
     /// Shortcuts: their only overlay is the shell's arrow, which their icon and thumbnail carry already
-    /// (and <c>SHGetIconOverlayIndex</c>, which would tell the arrow from a sync mark, answers -1 here).
+    /// (and <c>SHGetIconOverlayIndex</c>, which would tell the arrow from a sync mark, answers -1 here), so
+    /// their overlay is not asked. Their cloud files state is: a .lnk or .url in a OneDrive folder has one of
+    /// its own (not its target's), and Explorer shows it.
     /// </summary>
     private static readonly HashSet<string> Shortcuts = new(StringComparer.OrdinalIgnoreCase) { ".lnk", ".url", ".pif", ".appref-ms", ".website" };
+
+    /// <summary>A shortcut file (.lnk, .url…): its icon carries the shell's arrow where a mark would go.</summary>
+    public static bool IsShortcut(string path) => Shortcuts.Contains(PathTools.ExtensionOf(path));
 
     private readonly StaWorkerPool _pool = new(2, "Overlays", ThreadPriority.BelowNormal);
     private readonly TtlCache<string, SyncMark> _indexes = new(TimeSpan.FromSeconds(20), 8000, StringComparer.OrdinalIgnoreCase);
@@ -56,11 +61,6 @@ public sealed class SyncOverlayCache : IDisposable
         if (_indexes.TryGet(path, out var mark))
         {
             return Task.FromResult(mark);
-        }
-
-        if (Shortcuts.Contains(PathTools.ExtensionOf(path)))
-        {
-            return Task.FromResult(SyncMark.None);
         }
 
         return _pending.GetOrAdd(path, p => LoadAsync(p, cancellationToken));
@@ -187,7 +187,7 @@ public sealed class SyncOverlayCache : IDisposable
     private (SyncMark Mark, int Attributes, uint? ProviderState) Read(string path)
     {
         string shellPath = ShellActions.ShellPath(path);
-        int overlay = ShellInterop.GetOverlayIndex(shellPath);
+        int overlay = IsShortcut(path) ? 0 : ShellInterop.GetOverlayIndex(shellPath);
         if (overlay > 0)
         {
             return (new SyncMark(overlay, CloudSyncState.None), -1, null);
