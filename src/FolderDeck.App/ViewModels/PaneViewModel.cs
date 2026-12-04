@@ -353,12 +353,33 @@ public sealed partial class PaneViewModel : ObservableObject
     /// The view a tab starts with (saved, or inherited from the tab used last). Only for a tab without cards
     /// (new, restored, or a fixed tab reset by <see cref="ResetToTop"/> when closed), so nothing needs re-ordering.
     /// </summary>
-    public void SetViewState(CardShape shape, CardSortMode sort, int cardSize)
+    public void SetViewState(CardShape shape, CardSortMode sort, int cardSize, DetailsWidths details)
     {
         CardShape = shape;
         SortMode = sort;
         CardSize = AppSettings.ClampCardSize(cardSize);
+        DetailsColumns = details.Columns;
+        DetailsWidenedColumn = details.Widened;
     }
+
+    /// <summary>
+    /// This tab's widths of the details list's columns (<c>details_columns</c> of its open_tabs entry: always the
+    /// known keys). Replaced, never changed in place (<see cref="MainViewModel.SetDetailsColumnWidth"/>): the
+    /// other tabs and panes keep theirs.
+    /// </summary>
+    /// <remarks>Observable: each pane's details list (<c>PaneView</c>) is laid out by it.</remarks>
+    [ObservableProperty]
+    private IReadOnlyDictionary<string, double> _detailsColumns = Core.Layout.DetailsColumns.Defaults;
+
+    /// <summary>
+    /// This tab's column widened last (a <c>DetailsColumns</c> key, or null): it keeps its width in a narrow
+    /// list, the columns right of it give way.
+    /// </summary>
+    [ObservableProperty]
+    private string? _detailsWidenedColumn;
+
+    /// <summary>The details list's widths of a tab and the column it widened last: copied as one, from tab to tab.</summary>
+    public DetailsWidths Details => new(DetailsColumns, DetailsWidenedColumn);
 
     /// <summary>
     /// 「1つ上へ」: inside a folder of a fixed tab (its root goes back to the list), anywhere in a folder
@@ -1665,3 +1686,9 @@ public sealed partial class PaneViewModel : ObservableObject
         UpdateBreadcrumbs();
     }
 }
+
+/// <summary>
+/// A tab's widths of the details list's columns (<see cref="FolderDeck.Core.Layout.DetailsColumns"/> keys, normalized) and the
+/// column it widened last (or null): what <see cref="PaneViewModel.SetViewState"/> takes and a new tab inherits.
+/// </summary>
+public sealed record DetailsWidths(IReadOnlyDictionary<string, double> Columns, string? Widened);

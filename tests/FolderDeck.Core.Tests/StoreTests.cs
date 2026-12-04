@@ -842,6 +842,56 @@ public class SettingsStoreTests
     }
 
     [Fact]
+    public void OpenTabs_WithoutDetailsColumns_TakeTheSharedWidths()
+    {
+        using var tmp = new TempDir();
+        string file = tmp.Combine("settings.json");
+        File.WriteAllText(file, """
+            {"version":2,"details_columns":{"name":500,"type":90},"details_widened_column":"name",
+             "open_tabs":[{"kind":"recent","root":"","path":""},{"kind":"folder","root":"E:\\仕事","path":""}],
+             "selected_tab":1}
+            """);
+        var store = new SettingsStore(file, FakeClock.Fixed());
+        store.Load();
+        var tabs = store.Current.OpenTabs!;
+        Assert.All(tabs, t => Assert.Equal(store.Current.DetailsColumns, t.DetailsColumns)); // the tab used last's, defaults filled
+        Assert.Equal([500.0, 500.0], tabs.Select(t => t.DetailsColumns![DetailsColumns.Name]));
+        Assert.Equal([90.0, 90.0], tabs.Select(t => t.DetailsColumns![DetailsColumns.Type]));
+        Assert.Equal(["name", "name"], tabs.Select(t => t.DetailsWidenedColumn));
+    }
+
+    [Fact]
+    public void OpenTabs_DetailsColumns_AreKeptPerTab_AndNormalized()
+    {
+        using var tmp = new TempDir();
+        string file = tmp.Combine("settings.json");
+        var store = new SettingsStore(file, FakeClock.Fixed());
+        store.Load();
+        store.Update(s =>
+        {
+            s.DetailsWidenedColumn = "size";
+            s.OpenTabs =
+            [
+                new OpenTabSetting { Kind = AppSettings.TabRecent, DetailsColumns = new() { [DetailsColumns.Name] = 9999, [DetailsColumns.Size] = 10 }, DetailsWidenedColumn = "bogus" },
+                new OpenTabSetting { Kind = AppSettings.TabFolder, Root = @"E:\写真", DetailsColumns = new() { [DetailsColumns.Type] = 300 }, DetailsWidenedColumn = " TYPE " },
+            ];
+        });
+        store.Flush();
+
+        var reloaded = new SettingsStore(file, FakeClock.Fixed());
+        reloaded.Load();
+        var tabs = reloaded.Current.Clone().OpenTabs!; // Clone keeps them too
+        Assert.Equal(2000, tabs[0].DetailsColumns![DetailsColumns.Name]); // clamped
+        Assert.Equal(48, tabs[0].DetailsColumns![DetailsColumns.Size]);
+        Assert.Equal(DetailsColumns.Defaults[DetailsColumns.Type], tabs[0].DetailsColumns![DetailsColumns.Type]); // a missing key: its default
+        Assert.Equal(300, tabs[1].DetailsColumns![DetailsColumns.Type]); // each tab its own
+        Assert.Equal([null, "type"], tabs.Select(t => t.DetailsWidenedColumn)); // not the shared "size"
+
+        tabs[0].DetailsColumns![DetailsColumns.Name] = 1; // a copy: the store's entry is not changed
+        Assert.Equal(2000, reloaded.Current.OpenTabs![0].DetailsColumns![DetailsColumns.Name]);
+    }
+
+    [Fact]
     public void OpenTabs_AreNormalized_SelectionFollowsItsEntry()
     {
         AppSettings Make(int selected) => new()
@@ -1047,7 +1097,7 @@ public class SettingsStoreTests
         Assert.Equal(["empty"], groups[1]!["layout"]!["first"]!.AsObject().Select(kv => kv.Key));
         // Every entry is a plain tab, as version 2 wrote it.
         Assert.All(json["open_tabs"]!.AsArray(), e => Assert.Equal(
-            ["kind", "root", "path", "card_shape", "sort_mode", "card_size"], // card_size: an older exe ignores it
+            ["kind", "root", "path", "card_shape", "sort_mode", "card_size", "details_columns"], // card_size, details_columns: an older exe ignores them
             e!.AsObject().Select(kv => kv.Key).Where(k => k != "file_id")));
 
         var reloaded = new SettingsStore(file, FakeClock.Fixed());
