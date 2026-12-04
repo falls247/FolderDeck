@@ -160,6 +160,10 @@ public sealed partial class SettingsViewModel : ObservableObject
     [ObservableProperty]
     private bool _markdownPreview;
 
+    /// <summary>表示: 動画プレビューを有効化する (<see cref="AppSettings.VideoPreview"/>).</summary>
+    [ObservableProperty]
+    private bool _videoPreview;
+
     /// <summary>表示: クラウドの同期状態を表示する (<see cref="AppSettings.ShowSyncOverlays"/>).</summary>
     [ObservableProperty]
     private bool _showSyncOverlays;
@@ -221,6 +225,7 @@ public sealed partial class SettingsViewModel : ObservableObject
         _showCardPreviews = settings.ShowCardPreviews;
         _showSyncOverlays = settings.ShowSyncOverlays;
         _markdownPreview = settings.MarkdownPreview;
+        _videoPreview = settings.VideoPreview;
     }
 
     // One switch per theme (RadioButtons). Only "checked" counts: the one that gets unchecked
@@ -548,6 +553,7 @@ public sealed partial class SettingsViewModel : ObservableObject
         settings.ShowCardPreviews = ShowCardPreviews;
         settings.ShowSyncOverlays = ShowSyncOverlays;
         settings.MarkdownPreview = MarkdownPreview;
+        settings.VideoPreview = VideoPreview;
     }
 
     [RelayCommand]

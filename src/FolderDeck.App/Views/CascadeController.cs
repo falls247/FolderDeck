@@ -2133,6 +2133,12 @@ public sealed class CascadeController
         WireHold(preview);
         TrackPointer(view);
         view.Clicked += _ => OnPreviewClicked(preview);
+        view.VideoOpened += (length, width, height) =>
+        {
+            preview.Model.PlaysVideo = true;
+            preview.Model.SetDetail(length is { } l ? $"{VideoTimes.Format(l, l)} · {width} × {height}" : $"{width} × {height}");
+        };
+        view.VideoClosed += () => preview.Model.PlaysVideo = false;
         view.FreeSizeChanged += v =>
         {
             double width = v.CardWidth;
@@ -2296,6 +2302,14 @@ public sealed class CascadeController
                 if (kind == PreviewKind.Image)
                 {
                     _ = ShowImageSizeAsync(preview);
+                    if (GifAnimation.IsGif(row.Name) && _services.Stores.Settings.Current.VideoPreview)
+                    {
+                        _ = StartGifAsync(preview); // the still picture shows meanwhile, and stays for a still GIF
+                    }
+                }
+                else if (PreviewKinds.IsVideo(row.Name) && _services.Stores.Settings.Current.VideoPreview)
+                {
+                    _ = StartVideoAsync(preview); // the frame shows meanwhile, and stays if Windows cannot play it
                 }
 
                 if (preview.AwaitsPicture)
@@ -2342,6 +2356,48 @@ public sealed class CascadeController
         finally
         {
             preview.HoldWhenLoaded = false; // no text came (a picture, a note, a failure): the F3 did nothing
+        }
+    }
+
+    /// <summary>
+    /// 動画プレビューを有効化する: plays the video of <paramref name="preview"/> over its frame (PreviewView.StartVideo).
+    /// Not an online-only file (playing it would download it all): its frame stays, as with the setting off.
+    /// </summary>
+    private async Task StartVideoAsync(Preview preview)
+    {
+        string path = preview.Row.Path;
+        try
+        {
+            if (await Task.Run(() => FileContent.IsCloudOnly(path), preview.Cts.Token) || !ReferenceEquals(_preview, preview))
+            {
+                return;
+            }
+
+            preview.View.StartVideo(path);
+        }
+        catch (OperationCanceledException)
+        {
+        }
+    }
+
+    /// <summary>
+    /// 動画プレビューを有効化する: an animated GIF plays in the picture of <paramref name="preview"/> (its frames are
+    /// decoded and composed off the UI thread: GifAnimation.Load). Not an online-only file (reading it would download it).
+    /// </summary>
+    private async Task StartGifAsync(Preview preview)
+    {
+        string path = preview.Row.Path;
+        var token = preview.Cts.Token;
+        try
+        {
+            var frames = await Task.Run(() => FileContent.IsCloudOnly(path) ? null : GifAnimation.Load(path, token), token);
+            if (frames is not null && ReferenceEquals(_preview, preview))
+            {
+                preview.View.StartGif(frames);
+            }
+        }
+        catch (OperationCanceledException)
+        {
         }
     }
 
@@ -3139,6 +3195,8 @@ public sealed class CascadeController
         public void Dispose()
         {
             Cts.Cancel();
+            View.StopVideo(); // the file and the decoder are let go now, not when the popup is collected
+            View.StopGif();
             Popup.IsOpen = false;
             Popup.Child = null;
         }

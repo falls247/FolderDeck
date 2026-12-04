@@ -103,7 +103,14 @@ public sealed partial class PreviewViewModel : ObservableObject
     public void SetDetail(string? detail) =>
         InfoText = string.IsNullOrEmpty(detail) ? _baseInfo : $"{_baseInfo} · {detail}";
 
-    public string ToolTipText => $"{Row.Path}\nクリックで開く";
+    public string ToolTipText => PlaysVideo
+        ? $"{Row.Path}\n映像のクリックで一時停止・再生、ダブルクリックで開く"
+        : $"{Row.Path}\nクリックで開く";
+
+    /// <summary>The preview plays the video (動画プレビューを有効化する, once it opened): a click pauses, a double click opens.</summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(ToolTipText))]
+    private bool _playsVideo;
 
     public bool ShowStatus => Content == PreviewContent.None;
 

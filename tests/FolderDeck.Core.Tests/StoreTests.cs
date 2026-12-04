@@ -747,6 +747,7 @@ public class SettingsStoreTests
         Assert.True(s.PaneReuseOpenTabs);
         Assert.False(s.PaneCloseClosesTab);
         Assert.False(s.DetailsCascadeOnNameColumn);
+        Assert.False(s.VideoPreview); // 動画プレビューを有効化する: off until turned on
     }
 
     private static string Describe(OpenTabSetting tab) => $"{tab.Kind}|{tab.Root}|{tab.Path}";
