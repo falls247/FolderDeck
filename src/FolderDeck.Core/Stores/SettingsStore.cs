@@ -621,6 +621,13 @@ public sealed class AppSettings
     /// </summary>
     public bool MarkdownPreview { get; set; }
 
+    /// <summary>
+    /// 動画プレビューを有効化する: the preview of a video plays it (muted, looping; a bar and 10-second steps move it, a click
+    /// on the picture pauses it and a double-click opens the file) (on), or shows the shell's frame of it and a click opens
+    /// it (off, the default). Also whether an animated GIF's preview moves (on) or shows its first frame (off).
+    /// </summary>
+    public bool VideoPreview { get; set; }
+
     public static int ClampCardSize(int value) => Snap(value, CardSizeMin, CardSizeMax, CardSizeStep);
 
     public static int ClampTextScale(int value) => Snap(value, TextScaleMin, TextScaleMax, TextScaleStep);

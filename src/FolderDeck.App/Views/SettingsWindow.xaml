@@ -152,6 +152,9 @@
                     <CheckBox Content="MD プレビューを有効化する" IsChecked="{Binding MarkdownPreview}" />
                     <TextBlock Text="オンにすると、Markdown のファイル（.md・.markdown）のプレビューに、見出し・リスト・表・コード・画像（同じパソコンにあるものだけ）を整えた文書を表示します。ホイールで上下に送り、Ctrl + ホイールで拡大・縮小し、拡大中はドラッグで動かせます。オフのときは、ほかのテキストと同じく色分けした行を表示します。次に出すプレビューから変わります。"
                                Style="{StaticResource Help}" Margin="20,0,0,0" />
+                    <CheckBox Content="動画プレビューを有効化する" IsChecked="{Binding VideoPreview}" Margin="0,8,0,0" />
+                    <TextBlock Text="オンにすると、動画（.mp4・.mov・.mkv・.wmv など）のプレビューを音を消して繰り返し再生し、アニメーション GIF も動かします。下のバーで再生位置を変え、ボタンで 10 秒戻す・進めます。映像をクリックすると一時停止・再生し、ダブルクリックでファイルを開きます。Windows で再生できない形式（.webm・.flv など）とオンラインのみのファイルは、オフのときと同じく 1 コマの絵だけを表示します。オフのときは 1 コマの絵を表示し、クリックで開きます。次に出すプレビューから変わります。"
+                               Style="{StaticResource Help}" Margin="20,0,0,0" />
 
                     <TextBlock Text="カード表示" Style="{StaticResource Section}" />
                     <CheckBox Content="カード内にプレビューを表示する" IsChecked="{Binding ShowCardPreviews}" />

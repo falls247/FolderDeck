@@ -63,6 +63,10 @@ public partial class PreviewView : UserControl
         MarkdownClip.MaxHeight = BodyMaxHeight;
         SearchStatusText.MaxWidth = SearchStatusMaxWidth;
         FitPictureFrame();
+        if (IsVideoShown)
+        {
+            FitVideo(); // フリー: the corner is dragged
+        }
     }
 
     /// <summary>
@@ -164,6 +168,11 @@ public partial class PreviewView : UserControl
                 return;
             }
 
+            if (OnVideoPress(e))
+            {
+                return; // a shown video: its picture pauses / opens on a double click, its bar is its own (PreviewView.Video.cs)
+            }
+
             // a double click must not open twice; a press on the lines' scroll bar only scrolls
             _pressed = e.ClickCount == 1 && !IsOnScrollBar(e.OriginalSource);
             _pressedAt = e.GetPosition(Card);
@@ -171,6 +180,12 @@ public partial class PreviewView : UserControl
         Card.PreviewKeyDown += OnHeldKeyDown;
         Card.MouseLeftButtonUp += (_, e) =>
         {
+            if (OnVideoRelease())
+            {
+                e.Handled = true; // the video's click: paused or played, not opened
+                return;
+            }
+
             if (_pressed)
             {
                 e.Handled = true;

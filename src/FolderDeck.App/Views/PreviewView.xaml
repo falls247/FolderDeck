@@ -22,7 +22,7 @@
                 TextElement.Foreground="{StaticResource Overlay.Text}"
                 ToolTip="{Binding ToolTipText}" ToolTipService.InitialShowDelay="900" ToolTipService.Placement="Mouse">
             <DockPanel>
-                <TextBlock DockPanel.Dock="Top" Text="{Binding Title}" FontSize="12.5" FontWeight="Bold"
+                <TextBlock x:Name="TitleText" DockPanel.Dock="Top" Text="{Binding Title}" Cursor="Hand" FontSize="12.5" FontWeight="Bold"
                            TextWrapping="Wrap" TextTrimming="CharacterEllipsis" MaxHeight="34" LineHeight="17"
                            LineStackingStrategy="BlockLineHeight" Margin="2,0,2,2" />
                 <TextBlock DockPanel.Dock="Top" Text="{Binding InfoText}" FontSize="11" Foreground="{StaticResource Overlay.Muted}"
@@ -72,6 +72,43 @@
                             <TextBlock x:Name="ZoomText" FontSize="11" Foreground="{DynamicResource Brush.Text}" />
                         </Border>
                     </Grid>
+
+                    <!--
+                      video (動画プレビューを有効化する): over the picture, which stays until the video has opened
+                      (PreviewView.StartVideo → OnVideoOpened collapses PictureFrame). A click on the picture pauses / plays,
+                      a double click opens the file (Card's press); the bar moves the position, the buttons step 10 s.
+                    -->
+                    <DockPanel x:Name="VideoPanel" Visibility="Collapsed" HorizontalAlignment="Center" VerticalAlignment="Top">
+                        <Grid x:Name="VideoBar" DockPanel.Dock="Bottom" Margin="0,6,0,0" Cursor="Arrow">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="Auto" />
+                                <ColumnDefinition Width="Auto" />
+                                <ColumnDefinition Width="Auto" />
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <Button x:Name="VideoBack" Grid.Column="0" Style="{StaticResource Btn.Icon}" Width="42" Height="24"
+                                    FontFamily="{StaticResource Font.UI}" FontSize="11" Foreground="{StaticResource Overlay.Text}" Focusable="False"
+                                    Content="−10秒" ToolTip="10 秒戻す" AutomationProperties.Name="10 秒戻す" />
+                            <Button x:Name="VideoPlay" Grid.Column="1" Style="{StaticResource Btn.Icon}" Width="28" Height="24" FontSize="12"
+                                    Foreground="{StaticResource Overlay.Text}" Focusable="False" />
+                            <Button x:Name="VideoForward" Grid.Column="2" Style="{StaticResource Btn.Icon}" Width="42" Height="24"
+                                    FontFamily="{StaticResource Font.UI}" FontSize="11" Foreground="{StaticResource Overlay.Text}" Focusable="False"
+                                    Content="+10秒" ToolTip="10 秒進める" AutomationProperties.Name="10 秒進める" />
+                            <Slider x:Name="VideoSeek" Grid.Column="3" Minimum="0" Maximum="1" IsMoveToPointEnabled="True" Focusable="False"
+                                    VerticalAlignment="Center" Margin="6,0" MinWidth="40" AutomationProperties.Name="再生位置" />
+                            <TextBlock x:Name="VideoTime" Grid.Column="4" FontSize="11" Foreground="{StaticResource Overlay.Muted}" VerticalAlignment="Center"
+                                       Typography.NumeralAlignment="Tabular" Margin="0,0,2,0" />
+                            <Button x:Name="VideoMute" Grid.Column="5" Style="{StaticResource Btn.Icon}" Width="28" Height="24" FontSize="12"
+                                    Foreground="{StaticResource Overlay.Text}" Focusable="False" />
+                        </Grid>
+                        <!-- transparent, so a press anywhere on the video area is the video's -->
+                        <Border x:Name="VideoHost" Background="Transparent">
+                            <MediaElement x:Name="Video" LoadedBehavior="Manual" UnloadedBehavior="Close" IsMuted="True" Stretch="Uniform"
+                                          ScrubbingEnabled="True" />
+                        </Border>
+                    </DockPanel>
 
                     <!--
                       text file: monospace, one line each. Clipped to the card like Document below until
