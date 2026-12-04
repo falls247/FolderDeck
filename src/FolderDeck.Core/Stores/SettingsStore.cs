@@ -66,6 +66,18 @@ public sealed class OpenTabSetting
     public int? CardSize { get; set; }
 
     /// <summary>
+    /// The tab's widths of the details list's columns (<see cref="Layout.DetailsColumns"/> keys). Null in files written
+    /// before they were kept per tab: <see cref="AppSettings.Normalize"/> fills it (and <see cref="DetailsWidenedColumn"/>)
+    /// from <see cref="AppSettings.DetailsColumns"/>. Always present once normalized: it tells a new entry from an old one.
+    /// </summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public Dictionary<string, double>? DetailsColumns { get; set; }
+
+    /// <summary>The tab's column widened last (<see cref="AppSettings.DetailsWidenedColumn"/>, per tab), or null.</summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public string? DetailsWidenedColumn { get; set; }
+
+    /// <summary>
     /// 短縮表示 (the tab's menu): the strip shows the first <see cref="AppSettings.ShortTabChars"/> characters of
     /// its name. Written only when true; missing in older files (not shortened). Not kept in registered_panes.json.
     /// </summary>
@@ -82,6 +94,8 @@ public sealed class OpenTabSetting
         CardShape = CardShape,
         SortMode = SortMode,
         CardSize = CardSize,
+        DetailsColumns = DetailsColumns is null ? null : new Dictionary<string, double>(DetailsColumns),
+        DetailsWidenedColumn = DetailsWidenedColumn,
         Shortened = Shortened,
     };
 }
@@ -345,14 +359,17 @@ public sealed class AppSettings
 
     /// <summary>
     /// Widths (DIP) of the columns of the details list: <c>name</c>, <c>modified</c>, <c>type</c>,
-    /// <c>size</c> (see <see cref="Layout.DetailsColumns"/>; a missing key loads as its default).
+    /// <c>size</c> (see <see cref="Layout.DetailsColumns"/>; a missing key loads as its default), of the tab used last.
+    /// Each tab keeps its own (<see cref="OpenTabSetting.DetailsColumns"/>); a tab that is opened (not restored)
+    /// starts with these, and open_tabs entries without them take them.
     /// </summary>
     public Dictionary<string, double>? DetailsColumns { get; set; }
 
     /// <summary>
     /// The column of the details list the user widened last (a <see cref="Layout.DetailsColumns"/> key), or null:
     /// when the list is too narrow for the stored widths, it keeps its width and the columns right of it give way
-    /// first (<see cref="Layout.DetailsColumns.Arrange"/>). An unknown key loads as null.
+    /// first (<see cref="Layout.DetailsColumns.Arrange"/>). An unknown key loads as null. Of the tab used last, as
+    /// <see cref="DetailsColumns"/> (each tab keeps its own: <see cref="OpenTabSetting.DetailsWidenedColumn"/>).
     /// </summary>
     public string? DetailsWidenedColumn { get; set; }
 
@@ -941,6 +958,9 @@ public sealed class AppSettings
             tab.CardShape = CardShapes.ToSetting(CardShapes.FromSetting(string.IsNullOrWhiteSpace(tab.CardShape) ? CardShape : tab.CardShape));
             tab.SortMode = CardSortModes.ToSetting(tab.SortMode is null ? SortModeOf(tab.Kind!) : CardSortModes.FromSetting(tab.SortMode));
             tab.CardSize = ClampCardSize(tab.CardSize ?? CardSize);
+            (tab.DetailsColumns, tab.DetailsWidenedColumn) = tab.DetailsColumns is null
+                ? (new Dictionary<string, double>(DetailsColumns!), DetailsWidenedColumn) // an older entry: the shared widths
+                : (Layout.DetailsColumns.Normalize(tab.DetailsColumns), Layout.DetailsColumns.NormalizeKey(tab.DetailsWidenedColumn));
             tab.Shortened = tab.Shortened == true ? true : null; // false is not written
         }
 

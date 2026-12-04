@@ -232,11 +232,38 @@ public partial class DetailsRowView : UserControl
     }
 
     // The press is not marked handled here (only the gesture's is): see ItemPointerTracker.
+    // A press on the empty column is the blank area's (a marquee, MainWindow.OnContentLeftDown): no click, no drag.
     protected override void OnMouseLeftButtonDown(MouseButtonEventArgs e)
     {
         base.OnMouseLeftButtonDown(e);
-        _pointer.LeftDown(e);
+        if (!IsInBlankColumn(e))
+        {
+            _pointer.LeftDown(e);
+        }
     }
+
+    /// <summary>The right edge of the last shown column (row coordinates): where the empty column begins.</summary>
+    internal double ContentRight
+    {
+        get
+        {
+            // every column but the empty * one and the end one after it (DetailsRowView.xaml)
+            var columns = RowGrid.ColumnDefinitions;
+            double right = 0;
+            for (int i = 0; i < columns.Count - 2; i++)
+            {
+                right += columns[i].ActualWidth;
+            }
+
+            return RowGrid.TranslatePoint(new Point(right, 0), this).X;
+        }
+    }
+
+    /// <summary>
+    /// The pointer is right of the last shown column, on the empty column (or the end gap after it), where
+    /// the row shows nothing: as in Explorer, a press there selects no row but starts a marquee.
+    /// </summary>
+    internal bool IsInBlankColumn(MouseEventArgs e) => e.GetPosition(this).X >= ContentRight;
 
     protected override void OnMouseMove(MouseEventArgs e)
     {

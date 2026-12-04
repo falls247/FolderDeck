@@ -235,6 +235,7 @@ public partial class DetailsListView : UserControl, IItemsView
         foreach (var grip in HeaderGrid.Children.OfType<Thumb>())
         {
             Panel.SetZIndex(grip, 1);
+            grip.PreviewMouseLeftButtonDown += OnGripPress; // a double-click fits the column (FitColumn)
         }
     }
 
@@ -409,7 +410,7 @@ public partial class DetailsListView : UserControl, IItemsView
     public void CancelMarquee() => _marquee.Cancel();
 
     /// <summary>
-    /// The rows now, from a realized row: one column whose cell is the whole row, the pitch is the
+    /// The rows now, from a realized row: one column whose cell is the row's shown columns, the pitch is the
     /// row's laid-out height (not <see cref="RowHeight"/>: see <see cref="HitTestInsertion"/>).
     /// </summary>
     private MarqueeLayout? MeasureMarquee()
@@ -428,9 +429,14 @@ public partial class DetailsListView : UserControl, IItemsView
             {
                 double pitch = row.ActualHeight;
                 Point o = row.TranslatePoint(default, RowsHost);
+                // As in Explorer, a row is touched only on its shown columns, not on the empty column right
+                // of them: a box started there selects rows once it reaches the columns.
+                double width = VisualSearch.FindDescendant<DetailsRowView>(row) is { } view
+                    ? Math.Clamp(view.TranslatePoint(new Point(view.ContentRight, 0), row).X, 1, row.ActualWidth)
+                    : row.ActualWidth;
                 return new MarqueeLayout(
                     new Point(o.X, o.Y - (at * pitch)),
-                    new CellGrid(1, items.Count, row.ActualWidth, pitch, row.ActualWidth, pitch));
+                    new CellGrid(1, items.Count, width, pitch, row.ActualWidth, pitch));
             }
         }
 
@@ -536,6 +542,21 @@ public partial class DetailsListView : UserControl, IItemsView
             return;
         }
 
+        if (ResizeBounds(key) is not { } bounds)
+        {
+            return;
+        }
+
+        var stored = DetailsColumns.Normalize(Columns ?? DetailsColumns.Defaults);
+        _resize = new ColumnResize(key, bounds.Start, Mouse.GetPosition(this).X, bounds.MaxWidth, stored[key], stored);
+    }
+
+    /// <summary>
+    /// The column's width as shown and the widest it may get: up to the right edge of the list (the columns
+    /// left of it stay as shown, the ones right of it give way: Arrange's priority). Null for a hidden column.
+    /// </summary>
+    private (double Start, double MaxWidth)? ResizeBounds(string key)
+    {
         // The width as shown, and what is left of the column (名前 and the positions before it).
         double start, left;
         if (key == DetailsColumns.Name)
@@ -547,20 +568,115 @@ public partial class DetailsListView : UserControl, IItemsView
             int at = DetailsColumns.NormalizeOrder(ColumnOrder).IndexOf(key);
             if (at < 0)
             {
-                return;
+                return null;
             }
 
             start = Metrics.Positions[at].Width.Value;
             left = Metrics.NameWidth.Value + Metrics.Positions.Take(at).Sum(p => p.Width.Value);
         }
 
-        // Up to the right edge of the list: the columns left of the dragged one stay as shown,
-        // the ones right of it give way (Arrange's priority).
         double room = ActualWidth - HorizontalChrome - Metrics.EndWidth.Value - left;
-        double maxWidth = Math.Min(DetailsColumns.MaxOf(key), Math.Max(start, Math.Floor(room)));
-        var stored = DetailsColumns.Normalize(Columns ?? DetailsColumns.Defaults);
-        _resize = new ColumnResize(key, start, Mouse.GetPosition(this).X, maxWidth, stored[key], stored);
+        return (start, Math.Min(DetailsColumns.MaxOf(key), Math.Max(start, Math.Floor(room))));
     }
+
+    // ---- fitting a column to its content (double-click a grip) ----------------------------------
+
+    /// <summary>The second press of a double-click on a grip fits its column; handled, so that no drag starts from it.</summary>
+    private void OnGripPress(object sender, MouseButtonEventArgs e)
+    {
+        if (e.ClickCount != 2 || sender is not Thumb { Tag: string key } || _resize is not null)
+        {
+            return;
+        }
+
+        e.Handled = true;
+        FitColumn(key);
+    }
+
+    /// <summary>
+    /// As Explorer: the column becomes as wide as its widest value among the items shown (or its title), within
+    /// its min / max and up to the right edge of the list (as far as a drag could). Stored like a drag
+    /// (ColumnResized: a column made wider becomes WidenedColumn). Extra columns' values not read yet count as empty.
+    /// </summary>
+    private void FitColumn(string key)
+    {
+        if (ResizeBounds(key) is not { } bounds)
+        {
+            return;
+        }
+
+        double min = DetailsColumns.MinOf(key);
+        double content = Math.Max(TitleWidth(key), ContentWidth(key, Items ?? []));
+        double width = Math.Min(bounds.MaxWidth, Math.Ceiling(Math.Clamp(content, min, Math.Max(min, bounds.MaxWidth))));
+        ColumnResized?.Invoke(key, width); // the stored width again changes nothing (SetDetailsColumnWidth)
+    }
+
+    /// <summary>The title's own width (its padding and the sort arrow included), measured unconstrained.</summary>
+    private double TitleWidth(string key)
+    {
+        Button? title = key == DetailsColumns.Name ? NameHeader : _headers.TryGetValue(key, out var header) ? header.Title : null;
+        if (title is null)
+        {
+            return 0;
+        }
+
+        title.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
+        double width = title.DesiredSize.Width;
+        title.InvalidateMeasure(); // measured again at the column's width by the next layout pass
+        return width;
+    }
+
+    /// <summary>
+    /// The widest cell of the column over <paramref name="items"/>, as DetailsRowView draws it: the name cell's
+    /// padding, icon and 📌 around the name (Size.Details.NameFont), the other cells' margin around the text
+    /// (Size.Details.CellFont). The 状態 column shows a mark, not text: its title decides.
+    /// </summary>
+    private double ContentWidth(string key, IReadOnlyList<CardViewModel> items)
+    {
+        bool isName = key == DetailsColumns.Name;
+        if (items.Count == 0 || DetailsPropertyColumns.All.Any(c => c.Id == key && c.IsSyncMark))
+        {
+            return 0;
+        }
+
+        double size = TryFindResource(isName ? "Size.Details.NameFont" : "Size.Details.CellFont") is double s ? s : FontSize;
+        var typeface = new Typeface(FontFamily, FontStyles.Normal, FontWeights.Normal, FontStretches.Normal);
+        double pixelsPerDip = VisualTreeHelper.GetDpi(this).PixelsPerDip;
+        var measured = new Dictionary<string, double>(StringComparer.Ordinal); // many rows share a value (種類, 日付)
+        double widest = 0;
+        foreach (var item in items)
+        {
+            string text = key switch
+            {
+                DetailsColumns.Name => item.Name,
+                DetailsColumns.Modified => item.ModifiedText,
+                DetailsColumns.Type => item.TypeText,
+                DetailsColumns.Size => item.SizeColumnText,
+                _ => item.Props.TryGetValue(key, out string value) ? value : string.Empty, // without asking: no reads start
+            } ?? string.Empty;
+            if (!measured.TryGetValue(text, out double width))
+            {
+                width = text.Length == 0 ? 0 : new FormattedText(
+                    text, System.Globalization.CultureInfo.CurrentUICulture, FlowDirection.LeftToRight, typeface, size,
+                    Brushes.Black, pixelsPerDip).WidthIncludingTrailingWhitespace;
+                measured[text] = width;
+            }
+
+            widest = Math.Max(widest, isName && item.IsPinned ? width + PinWidth : width);
+        }
+
+        // + 1: the text's own width is rounded when drawn; without it the fitted text may end in an ellipsis
+        return widest + (isName ? NameCellChrome : CellChrome) + 1;
+    }
+
+    /// <summary>The name cell around the text (DetailsRowView.xaml): padding 6 + 8, the 16 px icon and its 7 px gap.</summary>
+    private const double NameCellChrome = 6 + 16 + 7 + 8;
+
+    /// <summary>📌 after a pinned name: its 8 px gap and the 26 px button (Btn.CardPin).</summary>
+    private const double PinWidth = 8 + 26;
+
+    /// <summary>A cell's margin (the Cell style of DetailsRowView.xaml).</summary>
+    private const double CellChrome = 8 + 8;
 
     private void OnGripDragDelta(object sender, DragDeltaEventArgs e)
     {

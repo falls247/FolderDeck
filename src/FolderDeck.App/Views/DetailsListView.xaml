@@ -59,7 +59,7 @@
             <Setter Property="HorizontalAlignment" Value="Right" />
             <Setter Property="Cursor" Value="SizeWE" />
             <Setter Property="Focusable" Value="False" />
-            <Setter Property="ToolTip" Value="ドラッグで列の幅を変更" />
+            <Setter Property="ToolTip" Value="ドラッグで列の幅を変更、ダブルクリックで内容に合わせる" />
             <Setter Property="ToolTipService.InitialShowDelay" Value="900" />
             <Setter Property="Template">
                 <Setter.Value>

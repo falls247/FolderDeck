@@ -334,6 +334,9 @@ public static class PaneLayoutSettings
                     CardShape = tab.CardShape is null ? null : CardShapes.ToSetting(CardShapes.FromSetting(tab.CardShape)),
                     SortMode = tab.SortMode is null ? null : CardSortModes.ToSetting(CardSortModes.FromSetting(tab.SortMode)),
                     CardSize = tab.CardSize is { } size ? AppSettings.ClampCardSize(size) : null,
+                    // null (saved before the widths were kept per tab): the tab used last's, when it is opened
+                    DetailsColumns = tab.DetailsColumns is null ? null : Layout.DetailsColumns.Normalize(tab.DetailsColumns),
+                    DetailsWidenedColumn = tab.DetailsColumns is null ? null : Layout.DetailsColumns.NormalizeKey(tab.DetailsWidenedColumn),
                 },
             };
         });

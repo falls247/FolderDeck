@@ -150,6 +150,8 @@ public partial class PreviewView : UserControl
         MarkdownFrame.MouseLeftButtonUp += OnMarkdownRelease;
         MarkdownFrame.LostMouseCapture += (_, _) => _markdownPanning = false;
         MarkdownClip.ScrollChanged += (_, e) => e.Handled = true; // its own scrolling: not the card's
+        Loaded += (_, _) => AttachWheelHooks();
+        Unloaded += (_, _) => DetachWheelHooks();
         AddHandler(MouseWheelEvent, new MouseWheelEventHandler((_, e) => e.Handled = true), handledEventsToo: true);
         Card.MouseLeftButtonDown += (_, e) =>
         {
@@ -547,6 +549,93 @@ public partial class PreviewView : UserControl
 
     /// <summary>One Shift + wheel notch scrolls the lines sideways this far (DIP).</summary>
     private const double LinesWheelPixels = 60;
+
+    // ---- the horizontal wheel (tilt wheel, touchpad) --------------------------------------------
+
+    private const int WM_MOUSEHWHEEL = 0x020E;
+
+    /// <summary>The windows hooked by <see cref="AttachWheelHooks"/>: the popup's own and the main window's.</summary>
+    private readonly List<System.Windows.Interop.HwndSource> _wheelSources = [];
+
+    /// <summary>
+    /// WPF has no event for the horizontal wheel: the window procedure gets WM_MOUSEHWHEEL. It goes to the
+    /// window under the pointer (the popup) or, with Windows' "scroll inactive windows" off, to the focused
+    /// one (the main window), so both are hooked; the pointer's position decides (as FolderTabStrip does).
+    /// </summary>
+    private void AttachWheelHooks()
+    {
+        DetachWheelHooks();
+        foreach (var visual in new Visual?[] { this, Application.Current?.MainWindow })
+        {
+            if (visual is not null && PresentationSource.FromVisual(visual) is System.Windows.Interop.HwndSource source
+                && !source.IsDisposed && !_wheelSources.Contains(source))
+            {
+                source.AddHook(OnWindowMessage);
+                _wheelSources.Add(source);
+            }
+        }
+    }
+
+    private void DetachWheelHooks()
+    {
+        foreach (var source in _wheelSources)
+        {
+            if (!source.IsDisposed)
+            {
+                source.RemoveHook(OnWindowMessage);
+            }
+        }
+
+        _wheelSources.Clear();
+    }
+
+    private nint OnWindowMessage(nint hwnd, int msg, nint wParam, nint lParam, ref bool handled)
+    {
+        if (msg != WM_MOUSEHWHEEL || !IsVisible || handled)
+        {
+            return 0;
+        }
+
+        // lParam: the pointer in screen coordinates (physical pixels); wParam's high word: the distance,
+        // positive when tilted to the right (the content moves to show what is on the right).
+        var screen = new Point((short)(lParam & 0xFFFF), (short)((lParam >> 16) & 0xFFFF));
+        if (HorizontalScrollerAt(screen) is not { } scroll)
+        {
+            return 0;
+        }
+
+        double pixels = ReferenceEquals(scroll, MarkdownClip) ? MarkdownWheelPixels : LinesWheelPixels;
+        scroll.ScrollToHorizontalOffset(scroll.HorizontalOffset + ((short)((wParam >> 16) & 0xFFFF) * pixels / 120.0));
+        handled = true;
+        return 1; // TRUE, as browsers do: some mouse drivers keep repeating the tilt only for a window that answers TRUE
+    }
+
+    /// <summary>
+    /// What the horizontal wheel at <paramref name="screen"/> scrolls, as Shift + wheel does there: the text
+    /// lines (<see cref="OnLinesWheel"/>) or the Markdown page (<see cref="OnMarkdownWheel"/>); null elsewhere
+    /// or when it has nothing to scroll sideways.
+    /// </summary>
+    private ScrollViewer? HorizontalScrollerAt(Point screen)
+    {
+        if (MarkdownHost.Content is not null && Contains(MarkdownClip, screen) && MarkdownClip.ScrollableWidth > 0)
+        {
+            return MarkdownClip;
+        }
+
+        return Contains(LinesClip, screen) && LinesList.Template?.FindName("PART_Scroll", LinesList) is ScrollViewer lines
+            && lines.ScrollableWidth > 0 ? lines : null;
+
+        static bool Contains(FrameworkElement element, Point screen)
+        {
+            if (!element.IsVisible || PresentationSource.FromVisual(element) is null)
+            {
+                return false;
+            }
+
+            Point p = element.PointFromScreen(screen);
+            return p.X >= 0 && p.Y >= 0 && p.X <= element.ActualWidth && p.Y <= element.ActualHeight;
+        }
+    }
 
     /// <summary>The lines' font size at 100 % (as in the XAML).</summary>
     private const double LinesFontSize = 11.5;

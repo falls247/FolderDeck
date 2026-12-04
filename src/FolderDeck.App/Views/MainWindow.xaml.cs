@@ -1330,7 +1330,11 @@ public partial class MainWindow : Window, IMainView, ICardHost
     /// </summary>
     private void OnContentLeftDown(object sender, MouseButtonEventArgs e)
     {
-        if (IsOnItemOrControl(e.OriginalSource) || IsOnPaneBanner(e.OriginalSource))
+        // A details row's empty column (right of the last shown column) is blank area too, as in Explorer:
+        // the row ignores the press there (DetailsRowView.OnMouseLeftButtonDown).
+        var list = ActiveList;
+        bool blankColumn = _vm.HasTab && list.RealizedItemAt(e) is DetailsRowView row && row.IsInBlankColumn(e);
+        if ((!blankColumn && IsOnItemOrControl(e.OriginalSource)) || IsOnPaneBanner(e.OriginalSource))
         {
             return;
         }
@@ -1341,11 +1345,10 @@ public partial class MainWindow : Window, IMainView, ICardHost
             _vm.ClearSelection();
         }
 
-        var list = ActiveList;
         // Any press (a quick second one too: nothing on the blank part reacts to a double click).
         if (e.RightButton == MouseButtonState.Pressed || !_vm.HasTab
             || _vm.ActivePane.IsLoading || IsNameBusy || list.IsMarqueeRunning
-            || list.RealizedItemAt(e) is not null
+            || (!blankColumn && list.RealizedItemAt(e) is not null)
             || _vm.BeginMarquee(modifiers) is not { } marquee)
         {
             return;
@@ -3816,7 +3819,7 @@ public partial class MainWindow : Window, IMainView, ICardHost
 
         // The press on a column title made the pane active (PaneView.ActivationRequested): its sort mode changes.
         view.DetailsList.HeaderClicked += column => _vm.SetSortMode(CardSortModes.Next(_vm.ActivePane.SortMode, column));
-        view.DetailsList.ColumnResized += (key, width) => _vm.SetDetailsColumnWidth(key, width);
+        view.DetailsList.ColumnResized += (key, width) => _vm.SetDetailsColumnWidth(view.Pane, key, width); // that pane's tab only
         view.DetailsList.ColumnMoved += (key, before) => _vm.MoveDetailsColumn(key, before);
 
         // The header's right click: Explorer's column chooser.

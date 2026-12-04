@@ -187,18 +187,11 @@ public sealed partial class MainViewModel : ObservableObject
     private CardShape _cardShape = CardShape.Portrait;
 
     /// <summary>
-    /// Widths of the columns of the details list (<c>details_columns</c>: always the known keys,
-    /// name / modified / type / size and the extra columns). Replaced, never changed in place, by <see cref="SetDetailsColumnWidth"/>.
+    /// The details list's widths of the tab used last (<c>details_columns</c> / <c>details_widened_column</c>): what a
+    /// new tab starts with while no tab is open, and what open_tabs entries and registered panes saved before the
+    /// widths were kept per tab take. Each tab keeps its own (<see cref="PaneViewModel.DetailsColumns"/>).
     /// </summary>
-    [ObservableProperty]
-    private IReadOnlyDictionary<string, double> _detailsColumns = DetailsColumnRules.Defaults;
-
-    /// <summary>
-    /// The column of the details list widened last (<c>details_widened_column</c>, a <c>DetailsColumns</c> key, or null):
-    /// it keeps its width in a narrow list, the columns right of it give way. Set by <see cref="SetDetailsColumnWidth"/>.
-    /// </summary>
-    [ObservableProperty]
-    private string? _detailsWidenedColumn;
+    private DetailsWidths _lastDetails = new(DetailsColumnRules.Defaults, null);
 
     /// <summary>
     /// The order of the columns of the details list after 名前 (<c>details_column_order</c>: every movable key once).
@@ -232,8 +225,7 @@ public sealed partial class MainViewModel : ObservableObject
         Message.Placement = MessagePlacements.FromSetting(settings.MessagePosition); // before any message (startup warnings too)
         _sidebarWidth = settings.SidebarWidth;
         _isSidebarCollapsed = settings.SidebarCollapsed;
-        _detailsColumns = DetailsColumnRules.Normalize(settings.DetailsColumns);
-        _detailsWidenedColumn = DetailsColumnRules.NormalizeKey(settings.DetailsWidenedColumn);
+        _lastDetails = new(DetailsColumnRules.Normalize(settings.DetailsColumns), DetailsColumnRules.NormalizeKey(settings.DetailsWidenedColumn));
         _detailsColumnOrder = DetailsColumnRules.NormalizeOrder(settings.DetailsColumnOrder);
         _detailsExtraColumns = DetailsPropertyColumns.NormalizeShown(settings.DetailsExtraColumns);
         QuickSection = NewSection(SidebarSections.Quick, "クイック アクセス", settings);
@@ -431,8 +423,16 @@ public sealed partial class MainViewModel : ObservableObject
 
     /// <summary>A tab restored from open_tabs comes back with its own view (Normalize filled older entries).</summary>
     /// A registered pane saved before card sizes were kept per tab takes the size of the tab used last.
+    /// So does one saved before the details list's widths were kept per tab (no details_columns).
     private void RestoreViewState(PaneViewModel tab, OpenTabSetting entry) =>
-        tab.SetViewState(CardShapes.FromSetting(entry.CardShape), CardSortModes.FromSetting(entry.SortMode), entry.CardSize ?? CardSize);
+        tab.SetViewState(
+            CardShapes.FromSetting(entry.CardShape), CardSortModes.FromSetting(entry.SortMode), entry.CardSize ?? CardSize,
+            entry.DetailsColumns is { } widths
+                ? new(DetailsColumnRules.Normalize(widths), DetailsColumnRules.NormalizeKey(entry.DetailsWidenedColumn))
+                : LastDetails);
+
+    /// <summary>The details list's widths of the tab used last: the shown one's, or while no tab is open the last shown.</summary>
+    private DetailsWidths LastDetails => HasTab ? ActivePane.Details : _lastDetails;
 
     /// <summary>
     /// A tab that joins the strip now (not restored) starts with the view of the tab used last: the shown
@@ -440,7 +440,7 @@ public sealed partial class MainViewModel : ObservableObject
     /// Call before the tab is shown. The three callers: OpenFolderTabAsync, OpenQuickTabAsync, NavigateAsync.
     /// </summary>
     private void InheritViewState(PaneViewModel tab) =>
-        tab.SetViewState(HasTab ? ActivePane.CardShape : CardShape, HasTab ? ActivePane.SortMode : _lastSortMode, HasTab ? ActivePane.CardSize : CardSize);
+        tab.SetViewState(HasTab ? ActivePane.CardShape : CardShape, HasTab ? ActivePane.SortMode : _lastSortMode, HasTab ? ActivePane.CardSize : CardSize, LastDetails);
 
     // ---- startup / shutdown -----------------------------------------------------------------
 
@@ -556,6 +556,8 @@ public sealed partial class MainViewModel : ObservableObject
             CardShape = CardShapes.ToSetting(pane.CardShape),
             SortMode = CardSortModes.ToSetting(pane.SortMode),
             CardSize = pane.CardSize,
+            DetailsColumns = new Dictionary<string, double>(pane.DetailsColumns),
+            DetailsWidenedColumn = pane.DetailsWidenedColumn,
         };
     }
 
@@ -579,6 +581,7 @@ public sealed partial class MainViewModel : ObservableObject
         string lastShape = CardShapes.ToSetting(HasTab ? ActivePane.CardShape : CardShape);
         string lastSort = CardSortModes.ToSetting(HasTab ? ActivePane.SortMode : _lastSortMode);
         int lastSize = HasTab ? ActivePane.CardSize : CardSize;
+        var lastDetails = _lastDetails = LastDetails; // kept for the time no tab is open
         _services.Stores.Settings.Update(s =>
         {
             if (window is not null)
@@ -601,6 +604,8 @@ public sealed partial class MainViewModel : ObservableObject
 
             s.SidebarWidth = SidebarWidth;
             s.CardSize = lastSize; // the tab used last: what a new tab starts with
+            s.DetailsColumns = new Dictionary<string, double>(lastDetails.Columns); // the same
+            s.DetailsWidenedColumn = lastDetails.Widened;
         });
     }
 
@@ -885,7 +890,7 @@ public sealed partial class MainViewModel : ObservableObject
     /// history and scroll position. A class: a layout holds its panes by reference.
     /// </summary>
     private sealed record PaneSnapshot(
-        TabKind Kind, NavLocation Location, string? Identity, CardShape Shape, CardSortMode Sort, int CardSize,
+        TabKind Kind, NavLocation Location, string? Identity, CardShape Shape, CardSortMode Sort, int CardSize, DetailsWidths Details,
         IReadOnlyList<NavEntry> Back, IReadOnlyList<NavEntry> Forward, double ScrollOffset);
 
     private readonly ClosedTabStack<ClosedTab> _closedTabs = new();
@@ -909,7 +914,7 @@ public sealed partial class MainViewModel : ObservableObject
 
         double offset = IsVisible(tab) ? View?.GetScrollOffset(tab) ?? 0 : tab.SavedScrollOffset;
         _closedTabs.Push(
-            new ClosedTab(new PaneSnapshot(tab.Kind, tab.Location, tab.Identity, tab.CardShape, tab.SortMode, tab.CardSize, [.. tab.BackStack], [.. tab.ForwardStack], offset)),
+            new ClosedTab(new PaneSnapshot(tab.Kind, tab.Location, tab.Identity, tab.CardShape, tab.SortMode, tab.CardSize, tab.Details, [.. tab.BackStack], [.. tab.ForwardStack], offset)),
             index);
     }
 
@@ -972,7 +977,7 @@ public sealed partial class MainViewModel : ObservableObject
         var location = folderTab ? source.Location : new NavLocation(TabKind.Folder, source.Location.Root, source.Location.Rel);
         var tab = AddFolderTab(location, index + 1);
         var state = new PaneSnapshot(
-            TabKind.Folder, location, source.Identity, source.CardShape, source.SortMode, source.CardSize,
+            TabKind.Folder, location, source.Identity, source.CardShape, source.SortMode, source.CardSize, source.Details,
             folderTab ? [.. source.BackStack] : [], folderTab ? [.. source.ForwardStack] : [], offset);
         await ShowRestoredTabAsync(tab, [(tab.ActivePane, state)]);
     }
@@ -989,7 +994,7 @@ public sealed partial class MainViewModel : ObservableObject
         foreach (var (pane, state) in panes)
         {
             pane.SetIdentity(state.Location, state.Identity); // a folder renamed or moved meanwhile is followed on load
-            pane.SetViewState(state.Shape, state.Sort, state.CardSize);
+            pane.SetViewState(state.Shape, state.Sort, state.CardSize, state.Details);
             pane.BackStack.Clear();
             pane.BackStack.AddRange(state.Back);
             pane.ForwardStack.Clear();
@@ -1638,11 +1643,6 @@ public sealed partial class MainViewModel : ObservableObject
         }
     }
 
-    /// <summary>
-    /// A column of the details list was resized (<paramref name="key"/>: a <c>DetailsColumns</c> key).
-    /// Saved at once, like every other layout choice; an unknown key or a width that changes
-    /// nothing is ignored.
-    /// </summary>
     /// <summary>The header's menu showed or hid the extra column <paramref name="id"/> (saved at once; the width it had comes back).</summary>
     public void SetDetailsColumnShown(string id, bool shown)
     {
@@ -1673,30 +1673,30 @@ public sealed partial class MainViewModel : ObservableObject
         _services.Stores.Settings.Update(s => s.DetailsColumnOrder = [.. order]);
     }
 
-    public void SetDetailsColumnWidth(string key, double width)
+    /// <summary>
+    /// A column of the details list of <paramref name="pane"/> was resized (<paramref name="key"/>: a <c>DetailsColumns</c> key):
+    /// that tab only, as its card size; the other tabs and panes keep theirs. Saved at once in its open_tabs entry (and as
+    /// details_columns, the tab used last: what a new tab starts with); an unknown key or a width that changes nothing is ignored.
+    /// </summary>
+    public void SetDetailsColumnWidth(PaneViewModel? pane, string key, double width)
     {
-        var widths = new Dictionary<string, double>(DetailsColumns, StringComparer.Ordinal);
-        if (!widths.ContainsKey(key) || !double.IsFinite(width))
+        if (pane is null || pane.IsPlaceholder || !pane.DetailsColumns.ContainsKey(key) || !double.IsFinite(width))
         {
             return;
         }
 
-        widths[key] = width;
+        var widths = new Dictionary<string, double>(pane.DetailsColumns, StringComparer.Ordinal) { [key] = width };
         var normalized = DetailsColumnRules.Normalize(widths);
-        if (normalized[key] == DetailsColumns[key])
+        if (normalized[key] == pane.DetailsColumns[key])
         {
             return;
         }
 
         // A column made wider becomes the one that keeps its width in a narrow list; narrowing one changes nothing there.
-        string? widened = normalized[key] > DetailsColumns[key] ? key : DetailsWidenedColumn;
-        DetailsColumns = normalized;
-        DetailsWidenedColumn = widened;
-        _services.Stores.Settings.Update(s =>
-        {
-            s.DetailsColumns = new Dictionary<string, double>(normalized);
-            s.DetailsWidenedColumn = widened;
-        });
+        string? widened = normalized[key] > pane.DetailsColumns[key] ? key : pane.DetailsWidenedColumn;
+        pane.DetailsColumns = normalized;
+        pane.DetailsWidenedColumn = widened;
+        SaveLocations();
     }
 
     [RelayCommand]
