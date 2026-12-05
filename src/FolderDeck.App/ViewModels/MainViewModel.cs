@@ -54,6 +54,9 @@ public interface IMainView
 
     IReadOnlyList<string>? PickFolders();
 
+    /// <summary>Files to register as 登録ファイル (the open dialog, several at once); null when cancelled.</summary>
+    IReadOnlyList<string>? PickFiles();
+
     bool ShowSettings(SettingsViewModel settings);
 
     /// <summary>Switches the colours to the theme chosen in the settings (system / light / dark).</summary>
@@ -232,6 +235,7 @@ public sealed partial class MainViewModel : ObservableObject
         _detailsColumnOrder = DetailsColumnRules.NormalizeOrder(settings.DetailsColumnOrder);
         _detailsExtraColumns = DetailsPropertyColumns.NormalizeShown(settings.DetailsExtraColumns);
         QuickSection = NewSection(SidebarSections.Quick, "クイック アクセス", settings);
+        FilesSection = NewSection(SidebarSections.Files, "登録ファイル", settings);
         RegisteredSection = NewSection(SidebarSections.Registered, "登録フォルダ", settings);
         PanesSection = NewSection(SidebarSections.Panes, "登録ペイン", settings);
         PcSection = NewSection(SidebarSections.Pc, "PC", settings);
@@ -516,6 +520,7 @@ public sealed partial class MainViewModel : ObservableObject
             restoredOf[i] = tab;
         }
 
+        RefreshRegisteredFiles();
         RefreshRegistered();
         RefreshRegisteredPanes();
         _ = DriveList.RefreshAsync(recheck: false); // not awaited: a drive that does not answer must not delay the first tab
@@ -1325,6 +1330,7 @@ public sealed partial class MainViewModel : ObservableObject
             tab.IsStale = true; // the hidden tabs list again when they are shown
         }
 
+        RefreshRegisteredFiles(recheck: true);
         RefreshRegistered(recheck: true);
         _ = DriveList.RefreshAsync(recheck: true);
         RefreshRegisteredPanes();
@@ -3859,7 +3865,7 @@ public sealed partial class MainViewModel : ObservableObject
 
         if (drag.RegisterOnDrop)
         {
-            _ = RegisterDroppedAsync(drag.Paths);
+            _ = drag.RegisterAsFiles ? RegisterDroppedFilesAsync(drag.Paths, drag.RegisterIndex) : RegisterDroppedAsync(drag.Paths, drag.RegisterIndex);
             return;
         }
 
@@ -4409,9 +4415,11 @@ public sealed partial class MainViewModel : ObservableObject
 
     /// <summary>
     /// Folders dropped from Explorer (§10.1, P1), or the app's own folder drags released on the
-    /// 登録フォルダ section (<see cref="FinishDrag"/>). Files are ignored and counted.
+    /// 登録フォルダ section (<see cref="FinishDrag"/>). Files are ignored and counted. <paramref name="insertIndex"/>:
+    /// where among <see cref="RegisteredRows"/> they were dropped (between rows, on a heading); the folders go there,
+    /// also those registered already (<see cref="PlaceDropped"/>). Null: the new ones go after the others, in no group.
     /// </summary>
-    public async Task RegisterDroppedAsync(IReadOnlyList<string> paths)
+    public async Task RegisterDroppedAsync(IReadOnlyList<string> paths, int? insertIndex = null)
     {
         Message.ClearPersistent();
         var (folders, files) = await Task.Run(() =>
@@ -4441,17 +4449,36 @@ public sealed partial class MainViewModel : ObservableObject
         }
 
         var summary = await Task.Run(() => _services.Stores.Registered.RegisterMany(folders, _services.FileSystem));
+        if (insertIndex is int at && PlaceDropped(_services.Stores.Registered, summary, at))
+        {
+            RefreshRegistered();
+        }
+
         ReportSummary(summary, extra);
     }
 
-    private void ReportRegisterResult(RegisterResult result)
+    /// <summary>
+    /// The entries a drop registered (or found registered) go where it was released (<see cref="RegisteredFoldersStore.PlaceDropped"/>).
+    /// True when any moved (the caller refreshes its rows).
+    /// </summary>
+    private static bool PlaceDropped(RegisteredFoldersStore store, RegisterSummary summary, int insertIndex)
+    {
+        var placed = summary.Results
+            .Where(r => r.Folder is not null && r.Outcome is RegisterOutcome.Added or RegisterOutcome.AlreadyRegistered)
+            .ToList();
+        var newIds = placed.Where(r => r.Outcome == RegisterOutcome.Added).Select(r => r.Folder!.Id).ToHashSet(StringComparer.Ordinal);
+        return store.PlaceDropped(placed.Select(r => r.Folder!.Id).ToList(), newIds, insertIndex);
+    }
+
+    /// <param name="changed">What follows an added entry; null: the 登録フォルダ rows.</param>
+    private void ReportRegisterResult(RegisterResult result, Action? changed = null)
     {
         string name = result.Path is null ? result.Input : PathTools.DisplayName(result.Path);
         switch (result.Outcome)
         {
             case RegisterOutcome.Added:
                 Message.Success($"「{name}」を登録しました。");
-                RegisteredChanged();
+                (changed ?? RegisteredChanged)();
                 break;
             case RegisterOutcome.AlreadyRegistered:
                 Message.Info($"「{name}」は登録済みです。");
@@ -4462,7 +4489,8 @@ public sealed partial class MainViewModel : ObservableObject
         }
     }
 
-    private void ReportSummary(RegisterSummary summary, string? extra)
+    /// <param name="changed">What follows added entries; null: the 登録フォルダ rows.</param>
+    private void ReportSummary(RegisterSummary summary, string? extra, Action? changed = null)
     {
         string text = summary.ToMessage() + (extra ?? string.Empty);
         if (summary.Errors.Any())
@@ -4480,7 +4508,7 @@ public sealed partial class MainViewModel : ObservableObject
 
         if (summary.Added > 0)
         {
-            RegisteredChanged();
+            (changed ?? RegisteredChanged)();
         }
     }
 
@@ -4625,20 +4653,8 @@ public sealed partial class MainViewModel : ObservableObject
     /// above the drop (<see cref="RegisteredGrouping.Drop"/>), and the new order and group are saved in
     /// registered_folders.json.
     /// </summary>
-    public void MoveRegistered(SidebarItemViewModel item, int insertIndex)
-    {
-        var store = _services.Stores.Registered;
-        var entries = store.GroupedEntries;
-        var rows = RegisteredGrouping.Arrange(entries, store.Groups);
-        if (RegisteredGrouping.Drop(rows, entries, item.Id, insertIndex) is not { } drop)
-        {
-            return;
-        }
-
-        store.SetGroup(item.Id, drop.GroupId);
-        store.Reorder(drop.Order);
-        RefreshRegistered();
-    }
+    public void MoveRegistered(SidebarItemViewModel item, int insertIndex) =>
+        MoveRegisteredEntry(RegisteredSectionKind.Folders, item.Id, insertIndex, order => _services.Stores.Registered.Reorder(order));
 
     // ---- × on top-level cards (§6.7) --------------------------------------------------------
 

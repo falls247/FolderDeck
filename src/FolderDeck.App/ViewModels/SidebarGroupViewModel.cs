@@ -10,6 +10,9 @@ public enum RegisteredSectionKind
 
     /// <summary>登録ペイン (registered_panes.json).</summary>
     Panes,
+
+    /// <summary>登録ファイル (registered_files.json).</summary>
+    Files,
 }
 
 /// <summary>
@@ -29,6 +32,10 @@ public sealed partial class SidebarGroupViewModel(RegisteredSectionKind section,
     /// <summary>The rows of the members are shown (false: the heading only).</summary>
     [ObservableProperty]
     private bool _isExpanded = true;
+
+    /// <summary>A dragged row (or a drop to register) would go into this group: the heading is highlighted.</summary>
+    [ObservableProperty]
+    private bool _isDropTarget;
 
     /// <summary>How many entries are in the group (shown after the name).</summary>
     [ObservableProperty]

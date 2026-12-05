@@ -202,6 +202,26 @@ public partial class MainWindow : Window, IMainView, ICardHost
         TabStrip.TabsShifted += () => _cascade.AnchorsMoved<TabLayoutViewModel>();
         TabStrip.TabDraggedOverPanes += OnTabDraggedOverPanes;
         TabStrip.TabDroppedOnPanes += OnTabDroppedOnPanes;
+        Sidebar.FileItemClicked += row =>
+        {
+            _cascade.CloseAll();
+            _ = _vm.OpenRegisteredFileAsync(row);
+        };
+        Sidebar.PaneMoveRequested += (row, insertIndex) =>
+        {
+            _cascade.CloseAll(); // the rows below move
+            _vm.MoveRegisteredPane(row, insertIndex);
+        };
+        Sidebar.FileMoveRequested += (row, insertIndex) =>
+        {
+            _cascade.CloseAll(); // the rows below move
+            _vm.MoveRegisteredFile(row, insertIndex);
+        };
+        Sidebar.FileItemContextMenu += (row, element) =>
+        {
+            _cascade.CloseAll();
+            _menus.ShowRegisteredFile(row, element);
+        };
         Sidebar.PaneItemClicked += row =>
         {
             _cascade.CloseAll();
@@ -1777,6 +1797,11 @@ public partial class MainWindow : Window, IMainView, ICardHost
     private void OnDragOver(object sender, DragEventArgs e)
     {
         NoteInput(); // OLE calls it over and over during a drag over the window
+        if (RegisterKindAt(e.OriginalSource) is null)
+        {
+            Sidebar.HideRegisterDropTargets(); // left the sections that place a registration: their line (or heading mark) goes
+        }
+
         if (DragOverEmptyPane(e))
         {
             return; // a folder onto an empty pane: it opens there
@@ -1784,6 +1809,7 @@ public partial class MainWindow : Window, IMainView, ICardHost
 
         if (FolderDropOf(e) is { } drop)
         {
+            Sidebar.HideRegisterDropTargets(); // into a 登録フォルダ row now: no line between the rows
             e.Effects = ToWpf(drop.Effect);
             SetDropMark(drop.Effect == DropEffects.None ? null : drop.Target.Mark);
             string name = PathTools.DisplayName(drop.Target.Folder);
@@ -1801,7 +1827,16 @@ public partial class MainWindow : Window, IMainView, ICardHost
         SetDropMark(null);
         bool ok = (CanDrop(e) && !IsInAddressBar(e.OriginalSource)) || RegistersOwnDrag(e);
         e.Effects = ok ? DragDropEffects.Copy : DragDropEffects.None;
-        ShowDropHint(ok ? "ドロップして登録" : null);
+        var kind = ok ? RegisterKindAt(e.OriginalSource) : null;
+        string? group = kind is { } section ? Sidebar.ShowRegisterDropTarget(section, e, out _) : null;
+        if (kind is null)
+        {
+            Sidebar.HideRegisterDropTargets();
+        }
+
+        ShowDropHint(!ok ? null
+            : group is not null ? $"ドロップして「{group}」に登録"
+            : kind == RegisteredSectionKind.Files ? "ドロップしてファイルを登録" : "ドロップして登録");
         e.Handled = true;
     }
 
@@ -1872,6 +1907,14 @@ public partial class MainWindow : Window, IMainView, ICardHost
             e.Handled = true;
             e.Effects = DragDropEffects.Copy; // nothing leaves its place: FinishDrag registers the folders
             registering.RegisterOnDrop = true;
+            registering.RegisterAsFiles = IsInFilesArea(e.OriginalSource);
+            if (RegisterKindAt(e.OriginalSource) is { } placeIn)
+            {
+                Sidebar.ShowRegisterDropTarget(placeIn, e, out int? at);
+                registering.RegisterIndex = at;
+            }
+
+            Sidebar.HideRegisterDropTargets();
             return;
         }
 
@@ -1881,7 +1924,38 @@ public partial class MainWindow : Window, IMainView, ICardHost
         }
 
         e.Handled = true;
-        await _vm.RegisterDroppedAsync(dropped);
+        int? insertIndex = null;
+        var registerKind = RegisterKindAt(e.OriginalSource);
+        if (registerKind is { } section)
+        {
+            Sidebar.ShowRegisterDropTarget(section, e, out insertIndex);
+            Sidebar.HideRegisterDropTargets();
+        }
+
+        await (registerKind == RegisteredSectionKind.Files ? _vm.RegisterDroppedFilesAsync(dropped, insertIndex) : _vm.RegisterDroppedAsync(dropped, insertIndex));
+    }
+
+    /// <summary>
+    /// The section a drop that registers is placed in by its position (<see cref="SidebarView.ShowRegisterDropTarget"/>):
+    /// 登録ファイル or 登録フォルダ under the pointer; null elsewhere (a drop elsewhere on the window adds folders at the end).
+    /// </summary>
+    private RegisteredSectionKind? RegisterKindAt(object? originalSource) =>
+        IsInFilesArea(originalSource) ? RegisteredSectionKind.Files
+        : IsInRegisteredArea(originalSource) ? RegisteredSectionKind.Folders
+        : null;
+
+    /// <summary>The element under the pointer is in the 登録ファイル section of the sidebar (its header or rows): a drop there registers files.</summary>
+    private bool IsInFilesArea(object? originalSource)
+    {
+        for (var node = originalSource as DependencyObject; node is not null; node = ParentOf(node))
+        {
+            if (Sidebar.IsFilesArea(node))
+            {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /// <summary>
@@ -1904,10 +1978,10 @@ public partial class MainWindow : Window, IMainView, ICardHost
     /// <summary>
     /// The app's own drag (cards, rows, previews; not a 登録フォルダ row, which only reorders) over the
     /// 登録フォルダ section: released there its folders are registered once the drag has ended (files are
-    /// ignored and counted, as in a drop from Explorer).
+    /// ignored and counted, as in a drop from Explorer). Over the 登録ファイル section its files are (folders ignored).
     /// </summary>
     private bool RegistersOwnDrag(DragEventArgs e) =>
-        FileDragOut.Current is { IntoFolders: true } && IsInRegisteredArea(e.OriginalSource);
+        FileDragOut.Current is { IntoFolders: true } && (IsInRegisteredArea(e.OriginalSource) || IsInFilesArea(e.OriginalSource));
 
     /// <summary>
     /// The element under the pointer is in the address bar. Its folder names take drops
@@ -1936,6 +2010,12 @@ public partial class MainWindow : Window, IMainView, ICardHost
     {
         var own = FileDragOut.Current;
         if (own is { IntoFolders: false } || FolderTargetAt(e.OriginalSource) is not { } target)
+        {
+            return null;
+        }
+
+        // the top or bottom edge of a 登録フォルダ row: between the rows, where the drop registers (not into the folder)
+        if (target.Mark is SidebarItemViewModel { IsPcRow: false } && Sidebar.IsBetweenRegisteredRows(e))
         {
             return null;
         }
@@ -2082,7 +2162,11 @@ public partial class MainWindow : Window, IMainView, ICardHost
         DropHint.Visibility = Visibility.Visible;
     }
 
-    private void HideDropHint() => ShowDropHint(null);
+    private void HideDropHint()
+    {
+        ShowDropHint(null);
+        Sidebar.HideRegisterDropTargets();
+    }
 
     private static DropKeys KeysOf(DragDropKeyStates keys)
     {
@@ -4228,6 +4312,26 @@ public partial class MainWindow : Window, IMainView, ICardHost
         || Mouse.RightButton == MouseButtonState.Pressed
         || Mouse.MiddleButton == MouseButtonState.Pressed
         || Environment.TickCount64 - _lastInputAt < AutoRefreshQuietMs;
+
+    public IReadOnlyList<string>? PickFiles()
+    {
+        _cascade.CloseAll();
+        var dialog = new OpenFileDialog
+        {
+            Multiselect = true,
+            Title = "登録するファイルを選択",
+            DereferenceLinks = false, // a shortcut is registered as itself
+        };
+        _modalDepth++;
+        try
+        {
+            return dialog.ShowDialog(this) == true ? dialog.FileNames : null;
+        }
+        finally
+        {
+            _modalDepth--;
+        }
+    }
 
     public IReadOnlyList<string>? PickFolders()
     {

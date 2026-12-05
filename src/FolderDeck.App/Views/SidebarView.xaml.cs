@@ -33,6 +33,21 @@ public partial class SidebarView : UserControl
     /// </summary>
     private const double PanesMaxShare = 0.25;
 
+    /// <summary>As <see cref="PanesMaxShare"/>, for the 登録ファイル rows (above 登録フォルダ: they must not push the folders down far).</summary>
+    private const double FilesMaxShare = 0.25;
+
+    /// <summary>The 登録ファイル row pressed with the left button (a release on it is a click).</summary>
+    private RegisteredFileItemViewModel? _pressedFile;
+
+    /// <summary>Where <see cref="_pressedFile"/> or <see cref="_pressedPane"/> was pressed (this control's coordinates): past the drag distance it is dragged.</summary>
+    private Point _rowPressedAt;
+
+    /// <summary>The 登録ファイル or 登録ペイン row being dragged within its section (the row holds the mouse capture).</summary>
+    private RowDrag? _rowDrag;
+
+    /// <summary>The 登録グループ heading a dragged row would go into (highlighted; null: none).</summary>
+    private SidebarGroupViewModel? _dropHeading;
+
     private SidebarItemViewModel? _pressed;
     private Point _pressedAt;
 
@@ -84,10 +99,12 @@ public partial class SidebarView : UserControl
             _rocker.Cancel();
             _paneRocker = false;
             _pressedPane = null;
+            _pressedFile = null;
             _pressedGroup = null;
         };
         Scroller.ScrollChanged += OnRowsScrolled;
         PanesScroller.ScrollChanged += OnRowsScrolled;
+        FilesScroller.ScrollChanged += OnRowsScrolled;
         PcScroller.ScrollChanged += OnRowsScrolled;
         SizeChanged += (_, e) =>
         {
@@ -136,6 +153,24 @@ public partial class SidebarView : UserControl
     /// <summary>A 登録ペイン row was clicked (one left click: pressed and released on it).</summary>
     public event Action<RegisteredPaneItemViewModel>? PaneItemClicked;
 
+    /// <summary>
+    /// A 登録ペイン row was dragged and released among the section's rows: it goes to that insertion index of
+    /// <see cref="MainViewModel.RegisteredPaneRows"/> (0…Count, counted with the row still in place; headings count).
+    /// </summary>
+    public event Action<RegisteredPaneItemViewModel, int>? PaneMoveRequested;
+
+    /// <summary>A 登録ファイル row was clicked (the file opens).</summary>
+    public event Action<RegisteredFileItemViewModel>? FileItemClicked;
+
+    /// <summary>A 登録ファイル row was right-clicked (its menu).</summary>
+    public event Action<RegisteredFileItemViewModel, FrameworkElement>? FileItemContextMenu;
+
+    /// <summary>
+    /// A 登録ファイル row was dragged and released among the section's rows: it goes to that insertion index of
+    /// <see cref="MainViewModel.RegisteredFileRows"/> (0…Count, counted with the row still in place; headings count).
+    /// </summary>
+    public event Action<RegisteredFileItemViewModel, int>? FileMoveRequested;
+
     /// <summary>A 登録ペイン row was right-clicked (its menu: 開く / 現在のペインで上書き / 名前の変更 / 削除), placed at the row.</summary>
     public event Action<RegisteredPaneItemViewModel, FrameworkElement>? PaneItemContextMenu;
 
@@ -168,6 +203,7 @@ public partial class SidebarView : UserControl
     {
         if (_vm is not null)
         {
+            _vm.FilesSection.PropertyChanged -= OnSectionChanged;
             _vm.RegisteredSection.PropertyChanged -= OnSectionChanged;
             _vm.PanesSection.PropertyChanged -= OnSectionChanged;
             _vm.PcSection.PropertyChanged -= OnSectionChanged;
@@ -176,6 +212,7 @@ public partial class SidebarView : UserControl
         _vm = vm;
         if (vm is not null)
         {
+            vm.FilesSection.PropertyChanged += OnSectionChanged;
             vm.RegisteredSection.PropertyChanged += OnSectionChanged;
             vm.PanesSection.PropertyChanged += OnSectionChanged;
             vm.PcSection.PropertyChanged += OnSectionChanged;
@@ -195,9 +232,9 @@ public partial class SidebarView : UserControl
     /// <summary>
     /// Hands the height that is left to one section (its rows scroll inside it): the 登録フォルダ
     /// rows while they are shown; else the drives; else the 登録ペイン rows (a short list, so it
-    /// stretches only when it is the one section open). The sections that do not stretch are as
-    /// high as their rows need, the 登録ペイン rows up to <see cref="PanesMaxShare"/> of the sidebar
-    /// and the drives up to <see cref="PcMaxShare"/>. While all three are folded nothing stretches:
+    /// stretches only when it is the one section open); else the 登録ファイル rows. The sections that do not stretch are as
+    /// high as their rows need, the 登録ファイル rows up to <see cref="FilesMaxShare"/>, the 登録ペイン rows up to <see cref="PanesMaxShare"/> of the sidebar
+    /// and the drives up to <see cref="PcMaxShare"/>. While all four are folded nothing stretches:
     /// the filler row takes the rest, so the headers stay stacked at the top. (The rows themselves
     /// are hidden by bindings in the XAML.)
     /// </summary>
@@ -208,15 +245,19 @@ public partial class SidebarView : UserControl
         bool pc = _vm?.PcSection.IsExpanded ?? true;
         bool pcStretches = !registered && pc;
         bool panesStretch = !registered && !pc && panes;
+        bool files = _vm?.FilesSection.IsExpanded ?? true;
+        bool filesStretch = !registered && !pc && !panes && files;
         var star = new GridLength(1, GridUnitType.Star);
+        FilesBodyRow.Height = filesStretch ? star : GridLength.Auto;
         RegisteredBodyRow.Height = registered ? star : GridLength.Auto;
         PanesBodyRow.Height = panesStretch ? star : GridLength.Auto;
         PcBodyRow.Height = pcStretches ? star : GridLength.Auto;
-        FillerRow.Height = registered || panes || pc ? new GridLength(0) : star;
+        FillerRow.Height = registered || panes || pc || files ? new GridLength(0) : star;
 
         // The limit is on the scroller, not on the row: an Auto row measures its content without a
         // limit, so the scroller would never learn that it has to scroll.
         PanesScroller.MaxHeight = panesStretch ? double.PositiveInfinity : Math.Max(0, ActualHeight * PanesMaxShare);
+        FilesScroller.MaxHeight = filesStretch ? double.PositiveInfinity : Math.Max(0, ActualHeight * FilesMaxShare);
         PcScroller.MaxHeight = pcStretches ? double.PositiveInfinity : Math.Max(0, ActualHeight * PcMaxShare);
     }
 
@@ -346,11 +387,29 @@ public partial class SidebarView : UserControl
 
         // A double click must not open twice: only the first press counts.
         _pressedPane = e.ClickCount == 1 ? PaneOf(sender) : null;
+        _rowPressedAt = e.GetPosition(this);
+    }
+
+    private void OnPaneRowMove(object sender, MouseEventArgs e)
+    {
+        if (_rowDrag is null && _pressedPane is { } item && ReferenceEquals(item, PaneOf(sender))
+            && TryStartRowDrag(sender, e, item, PaneRowList, PanesBody, PanesDropLine))
+        {
+            _pressedPane = null; // a drag never opens the layout on release
+        }
+
+        MoveRowDrag(e);
     }
 
     private void OnPaneRowLeftUp(object sender, MouseButtonEventArgs e)
     {
         e.Handled = true;
+        if (FinishRowDrag(e))
+        {
+            _pressedPane = null;
+            return;
+        }
+
         var pressed = _pressedPane;
         _pressedPane = null;
         if (_rocker.LeftUp() || _paneRocker)
@@ -387,6 +446,299 @@ public partial class SidebarView : UserControl
             PaneItemContextMenu?.Invoke(item, row);
         }
     }
+
+    // ---- 登録ファイル rows (a click and a right-click, as the 登録ペイン rows) -------------------------------
+
+    private static RegisteredFileItemViewModel? FileOf(object sender) => (sender as FrameworkElement)?.DataContext as RegisteredFileItemViewModel;
+
+    private void OnFileRowLeftDown(object sender, MouseButtonEventArgs e)
+    {
+        e.Handled = true;
+        bool rightHeld = e.RightButton == MouseButtonState.Pressed;
+        _rocker.LeftDown(rightHeld, null); // never arms on these rows; a press without the right button disarms
+        if (rightHeld)
+        {
+            _paneRocker = true; // neither a click nor (on the right release) the menu
+            _pressedFile = null;
+            return;
+        }
+
+        // A double click must not open the file twice: only the first press counts.
+        _pressedFile = e.ClickCount == 1 ? FileOf(sender) : null;
+        _rowPressedAt = e.GetPosition(this);
+    }
+
+    private void OnFileRowMove(object sender, MouseEventArgs e)
+    {
+        if (_rowDrag is null && _pressedFile is { } item && ReferenceEquals(item, FileOf(sender))
+            && TryStartRowDrag(sender, e, item, FileRowList, FilesBody, FilesDropLine))
+        {
+            _pressedFile = null; // a drag never opens the file on release
+        }
+
+        MoveRowDrag(e);
+    }
+
+    private void OnFileRowLeftUp(object sender, MouseButtonEventArgs e)
+    {
+        e.Handled = true;
+        if (FinishRowDrag(e))
+        {
+            _pressedFile = null;
+            return;
+        }
+
+        var pressed = _pressedFile;
+        _pressedFile = null;
+        if (_rocker.LeftUp() || _paneRocker)
+        {
+            return;
+        }
+
+        if (FileOf(sender) is { } item && ReferenceEquals(item, pressed))
+        {
+            FileItemClicked?.Invoke(item);
+        }
+    }
+
+    private void OnFileRowRightUp(object sender, MouseButtonEventArgs e)
+    {
+        e.Handled = true;
+        _pressedFile = null;
+        if (_rocker.RightUp() is { } armed)
+        {
+            ItemExplorerRequested?.Invoke(armed); // a folder row's gesture released here
+            _paneRocker = false;
+            return;
+        }
+
+        if (_paneRocker)
+        {
+            _paneRocker = false;
+            return;
+        }
+
+        if (sender is FrameworkElement row && FileOf(sender) is { } item)
+        {
+            FileItemContextMenu?.Invoke(item, row);
+        }
+    }
+
+    // ---- dragging a 登録ファイル / 登録ペイン row within its section ------------------------------------------
+
+    /// <summary>
+    /// Past the drag distance with the left button held, the pressed <paramref name="item"/> is dragged (no click on
+    /// release): its row takes the mouse capture and the line (or a heading's highlight) shows where it lands. Within
+    /// the section only (no OLE drag: the row is not handed to other apps). True when the drag started.
+    /// </summary>
+    private bool TryStartRowDrag(object sender, MouseEventArgs e, object item, ItemsControl list, FrameworkElement body, FrameworkElement line)
+    {
+        if (e.LeftButton != MouseButtonState.Pressed || sender is not FrameworkElement row)
+        {
+            return false;
+        }
+
+        Vector moved = e.GetPosition(this) - _rowPressedAt;
+        if (!FileDrag.IsDragGesture(moved.X, moved.Y, SystemParameters.MinimumHorizontalDragDistance, SystemParameters.MinimumVerticalDragDistance))
+        {
+            return false;
+        }
+
+        var drag = new RowDrag(item, row, list, body, line);
+        _rowDrag = drag;
+        row.Opacity = 0.5;
+        if (!row.CaptureMouse())
+        {
+            EndRowDrag();
+        }
+
+        return true;
+    }
+
+    private void MoveRowDrag(MouseEventArgs e)
+    {
+        if (_rowDrag is { } drag)
+        {
+            drag.Target = ShowRowTarget(drag.List, drag.Body, drag.Line, e.GetPosition(drag.Body), refuseOutside: true);
+        }
+    }
+
+    /// <summary>The release of a row drag: the row goes where the line (or the heading) said. False when no row was dragged.</summary>
+    private bool FinishRowDrag(MouseButtonEventArgs e)
+    {
+        if (_rowDrag is not { } drag)
+        {
+            return false;
+        }
+
+        int? target = ShowRowTarget(drag.List, drag.Body, drag.Line, e.GetPosition(drag.Body), refuseOutside: true);
+        EndRowDrag();
+        _rocker.LeftUp();
+        if (target is int index)
+        {
+            switch (drag.Item)
+            {
+                case RegisteredFileItemViewModel file:
+                    FileMoveRequested?.Invoke(file, index);
+                    break;
+                case RegisteredPaneItemViewModel pane:
+                    PaneMoveRequested?.Invoke(pane, index);
+                    break;
+            }
+        }
+
+        return true;
+    }
+
+    /// <summary>The capture went elsewhere (another window, Alt + Tab, a menu) before the release: the row stays.</summary>
+    private void OnRowDragLostCapture(object sender, MouseEventArgs e)
+    {
+        if (_rowDrag is { } drag && ReferenceEquals(drag.Row, sender))
+        {
+            EndRowDrag();
+        }
+    }
+
+    private void EndRowDrag()
+    {
+        if (_rowDrag is not { } drag)
+        {
+            return;
+        }
+
+        _rowDrag = null; // first: releasing the capture raises LostMouseCapture
+        drag.Row.Opacity = 1;
+        drag.Line.Visibility = Visibility.Collapsed;
+        MarkDropHeading(null);
+        if (drag.Row.IsMouseCaptured)
+        {
+            drag.Row.ReleaseMouseCapture();
+        }
+    }
+
+    /// <summary>Highlights the 登録グループ heading a dragged row would go into (null: none).</summary>
+    private void MarkDropHeading(SidebarGroupViewModel? heading)
+    {
+        if (ReferenceEquals(heading, _dropHeading))
+        {
+            return;
+        }
+
+        if (_dropHeading is not null)
+        {
+            _dropHeading.IsDropTarget = false;
+        }
+
+        _dropHeading = heading;
+        if (heading is not null)
+        {
+            heading.IsDropTarget = true;
+        }
+    }
+
+    /// <summary>
+    /// Share of a 登録フォルダ row's height, at its top and at its bottom, where a drag that registers is between the
+    /// rows (it lands there) instead of on the folder (into which it is moved or copied).
+    /// </summary>
+    private const double RowEdgeShare = 0.25;
+
+    /// <summary>
+    /// A drag that registers is over the 登録ファイル or 登録フォルダ section (<paramref name="kind"/>): shows where
+    /// it lands as a row drag would (the line, or a heading's highlight) and gives the insertion index of the
+    /// section's rows (<see cref="MainViewModel.RegisteredFileRows"/> / <see cref="MainViewModel.RegisteredRows"/>; null:
+    /// over the header, no rows or the section folded: after the others) and the name of the group it goes into (null: none).
+    /// </summary>
+    public string? ShowRegisterDropTarget(RegisteredSectionKind kind, DragEventArgs e, out int? insertIndex)
+    {
+        bool files = kind == RegisteredSectionKind.Files;
+        var list = files ? FileRowList : Rows;
+        var body = files ? FilesBody : RegisteredBody;
+        bool expanded = files ? _vm?.FilesSection.IsExpanded == true : _vm?.RegisteredSection.IsExpanded == true;
+        HideRegisterDropTargets(); // the other section's line
+        insertIndex = expanded ? ShowRowTarget(list, body, files ? FilesDropLine : DropLine, e.GetPosition(body), refuseOutside: true) : null;
+        if (insertIndex is not int index || _vm is null)
+        {
+            HideRegisterDropTargets();
+            return null;
+        }
+
+        // the group of the row above the drop (a heading: that group), as RegisteredGrouping.Drop decides
+        for (int i = index - 1; i >= 0; i--)
+        {
+            if (list.Items[i] is SidebarGroupViewModel heading)
+            {
+                return heading.Name;
+            }
+
+            string? entryId = list.Items[i] switch
+            {
+                RegisteredFileItemViewModel file => file.Id,
+                SidebarItemViewModel folder => folder.Id,
+                _ => null,
+            };
+            if (entryId is not null)
+            {
+                return _vm.RegisteredGroupIdOf(kind, entryId) is { } id
+                    ? _vm.RegisteredGroupsOf(kind).FirstOrDefault(g => g.Id == id)?.Name
+                    : null;
+            }
+        }
+
+        return null;
+    }
+
+    /// <summary>Hides what <see cref="ShowRegisterDropTarget"/> showed (not while a row of a section is dragged: its own line).</summary>
+    public void HideRegisterDropTargets()
+    {
+        if (_rowDrag is not null || _drag is not null)
+        {
+            return;
+        }
+
+        FilesDropLine.Visibility = Visibility.Collapsed;
+        DropLine.Visibility = Visibility.Collapsed;
+        MarkDropHeading(null);
+    }
+
+    /// <summary>
+    /// The pointer of <paramref name="e"/> is on the top or bottom edge of a 登録フォルダ row (<see cref="RowEdgeShare"/>):
+    /// a drag that registers lands between the rows there, not in the folder. False while the section is folded.
+    /// </summary>
+    public bool IsBetweenRegisteredRows(DragEventArgs e)
+    {
+        if (_vm?.RegisteredSection.IsExpanded != true)
+        {
+            return false;
+        }
+
+        Point p = e.GetPosition(RegisteredBody);
+        if (p.X < 0 || p.X > RegisteredBody.ActualWidth || p.Y < 0 || p.Y > RegisteredBody.ActualHeight)
+        {
+            return false;
+        }
+
+        for (int i = 0; i < Rows.Items.Count; i++)
+        {
+            if (Rows.ItemContainerGenerator.ContainerFromIndex(i) is not FrameworkElement { DataContext: SidebarItemViewModel } container)
+            {
+                continue;
+            }
+
+            double top = container.TranslatePoint(new Point(0, 0), RegisteredBody).Y;
+            double bottom = top + container.ActualHeight;
+            if (p.Y >= top && p.Y < bottom)
+            {
+                double edge = container.ActualHeight * RowEdgeShare;
+                return p.Y - top < edge || bottom - p.Y <= edge;
+            }
+        }
+
+        return false;
+    }
+
+    /// <summary><paramref name="node"/> is the 登録ファイル section (its header or body): a drop there registers files (<c>MainWindow.IsInFilesArea</c>).</summary>
+    public bool IsFilesArea(DependencyObject node) =>
+        ReferenceEquals(node, FilesBody) || ReferenceEquals(node, FilesHeader);
 
     // ---- 登録グループ headings and the sections' blank area ---------------------------------------------
 
@@ -431,8 +783,12 @@ public partial class SidebarView : UserControl
         }
 
         _pressedGroup = null; // a drag never folds the group on release
-        bool folders = group.Section == RegisteredSectionKind.Folders;
-        drag = new GroupDrag(group, row, folders ? Rows : PaneRowList, folders ? RegisteredBody : PanesBody, folders ? DropLine : PanesDropLine);
+        drag = group.Section switch
+        {
+            RegisteredSectionKind.Folders => new GroupDrag(group, row, Rows, RegisteredBody, DropLine),
+            RegisteredSectionKind.Files => new GroupDrag(group, row, FileRowList, FilesBody, FilesDropLine),
+            _ => new GroupDrag(group, row, PaneRowList, PanesBody, PanesDropLine),
+        };
         _groupDrag = drag;
         row.Opacity = 0.5;
         if (!row.CaptureMouse())
@@ -563,6 +919,8 @@ public partial class SidebarView : UserControl
 
     private void OnPanesAreaRightUp(object sender, MouseButtonEventArgs e) => AreaRightUp(RegisteredSectionKind.Panes, sender, e);
 
+    private void OnFilesAreaRightUp(object sender, MouseButtonEventArgs e) => AreaRightUp(RegisteredSectionKind.Files, sender, e);
+
     /// <summary>A right-click on a section's header or on the blank area around its rows (the rows handle their own).</summary>
     private void AreaRightUp(RegisteredSectionKind kind, object sender, MouseButtonEventArgs e)
     {
@@ -653,6 +1011,7 @@ public partial class SidebarView : UserControl
             _drag = null;
             item.IsDragged = false;
             DropLine.Visibility = Visibility.Collapsed;
+            MarkDropHeading(null);
         }
 
         return drag.DropIndex;
@@ -684,6 +1043,7 @@ public partial class SidebarView : UserControl
         _drag!.Inside = false;
         _drag.Target = null;
         DropLine.Visibility = Visibility.Collapsed;
+        MarkDropHeading(null);
     }
 
     private void OnReorderDrop(object sender, DragEventArgs e)
@@ -717,23 +1077,46 @@ public partial class SidebarView : UserControl
     /// </summary>
     private void ShowTarget(Point p)
     {
-        if (_drag is not { } drag)
+        if (_drag is { } drag)
         {
-            return;
+            drag.Target = ShowRowTarget(Rows, RegisteredBody, DropLine, p);
         }
+        else
+        {
+            MarkDropHeading(null);
+        }
+    }
 
-        int count = Rows.Items.Count;
+    /// <summary>
+    /// The insertion index among the rows of <paramref name="list"/> for a drop at <paramref name="p"/> (coordinates of
+    /// <paramref name="body"/>, which the line is placed in): before the row whose upper half the pointer is on or
+    /// above, else after the last row; null without rows. Over a 登録グループ heading (anywhere on it, also a folded
+    /// one) the row goes first into that group: the index right below the heading, shown by highlighting the heading
+    /// instead of the line. The line never leaves the body. A file row dragged out of
+    /// its section (<paramref name="refuseOutside"/>: the capture follows the pointer anywhere) lands nowhere.
+    /// </summary>
+    private int? ShowRowTarget(ItemsControl list, FrameworkElement body, FrameworkElement line, Point p, bool refuseOutside = false)
+    {
+        int count = list.Items.Count;
         int index = count;
         double lineY = 0;
+        SidebarGroupViewModel? heading = null;
         for (int i = 0; i < count; i++)
         {
-            if (Rows.ItemContainerGenerator.ContainerFromIndex(i) is not FrameworkElement container)
+            if (list.ItemContainerGenerator.ContainerFromIndex(i) is not FrameworkElement container)
             {
                 continue;
             }
 
-            Point top = container.TranslatePoint(new Point(0, 0), RegisteredBody);
+            Point top = container.TranslatePoint(new Point(0, 0), body);
             lineY = top.Y + container.ActualHeight;
+            if (container.DataContext is SidebarGroupViewModel group && p.Y >= top.Y && p.Y < lineY)
+            {
+                heading = group;
+                index = i + 1;
+                break;
+            }
+
             if (p.Y < top.Y + (container.ActualHeight / 2))
             {
                 index = i;
@@ -742,15 +1125,18 @@ public partial class SidebarView : UserControl
             }
         }
 
-        drag.Target = count == 0 ? null : index;
-        if (drag.Target is null || lineY < 0 || lineY > RegisteredBody.ActualHeight)
+        bool outside = refuseOutside && (p.X < 0 || p.X > body.ActualWidth || p.Y < 0 || p.Y > body.ActualHeight);
+        int? target = count == 0 || outside ? null : index;
+        MarkDropHeading(target is null ? null : heading);
+        if (target is null || heading is not null || lineY < 0 || lineY > body.ActualHeight)
         {
-            DropLine.Visibility = Visibility.Collapsed;
-            return;
+            line.Visibility = Visibility.Collapsed;
+            return target;
         }
 
-        DropLine.Margin = new Thickness(8, Math.Max(0, lineY - 1), 8, 0);
-        DropLine.Visibility = Visibility.Visible;
+        line.Margin = new Thickness(8, Math.Max(0, lineY - 1), 8, 0);
+        line.Visibility = Visibility.Visible;
+        return target;
     }
 
     /// <summary>A 登録グループ heading being dragged: its row (with the capture), its section's list, body and drop line.</summary>
@@ -767,6 +1153,23 @@ public partial class SidebarView : UserControl
         public FrameworkElement Line { get; } = line;
 
         /// <summary>Where the group lands (null: outside the section's rows, the drop changes nothing).</summary>
+        public int? Target { get; set; }
+    }
+
+    /// <summary>A 登録ファイル / 登録ペイン row being dragged within its section: the row (with the capture), its section's list, body and line.</summary>
+    private sealed class RowDrag(object item, FrameworkElement row, ItemsControl list, FrameworkElement body, FrameworkElement line)
+    {
+        public object Item { get; } = item;
+
+        public FrameworkElement Row { get; } = row;
+
+        public ItemsControl List { get; } = list;
+
+        public FrameworkElement Body { get; } = body;
+
+        public FrameworkElement Line { get; } = line;
+
+        /// <summary>The insertion index (null: outside the section's rows, the release changes nothing).</summary>
         public int? Target { get; set; }
     }
 

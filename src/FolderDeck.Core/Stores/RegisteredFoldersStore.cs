@@ -43,18 +43,30 @@ public sealed record RegisterSummary(IReadOnlyList<RegisterResult> Results)
     }
 }
 
-/// <summary>registered_folders.json (same format as imgtool).</summary>
+/// <summary>
+/// registered_folders.json (same format as imgtool). The same store keeps 登録ファイル in
+/// registered_files.json (<see cref="FilesFileName"/>, <see cref="PathKind.File"/>): same format, only
+/// what <see cref="Register"/> accepts differs.
+/// </summary>
 public sealed class RegisteredFoldersStore : StoreBase, IRegisteredGroupStore
 {
     public const string DefaultFileName = "registered_folders.json";
 
+    /// <summary>登録ファイル (files opened straight from the sidebar).</summary>
+    public const string FilesFileName = "registered_files.json";
+
     private readonly List<RegisteredFolder> _folders = [];
     private readonly RegisteredGroupList _groups = new();
 
-    public RegisteredFoldersStore(string filePath, IClock clock)
+    /// <param name="kind"><see cref="PathKind.Folder"/> (登録フォルダ) or <see cref="PathKind.File"/> (登録ファイル): what <see cref="Register"/> accepts.</param>
+    public RegisteredFoldersStore(string filePath, IClock clock, PathKind kind = PathKind.Folder)
         : base(filePath, clock)
     {
+        Kind = kind == PathKind.File ? PathKind.File : PathKind.Folder;
     }
+
+    /// <summary>What this store registers: folders or files.</summary>
+    public PathKind Kind { get; }
 
     public IReadOnlyList<RegisteredFolder> Folders
     {
@@ -223,8 +235,8 @@ public sealed class RegisteredFoldersStore : StoreBase, IRegisteredGroupStore
     }
 
     /// <summary>
-    /// Registers one input following §10.1: clean, validate, normalize, check the folder exists,
-    /// skip duplicates. Blocks on I/O: call off the UI thread.
+    /// Registers one input following §10.1: clean, validate, normalize, check the folder (a file
+    /// store: the file) exists, skip duplicates. Blocks on I/O: call off the UI thread.
     /// </summary>
     public RegisterResult Register(string rawInput, IFileSystem fs, bool save = true)
     {
@@ -233,9 +245,10 @@ public sealed class RegisteredFoldersStore : StoreBase, IRegisteredGroupStore
             return new RegisterResult(RegisterOutcome.Invalid, rawInput, null, error, null);
         }
 
-        if (fs.GetKind(normalized) != PathKind.Folder)
+        if (fs.GetKind(normalized) != Kind)
         {
-            return new RegisterResult(RegisterOutcome.NotFound, rawInput, normalized, string.Format(PathTools.MsgFolderNotFound, normalized), null);
+            string message = Kind == PathKind.File ? PathTools.MsgFileNotFound : PathTools.MsgFolderNotFound;
+            return new RegisterResult(RegisterOutcome.NotFound, rawInput, normalized, string.Format(message, normalized), null);
         }
 
         RegisteredFolder? existing = FindByPath(normalized);
@@ -405,6 +418,64 @@ public sealed class RegisteredFoldersStore : StoreBase, IRegisteredGroupStore
         }
 
         return changed;
+    }
+
+    /// <summary>
+    /// A drop on the section put <paramref name="ids"/> (registered by it, or found registered) at
+    /// <paramref name="insertIndex"/> of the rows the drop saw (<see cref="RegisteredGrouping.Arrange"/>, 0…Count; the
+    /// entries of <paramref name="newIds"/> were not listed yet). They go there one after the other, each into the
+    /// group of the row above it (<see cref="RegisteredGrouping.Drop"/>: a heading, first in that group). True when
+    /// any group or the order changed (saved).
+    /// </summary>
+    public bool PlaceDropped(IReadOnlyList<string> ids, IReadOnlySet<string> newIds, int insertIndex)
+    {
+        // The new entries are listed now (last of those in no group): the index is read again among today's rows,
+        // skipping them.
+        var before = RegisteredGrouping.Arrange(GroupedEntries, Groups);
+        int index = before.Count;
+        for (int i = 0, seen = 0; i < before.Count; i++)
+        {
+            if (seen == insertIndex)
+            {
+                index = i;
+                break;
+            }
+
+            if (before[i].ItemId is not { } rowId || !newIds.Contains(rowId))
+            {
+                seen++;
+            }
+        }
+
+        bool moved = false;
+        foreach (string id in ids.Distinct(StringComparer.Ordinal))
+        {
+            var entries = GroupedEntries;
+            var rows = RegisteredGrouping.Arrange(entries, Groups);
+            if (RegisteredGrouping.Drop(rows, entries, id, index) is not { } drop)
+            {
+                continue;
+            }
+
+            moved |= SetGroupChanged(id, drop.GroupId) | Reorder(drop.Order);
+            var placed = RegisteredGrouping.Arrange(GroupedEntries, Groups);
+            for (int i = 0; i < placed.Count; i++)
+            {
+                if (placed[i].ItemId == id)
+                {
+                    index = i + 1; // the next one goes right after it
+                    break;
+                }
+            }
+        }
+
+        return moved;
+    }
+
+    private bool SetGroupChanged(string id, string? groupId)
+    {
+        string? was = FindById(id)?.GroupId;
+        return SetGroup(id, groupId) && !string.Equals(was, groupId, StringComparison.Ordinal);
     }
 
     protected override byte[] Serialize()

@@ -29,6 +29,11 @@ public sealed partial class MainViewModel
             moved = true;
         }
 
+        if (_services.Stores.Files.Repath(oldPath, newPath) > 0)
+        {
+            RefreshRegisteredFiles(); // the files under a renamed or moved folder go along
+        }
+
         if (_services.Stores.Panes.Repath(oldPath, newPath))
         {
             RefreshRegisteredPanes(); // their tooltips name the folders

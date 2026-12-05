@@ -73,6 +73,27 @@ public class RegisteredGroupingTests
     }
 
     [Fact]
+    public void PlaceDropped_PutsNewAndRegisteredOnesWhereTheDropWas_CountingTheRowsItSaw()
+    {
+        using var tmp = new TempDir();
+        var store = new RegisteredFoldersStore(tmp.Combine("registered_folders.json"), FakeClock.Fixed());
+        store.Load();
+        string Reg(string name) => store.Register(tmp.MakeDir(name), RealFileSystem.Instance).Folder!.Id;
+        string x = Reg("x"), y = Reg("y"), z = Reg("z");
+        string g = store.AddGroup("仕事");
+        store.SetGroup(y, g);
+        store.SetGroup(z, g);
+        string Rows() => Text(RegisteredGrouping.Arrange(store.GroupedEntries, store.Groups))
+            .Replace(x, "x").Replace(y, "y").Replace(z, "z").Replace(g, "g");
+        Assert.Equal("x [g] y z", Rows()); // what the drop saw: released between y and z (index 3)
+
+        string n1 = Reg("n1"), n2 = Reg("n2"); // listed now after x, in no group
+        Assert.True(store.PlaceDropped([n1, n2, x], new HashSet<string> { n1, n2 }, 3));
+
+        Assert.Equal("[g] y n1 n2 x z", Rows().Replace(n1, "n1").Replace(n2, "n2"));
+    }
+
+    [Fact]
     public void MoveGroup_ReordersTheGroups_KeepsTheOrderAcrossReload_AndRefusesNoMoves()
     {
         using var tmp = new TempDir();
