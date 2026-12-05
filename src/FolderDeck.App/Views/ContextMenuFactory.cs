@@ -113,6 +113,12 @@ public sealed class ContextMenuFactory
         // ネットワーク and a computer (\\server) are places, not folders: nothing is copied, pasted,
         // registered or opened in a terminal there; ネットワーク has no path to copy either.
         bool network = NetworkPaths.IsVirtual(item.Path);
+
+        // ごみ箱 (the PC section's row) and everything in it: read-only but for 元の場所に戻す and
+        // 完全に削除 of a deleted item itself; no pin, registration, terminal or Explorer's menu
+        // (whose 削除 / 名前の変更 on a $R file would go around these rules).
+        bool binRoot = RecycleBinPaths.IsRoot(item.Path);
+        bool inBin = RecycleBinPaths.IsInBin(item.Path);
         var entries = new List<MenuEntry>();
 
         // The keys act on the selection: shown only when this card is the whole of it (a right click
@@ -128,12 +134,12 @@ public sealed class ContextMenuFactory
             _ = card is not null ? _vm.ActivateCardAsync(card) : _vm.OpenItemAsync(item);
         }, IsDefault: true, Keys: keys ? ShortcutId.Open : null));
         entries.Add(new("エクスプローラーで表示", ExplorerGlyph, !disabled || drive, () => _ = _vm.ShowInExplorerAsync(item)));
-        if (!NetworkPaths.IsRoot(item.Path))
+        if (!NetworkPaths.IsRoot(item.Path) && !binRoot)
         {
             entries.Add(new("パスをコピー", CopyGlyph, !disabled || drive, () => _vm.CopyPath(item)));
         }
 
-        if (!network)
+        if (!network && !binRoot)
         {
             AddClipboardEntries(entries, [item], item, keys: keys);
         }
@@ -149,19 +155,19 @@ public sealed class ContextMenuFactory
         // file in the folder it is in. Not for an item that cannot be used now (missing, no answer, a
         // drive that is not connected): the program would only fail.
         string openInFolder = item.IsFolder ? item.Path : PathTools.ParentOf(item.Path);
-        if (!disabled && !network && openInFolder.Length > 0)
+        if (!disabled && !network && !inBin && openInFolder.Length > 0)
         {
             AddOpenInEntries(entries, openInFolder);
         }
 
         bool pinned = _vm.IsPinned(item.Path);
-        bool canRegister = item.IsFolder && !network && item.Context != ItemContext.Sidebar && !_vm.IsRegistered(item.Path);
-        if (!drive || canRegister)
+        bool canRegister = item.IsFolder && !network && !inBin && item.Context != ItemContext.Sidebar && !_vm.IsRegistered(item.Path);
+        if ((!drive && !inBin) || canRegister)
         {
             entries.Add(MenuEntry.Separator);
         }
 
-        if (!drive)
+        if (!drive && !inBin)
         {
             entries.Add(new(pinned ? "ピン留めを外す" : "ピン留めする", pinned ? UnpinGlyph : PinGlyph, !disabled, () => _vm.TogglePin(item)));
         }
@@ -193,6 +199,17 @@ public sealed class ContextMenuFactory
             }
         }
 
+        if (MainViewModel.IsBinItem(item))
+        {
+            AddBinEntries(entries, [item], keys);
+        }
+
+        if (binRoot)
+        {
+            entries.Add(MenuEntry.Separator);
+            entries.Add(EmptyBinEntry());
+        }
+
         if (registered is not null)
         {
             // Also for a missing folder: that is how it gets off the sidebar.
@@ -221,7 +238,7 @@ public sealed class ContextMenuFactory
         }
 
         // Not on a drive row: a drive's menu would offer フォーマット.
-        nativePaths = drive ? null : [item.Path];
+        nativePaths = drive || inBin ? null : [item.Path];
         nativeEnabled = !disabled && TransferRules.IsTransferable(item.Path);
         return entries;
     }
@@ -242,9 +259,15 @@ public sealed class ContextMenuFactory
         // 「…で開く」 for the folder the selection is in (always one inside a folder tab; the cards
         // of 最近の履歴 / よく使う項目 may be in several, then there is none to offer), as for one
         // file. Not when an item of it cannot be used now (as for one item).
-        if (OneParentOf(group) is { } parent)
+        bool inBin = group.Any(i => RecycleBinPaths.IsInBin(i.Path));
+        if (!inBin && OneParentOf(group) is { } parent)
         {
             AddOpenInEntries(entries, parent);
+        }
+
+        if (group.All(MainViewModel.IsBinItem))
+        {
+            AddBinEntries(entries, group, keys: true);
         }
 
         if (group.All(MainViewModel.CanDelete))
@@ -260,10 +283,33 @@ public sealed class ContextMenuFactory
 
         // Explorer's menu of the whole selection (one menu for every item, as with a selection in
         // Explorer): only when every item is usable and not a root.
-        nativePaths = group.Select(i => i.Path).ToList();
+        nativePaths = inBin ? null : group.Select(i => i.Path).ToList();
         nativeEnabled = group.All(MainViewModel.CanCopy);
         return entries;
     }
+
+    /// <summary>元の場所に戻す and 完全に削除 of deleted items (the top of ごみ箱). <paramref name="keys"/>: they are the selection (Delete deletes them for good).</summary>
+    private void AddBinEntries(List<MenuEntry> entries, IReadOnlyList<ItemRef> items, bool keys)
+    {
+        entries.Add(MenuEntry.Separator);
+        entries.Add(new("元の場所に戻す", RestoreGlyph, !_vm.IsFileOperationRunning, () =>
+        {
+            BeforeNavigate?.Invoke(); // the reload replaces the cascade
+            _ = _vm.RestoreFromBinAsync(items);
+        }));
+        entries.Add(new("完全に削除", DeleteGlyph, !_vm.IsFileOperationRunning, () =>
+        {
+            BeforeNavigate?.Invoke(); // the confirmation and the reload replace the cascade
+            _ = _vm.DeleteForeverAsync(items);
+        }, Keys: keys ? ShortcutId.Delete : null));
+    }
+
+    /// <summary>ごみ箱を空にする (after its own confirmation).</summary>
+    private MenuEntry EmptyBinEntry() => new("ごみ箱を空にする", DeleteGlyph, !_vm.IsFileOperationRunning, () =>
+    {
+        BeforeNavigate?.Invoke();
+        _ = _vm.EmptyRecycleBinAsync();
+    });
 
     /// <summary>
     /// The one folder every item of <paramref name="group"/> is in, or null when they are in several,
@@ -490,6 +536,12 @@ public sealed class ContextMenuFactory
         AddDuplicateEntries(entries, files: null);
         entries.Add(new("最新の情報に更新", RefreshGlyph, true, () => _vm.RefreshCommand.Execute(null), Keys: ShortcutId.Refresh));
         AddPaneEntries(entries);
+
+        if (_vm.HasTab && _vm.ActivePane.IsRecycleBinPlace)
+        {
+            entries.Add(MenuEntry.Separator);
+            entries.Add(EmptyBinEntry());
+        }
 
         if (shown is not null)
         {
@@ -1042,6 +1094,7 @@ public sealed class ContextMenuFactory
     private const string PasteGlyph = "\uE77F";
     private const string RefreshGlyph = "\uE72C";
     private const string DeleteGlyph = "\uE74D"; // Delete
+    private const string RestoreGlyph = "\uE777"; // UpdateRestore (元の場所に戻す)
     private const string RenameGlyph = "\uE8AC"; // Rename
     private const string NewFolderGlyph = "\uE8F4"; // NewFolder
     private const string ImageGlyph = "\uE91B"; // Photo

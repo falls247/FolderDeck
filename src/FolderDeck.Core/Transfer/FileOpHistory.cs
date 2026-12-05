@@ -18,6 +18,9 @@ public enum FileOpKind
 
     /// <summary>A clipboard image saved as a PNG file (undone: the file goes to the Recycle Bin).</summary>
     ImageSaved,
+
+    /// <summary>Items put back from the ごみ箱 tab (「元の場所に戻す」; undone: they go to the Recycle Bin again).</summary>
+    Restore,
 }
 
 /// <summary>The item now at <see cref="Target"/> was at <see cref="Path"/> (a rename or a move).</summary>
@@ -53,6 +56,7 @@ public sealed record FileOpStep(FileOpKind Kind, IReadOnlyList<PathMove> Moved, 
         FileOpKind.MoveAndCopy => "移動・コピー",
         FileOpKind.Shortcut => "ショートカットの作成",
         FileOpKind.ImageSaved => "画像の保存",
+        FileOpKind.Restore => "元の場所に戻す",
         _ => "削除",
     };
 
@@ -69,6 +73,10 @@ public sealed record FileOpStep(FileOpKind Kind, IReadOnlyList<PathMove> Moved, 
     public static FileOpStep ImageSaved(string path) => new(FileOpKind.ImageSaved, [], [path], []);
 
     public static FileOpStep Deleted(IEnumerable<BinEntry> binned) => new(FileOpKind.Delete, [], [], binned.ToList());
+
+    /// <summary>Items put back from the Recycle Bin (their original paths): undone like a copy, by recycling them again.</summary>
+    public static FileOpStep Restored(IEnumerable<BinEntry> restored) =>
+        new(FileOpKind.Restore, [], restored.Select(e => e.Original).Distinct(PathTools.Comparer).ToList(), []);
 
     /// <summary>A paste or a drop: the items moved (from, to) and the copies made.</summary>
     public static FileOpStep Transferred(IEnumerable<PathMove> moved, IEnumerable<string> copied)

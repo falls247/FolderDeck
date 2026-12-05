@@ -53,8 +53,9 @@ public sealed class FolderListingCache
     public IFileSystem FileSystem => _fs;
 
     /// <summary>
-    /// Lists ネットワーク and the computers on it (<see cref="NetworkPaths.IsVirtual"/>) instead of the
-    /// file system; null = those paths are listed as any path (and fail). Set once, before use.
+    /// Lists ネットワーク and the computers on it (<see cref="NetworkPaths.IsVirtual"/>) and ごみ箱
+    /// (<see cref="RecycleBinPaths.Root"/>) instead of the file system; null = those paths are listed
+    /// as any path (and fail). Set once, before use.
     /// </summary>
     public IVirtualFolderSource? VirtualFolders { get; init; }
 
@@ -168,7 +169,7 @@ public sealed class FolderListingCache
     private async Task<FolderListing> RunAsync(InFlight flight)
     {
         var token = flight.Cts.Token;
-        if (VirtualFolders is { } source && NetworkPaths.IsVirtual(flight.Path))
+        if (VirtualFolders is { } source && (NetworkPaths.IsVirtual(flight.Path) || RecycleBinPaths.IsRoot(flight.Path)))
         {
             // Not a volume: the throttle (one listing per drive or share) does not apply.
             return await source.ListAsync(flight.Path, token).ConfigureAwait(false);

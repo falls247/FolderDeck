@@ -25,7 +25,7 @@ public sealed class AppServices : IDisposable
         Stores = stores;
         _filter = stores.Settings.Current.ToListingFilter();
         Network = new NetworkBrowser(() => stores.History.Items.Select(i => i.Path));
-        Listings = new FolderListingCache(FileSystem, () => _filter) { VirtualFolders = Network };
+        Listings = new FolderListingCache(FileSystem, () => _filter) { VirtualFolders = new VirtualFolders(Network, RecycleBin) };
         Thumbnails = new ThumbnailService(
             Path.Combine(stores.DataDirectory, ThumbCacheFolderName),
             stores.Settings.Current.ThumbCacheMb * 1024L * 1024L,
@@ -57,6 +57,9 @@ public sealed class AppServices : IDisposable
 
     /// <summary>Lists ネットワーク and the shares of a computer (through <see cref="Listings"/>).</summary>
     public NetworkBrowser Network { get; }
+
+    /// <summary>Lists ごみ箱 (through <see cref="Listings"/>) and knows where each listed item came from.</summary>
+    public RecycleBinSource RecycleBin { get; } = new();
 
     /// <summary>The folders shortcuts (.lnk) lead to: a link to a folder opens and expands as that folder.</summary>
     public LinkTargets Links { get; } = new();
