@@ -120,7 +120,11 @@ public static class RecycleBin
     /// An item is restored only when the shell reported it at its original path and the disk agrees
     /// (<see cref="FileTransfer.MoveBackSink"/>). The task never faults.
     /// </summary>
-    public static Task<RestoreResult> RestoreAsync(IReadOnlyList<BinEntry> items, nint owner)
+    /// <param name="createFolders">
+    /// True for 「元の場所に戻す」 of the ごみ箱 tab: an original folder that is gone is made again first
+    /// (as Explorer does). False for the app's undo / redo, which leaves such an item in the bin.
+    /// </param>
+    public static Task<RestoreResult> RestoreAsync(IReadOnlyList<BinEntry> items, nint owner, bool createFolders = false)
     {
         BinEntry[] batch = items.ToArray();
         if (batch.Length == 0)
@@ -130,7 +134,7 @@ public static class RecycleBin
 
         return StaThread.Run(
             "FolderDeck restore",
-            () => LogRestore(Restore(batch, owner)),
+            () => LogRestore(Restore(batch, owner, createFolders)),
             ex =>
             {
                 AppLog.Warn($"Restore failed: {batch[0].Original} (+{batch.Length - 1})", ex);
@@ -138,7 +142,7 @@ public static class RecycleBin
             });
     }
 
-    private static unsafe RestoreResult Restore(BinEntry[] items, nint owner)
+    private static unsafe RestoreResult Restore(BinEntry[] items, nint owner, bool createFolders)
     {
         var comObjects = new List<object>();
         var buffers = new List<nint>(); // the names stay allocated until the operation has run
@@ -163,6 +167,11 @@ public static class RecycleBin
             {
                 string folder = PathTools.ParentOf(e.Original);
                 string name = Path.GetFileName(PathTools.TrimTrailingSeparators(e.Original));
+                if (createFolders && name.Length > 0 && folder.Length > 0 && !Directory.Exists(folder) && ShellInterop.Exists(e.BinPath))
+                {
+                    TryCreateFolder(folder);
+                }
+
                 if (name.Length == 0 || ShellInterop.Exists(e.Original) || !Directory.Exists(folder) || !ShellInterop.Exists(e.BinPath))
                 {
                     continue;
@@ -234,6 +243,134 @@ public static class RecycleBin
             }
 
             return new RestoreResult(requested, done, canceled, error);
+        }
+    }
+
+    /// <summary>
+    /// 「完全に削除」 of the ごみ箱 tab: deletes deleted items for good, in one operation (the app has
+    /// asked first, so the shell does not). Only items of the Recycle Bin (<see cref="RecycleBinPaths.IsTopItem"/>)
+    /// are ever passed to the shell; anything else is left alone, so this never destroys an item that
+    /// is not already in the bin. Returns the $R paths that are gone afterwards. The task never faults.
+    /// </summary>
+    public static Task<IReadOnlyList<string>> DeleteForeverAsync(IReadOnlyList<string> binPaths, nint owner)
+    {
+        string[] batch = binPaths.Where(RecycleBinPaths.IsTopItem).Distinct(PathTools.Comparer).ToArray();
+        if (batch.Length == 0)
+        {
+            return Task.FromResult<IReadOnlyList<string>>([]);
+        }
+
+        return StaThread.Run<IReadOnlyList<string>>(
+            "FolderDeck delete forever",
+            () => DeleteForever(batch, owner),
+            ex =>
+            {
+                AppLog.Warn($"Delete forever failed: {batch[0]} (+{batch.Length - 1})", ex);
+                return batch.Where(b => !ShellInterop.Exists(b)).ToList();
+            });
+    }
+
+    /// <summary>
+    /// 「ごみ箱を空にする」: empties the Recycle Bin of every drive (<c>SHEmptyRecycleBin</c>, the shell's
+    /// progress but not its question: the app has asked). Error text, or null when it was emptied.
+    /// </summary>
+    public static Task<string?> EmptyAsync(nint owner) =>
+        StaThread.Run<string?>(
+            "FolderDeck empty bin",
+            () =>
+            {
+                HRESULT hr = PInvoke.SHEmptyRecycleBin(new HWND(owner), null, SherbNoConfirmation);
+
+                // An empty bin answers E_UNEXPECTED on some versions: nothing to do is not an error.
+                string? error = hr.Succeeded || hr.Value == unchecked((int)0x8000FFFF) || FileTransfer.IsCancel(hr.Value)
+                    ? null
+                    : Marshal.GetExceptionForHR(hr.Value)?.Message?.TrimEnd('。', '.') ?? "ごみ箱を空にできませんでした";
+                AppLog.Info($"Empty the Recycle Bin: 0x{hr.Value:X8}");
+                return error;
+            },
+            ex =>
+            {
+                AppLog.Warn("Empty the Recycle Bin failed", ex);
+                return ex.Message;
+            });
+
+    /// <summary><c>SHERB_NOCONFIRMATION</c>.</summary>
+    private const uint SherbNoConfirmation = 0x1;
+
+    private static List<string> DeleteForever(string[] binPaths, nint owner)
+    {
+        var comObjects = new List<object>();
+        object? operationObject = null;
+        try
+        {
+            IShellItem? bin = null;
+            if (ShellFileOps.ItemFromParsingName("shell:RecycleBinFolder", out _) is { } binFolder)
+            {
+                bin = binFolder;
+                comObjects.Add(binFolder);
+            }
+
+            // No FOFX_RECYCLEONDELETE and no FOF_ALLOWUNDO: the items are already in the bin.
+            var operation = ShellFileOps.NewOperation(FILEOPERATION_FLAGS.FOF_NOCONFIRMATION | FILEOPERATION_FLAGS.FOF_NO_CONNECTED_ELEMENTS, owner);
+            operationObject = operation;
+            int queued = 0;
+            foreach (string binPath in binPaths)
+            {
+                if (!ShellInterop.Exists(binPath) || BinItem(bin, binPath) is not { } item)
+                {
+                    continue;
+                }
+
+                comObjects.Add(item);
+                operation.DeleteItem(item, null);
+                queued++;
+            }
+
+            if (queued > 0)
+            {
+                ShellFileOps.Perform(operation);
+            }
+        }
+        catch (Exception ex) when (ex is COMException or InvalidCastException or ArgumentException or UnauthorizedAccessException or IOException)
+        {
+            AppLog.Warn($"Delete forever failed: {binPaths[0]} (+{binPaths.Length - 1})", ex);
+        }
+        finally
+        {
+            ShellInterop.Release(operationObject);
+            foreach (object o in comObjects)
+            {
+                ShellInterop.Release(o);
+            }
+        }
+
+        // Gone from the disk is what counts. When the $R file itself was deleted (no bin item), its $I
+        // file stays behind: remove it, or the shell would list a broken item.
+        var gone = binPaths.Where(b => !ShellInterop.Exists(b)).ToList();
+        foreach (string binPath in gone)
+        {
+            try
+            {
+                File.Delete(RecycleBinPaths.InfoFileOf(binPath));
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException)
+            {
+            }
+        }
+
+        AppLog.Info($"Delete forever from the Recycle Bin: {gone.Count}/{binPaths.Length}");
+        return gone;
+    }
+
+    private static void TryCreateFolder(string folder)
+    {
+        try
+        {
+            Directory.CreateDirectory(folder);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
+        {
+            AppLog.Warn($"Restore: cannot make {folder}", ex);
         }
     }
 

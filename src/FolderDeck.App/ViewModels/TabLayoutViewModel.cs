@@ -36,6 +36,9 @@ public sealed partial class TabLayoutViewModel : ObservableObject, ICascadeAncho
     /// <summary>Tab strip text: the pane's (<see cref="PaneViewModel.Title"/>).</summary>
     public string Title => ActivePane.Title;
 
+    /// <summary>The pane shows ごみ箱 or a folder inside it (<see cref="PaneViewModel.IsInRecycleBin"/>): the tab strip shows the waste basket. Changes with <see cref="Title"/>.</summary>
+    public bool IsRecycleBin => ActivePane.IsInRecycleBin;
+
     /// <summary>The folder the pane shows (null at a top level).</summary>
     public string? ToolTipText => ActivePane.ToolTipText;
 
@@ -83,6 +86,7 @@ public sealed partial class TabLayoutViewModel : ObservableObject, ICascadeAncho
         if (e.PropertyName is nameof(PaneViewModel.Title) or nameof(PaneViewModel.ToolTipText))
         {
             OnPropertyChanged(e.PropertyName);
+            OnPropertyChanged(nameof(IsRecycleBin)); // the place changed with the title
             OnPropertyChanged(nameof(ShortTitle));
             OnPropertyChanged(nameof(StripTitle));
             OnPropertyChanged(nameof(StripToolTip));

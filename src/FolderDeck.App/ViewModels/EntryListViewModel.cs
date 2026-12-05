@@ -237,11 +237,11 @@ public sealed partial class EntryListViewModel : ObservableObject
 
         IReadOnlyList<FsEntry> entries = _foldersOnly ? listing.Entries.Where(e => e.IsDirectory).ToList() : listing.Entries;
         var rows = new EntryRowViewModel[entries.Count];
-        bool network = Location.Rel.Length == 0 && NetworkPaths.IsVirtual(Location.Root);
+        bool network = Location.Rel.Length == 0 && (NetworkPaths.IsVirtual(Location.Root) || RecycleBinPaths.IsRoot(Location.Root));
         for (int i = 0; i < rows.Length; i++)
         {
             var e = entries[i];
-            // In ネットワーク and on a computer the entries are computers and shares: each opens as a root of its own.
+            // In ネットワーク and on a computer the entries are computers and shares, in ごみ箱 deleted items ($R): each opens as a root of its own.
             var target = network ? new NavLocation(Location.Tab, e.FullPath, string.Empty) : Location with { Rel = PathTools.JoinRel(Location.Rel, e.Name) };
             rows[i] = Archive is { } archive
                 ? new EntryRowViewModel(e, Location, _icons, archive.Child(e.Name))

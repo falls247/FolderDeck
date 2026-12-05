@@ -153,6 +153,11 @@
                             <Setter TargetName="Glyph" Property="Foreground" Value="{DynamicResource Brush.Accent}" />
                             <Setter TargetName="Line" Property="Background" Value="{DynamicResource Brush.Accent}" />
                         </DataTrigger>
+                        <!-- ごみ箱 and the deleted folders in it: the waste basket (as its sidebar row), in the accent colour as 最近の履歴 -->
+                        <DataTrigger Binding="{Binding IsRecycleBin}" Value="True">
+                            <Setter TargetName="Glyph" Property="Text" Value="&#xE74D;" />
+                            <Setter TargetName="Glyph" Property="Foreground" Value="{DynamicResource Brush.Accent}" />
+                        </DataTrigger>
                         <DataTrigger Binding="{Binding Kind}" Value="{x:Static vm:TabKind.Frequent}">
                             <Setter TargetName="Glyph" Property="Text" Value="&#xE734;" />
                             <Setter TargetName="Glyph" Property="Foreground" Value="{DynamicResource Brush.Accent}" />

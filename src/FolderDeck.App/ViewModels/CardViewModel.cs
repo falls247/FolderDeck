@@ -459,6 +459,14 @@ public sealed partial class CardViewModel : ObservableObject
         get
         {
             var sb = new StringBuilder();
+            if (RecycleBinPaths.IsTopItem(Path) && _services.RecycleBin.InfoOf(Path) is { } deleted)
+            {
+                // A deleted item: where it was and when, not its $R path.
+                sb.Append("元の場所: ").Append(PathTools.ParentOf(deleted.Original)).Append('\n');
+                sb.Append("削除日時: ").Append(Formatting.DateTimeText(new DateTimeOffset(DateTime.SpecifyKind(deleted.DeletedUtc, DateTimeKind.Utc)))).Append('\n');
+                return sb.Append(ActionText).ToString();
+            }
+
             sb.Append(Path).Append('\n').Append(ActionText);
             if (LastUsed is { } used && IsTopLevel)
             {

@@ -220,7 +220,7 @@ public sealed partial class PaneViewModel : ObservableObject
     /// The folder this tab shows, when it is a real folder (inside a folder tab, or a folder opened
     /// inside 最近の履歴 / よく使う項目); null on the top lists and the placeholder.
     /// </summary>
-    public string? FolderTargetPath => IsPlaceholder || Location.IsTop || IsNetworkPlace ? null : CurrentFolderPath;
+    public string? FolderTargetPath => IsPlaceholder || Location.IsTop || IsNetworkPlace || IsInRecycleBin ? null : CurrentFolderPath;
 
     /// <summary>
     /// The pane shows ネットワーク or a computer (<see cref="NetworkPaths.IsVirtual"/>): listed like a
@@ -229,6 +229,25 @@ public sealed partial class PaneViewModel : ObservableObject
     /// auto refresh, the shown folder's menu and the saved order.
     /// </summary>
     public bool IsNetworkPlace => !Location.IsTop && Location.Rel.Length == 0 && NetworkPaths.IsVirtual(Location.Root);
+
+    /// <summary>
+    /// The pane shows ごみ箱 itself (<see cref="RecycleBinPaths.Root"/>): the deleted items of every
+    /// drive, each a $R item that opens as a root of its own (as the shares of a computer do).
+    /// </summary>
+    public bool IsRecycleBinPlace => !Location.IsTop && Location.Rel.Length == 0 && RecycleBinPaths.IsRoot(Location.Root);
+
+    /// <summary>
+    /// The pane shows ごみ箱 or a folder inside a deleted folder (<see cref="RecycleBinPaths.IsInBin"/>):
+    /// read-only. <see cref="FolderTargetPath"/> is null, as in ネットワーク, so nothing is pasted,
+    /// dropped, made or searched for there and the list is not refreshed by itself.
+    /// </summary>
+    public bool IsInRecycleBin => !Location.IsTop && RecycleBinPaths.IsInBin(CurrentFolderPath);
+
+    /// <summary>What a place is called: ごみ箱, a deleted folder by the name it had, ネットワーク, a computer, a folder.</summary>
+    private string PlaceName(string path) =>
+        RecycleBinPaths.IsRoot(path) ? RecycleBinPaths.RootName
+        : RecycleBinPaths.IsTopItem(path) ? _services.RecycleBin.InfoOf(path)?.Name ?? PathTools.DisplayName(path)
+        : NetworkPaths.DisplayName(path);
 
     /// <summary>
     /// <see cref="FolderTargetPath"/> only while that folder is what is on screen: its last load
@@ -332,7 +351,7 @@ public sealed partial class PaneViewModel : ObservableObject
     /// shows its active pane's, <see cref="TabLayoutViewModel.Title"/>).
     /// </summary>
     public string Title => IsFolderTab
-        ? (CurrentFolderPath is { } path ? NetworkPaths.DisplayName(path) : "（不明）")
+        ? (CurrentFolderPath is { } path ? PlaceName(path) : "（不明）")
         : TabKinds.Title(Kind);
 
     /// <summary>The folder a pane shows, whatever its kind (null at a top level: the title says it all).</summary>
@@ -627,7 +646,7 @@ public sealed partial class PaneViewModel : ObservableObject
         ApplyFolderSummary(listing, cards.Count);
         _shownListing = listing;
         LastListedAt = Environment.TickCount64;
-        if (!IsNetworkPlace)
+        if (!IsNetworkPlace && !IsInRecycleBin)
         {
             _ = CaptureIdentityAsync(Location, path);
         }
@@ -696,9 +715,10 @@ public sealed partial class PaneViewModel : ObservableObject
         // The target only for a folder; the name as listed (the same string the shown listing holds).
         // In ネットワーク and on a computer the entries are computers and shares, not subfolders: each
         // opens as a root of its own, and is never cut, deleted, renamed or recorded (a drive's context).
+        // In ごみ箱 a deleted folder opens as a root too (its $R path: a name of the bin, not a subfolder).
         bool network = IsNetworkPlace;
         var target = !e.IsDirectory ? null
-            : network ? new NavLocation(Location.Tab, e.FullPath, string.Empty)
+            : network || IsRecycleBinPlace ? new NavLocation(Location.Tab, e.FullPath, string.Empty)
             : Location with { Rel = PathTools.JoinRel(Location.Rel, e.Name) };
         var card = new CardViewModel(_services, e.FullPath, e.IsDirectory ? CardKind.Folder : CardKind.File, target, network ? ItemContext.Drive : ItemContext.InnerCard, e.Name)
         {
@@ -718,7 +738,9 @@ public sealed partial class PaneViewModel : ObservableObject
     {
         CountText = $"フォルダ {listing.FolderCount:N0} / ファイル {listing.FileCount:N0}";
         EmptyText = cardCount == 0
-            ? IsNetworkPlace ? "共有フォルダはありません（C$ などの隠し共有は表示しません）。" : "このフォルダは空です。"
+            ? IsNetworkPlace ? "共有フォルダはありません（C$ などの隠し共有は表示しません）。"
+            : IsRecycleBinPlace ? "ごみ箱は空です。"
+            : "このフォルダは空です。"
             : null;
     }
 
@@ -1998,9 +2020,11 @@ public sealed partial class PaneViewModel : ObservableObject
             {
                 // A drive keeps its separator ("E:\"), a share is its server and name ("\\nas\share"), a folder is its name.
                 // Above a share: its computer and ネットワーク (NetworkPaths.ParentOf), which the file system does not know.
-                var ancestors = PathTools.AncestorsAndSelf(PathTools.ParentOf(rootPath));
+                // Above a deleted folder: ごみ箱, not $Recycle.Bin and the SID. No crumb of the bin has a path (nothing is dropped there).
+                bool inBin = RecycleBinPaths.IsInBin(rootPath);
+                var ancestors = inBin ? (RecycleBinPaths.IsRoot(rootPath) ? [] : [RecycleBinPaths.Root]) : PathTools.AncestorsAndSelf(PathTools.ParentOf(rootPath));
                 var network = new List<string>();
-                for (string? up = NetworkPaths.ParentOf(ancestors.Count > 0 ? ancestors[0] : rootPath); up is not null && network.Count < 4; up = NetworkPaths.ParentOf(up))
+                for (string? up = inBin ? null : NetworkPaths.ParentOf(ancestors.Count > 0 ? ancestors[0] : rootPath); up is not null && network.Count < 4; up = NetworkPaths.ParentOf(up))
                 {
                     network.Insert(0, up);
                 }
@@ -2008,10 +2032,10 @@ public sealed partial class PaneViewModel : ObservableObject
                 foreach (string folder in network.Concat(ancestors))
                 {
                     // ネットワーク has no path to show or drop on: no tooltip
-                    items.Add((NetworkPaths.DisplayName(folder), new NavLocation(Location.Tab, folder, string.Empty), NetworkPaths.IsRoot(folder) ? null : folder));
+                    items.Add((PlaceName(folder), new NavLocation(Location.Tab, folder, string.Empty), NetworkPaths.IsRoot(folder) || inBin ? null : folder));
                 }
 
-                items.Add((NetworkPaths.DisplayName(rootPath), Location with { Rel = string.Empty }, NetworkPaths.IsRoot(rootPath) ? null : rootPath));
+                items.Add((PlaceName(rootPath), Location with { Rel = string.Empty }, NetworkPaths.IsRoot(rootPath) || inBin ? null : rootPath));
                 fullPath = rootPath;
             }
 
@@ -2020,7 +2044,7 @@ public sealed partial class PaneViewModel : ObservableObject
             {
                 rel = PathTools.JoinRel(rel, part);
                 string? path = rootPath is null ? null : PathTools.Combine(rootPath, rel);
-                items.Add((part, Location with { Rel = rel }, path));
+                items.Add((part, Location with { Rel = rel }, RecycleBinPaths.IsInBin(path) ? null : path));
                 fullPath = path ?? fullPath;
             }
         }
@@ -2033,7 +2057,7 @@ public sealed partial class PaneViewModel : ObservableObject
             Breadcrumbs = next;
         }
 
-        AddressText = NetworkPaths.IsRoot(fullPath) ? NetworkPaths.RootName : fullPath;
+        AddressText = NetworkPaths.IsRoot(fullPath) ? NetworkPaths.RootName : RecycleBinPaths.IsRoot(fullPath) ? RecycleBinPaths.RootName : fullPath;
 
         string SeparatorAfter(int i) =>
             i == items.Count - 1 ? string.Empty

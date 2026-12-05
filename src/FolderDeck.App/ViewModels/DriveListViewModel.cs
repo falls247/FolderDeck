@@ -38,12 +38,13 @@ public sealed class DriveListViewModel
     public DriveListViewModel(IconCache icons)
     {
         _icons = icons;
-        Drives.Add(SidebarItemViewModel.ForNetwork(icons)); // always last: cloud folders go before it, drives in between
+        Drives.Add(SidebarItemViewModel.ForNetwork(icons)); // cloud folders go before it, drives in between
+        Drives.Add(SidebarItemViewModel.ForRecycleBin(icons)); // always last
     }
 
     /// <summary>
     /// The rows of the PC section: the pinned cloud folders (in Explorer's order), then the drives
-    /// (by letter), then ネットワーク (always there, never probed).
+    /// (by letter), then ネットワーク and ごみ箱 (always there, never probed).
     /// </summary>
     public ObservableCollection<SidebarItemViewModel> Drives { get; } = [];
 

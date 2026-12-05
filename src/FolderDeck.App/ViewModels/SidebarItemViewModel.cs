@@ -34,6 +34,9 @@ public enum SidebarRowKind
 
     /// <summary>ネットワーク (the computers on the network), below the drives.</summary>
     Network,
+
+    /// <summary>ごみ箱 (the deleted items of every drive), the last row.</summary>
+    RecycleBin,
 }
 
 /// <summary>
@@ -54,6 +57,9 @@ public sealed partial class SidebarItemViewModel : ObservableObject, ICascadeAnc
     private const string RemovableGlyph = "\uE88E";
     private const string OpticalGlyph = "\uE958";
     private const string NetworkGlyph = "\uE8CE";
+
+    // Segoe Fluent Icons: delete (the waste basket).
+    private const string RecycleBinGlyph = "\uE74D";
 
     // Segoe Fluent Icons: cloud, network (escaped: the glyphs are private-use characters).
     private const string CloudGlyph = "";
@@ -137,6 +143,7 @@ public sealed partial class SidebarItemViewModel : ObservableObject, ICascadeAnc
         {
             SidebarRowKind.Cloud => CloudGlyph,
             SidebarRowKind.Network => NetworkPlacesGlyph,
+            SidebarRowKind.RecycleBin => RecycleBinGlyph,
             _ => null,
         },
     };
@@ -158,6 +165,7 @@ public sealed partial class SidebarItemViewModel : ObservableObject, ICascadeAnc
         SidebarItemState.Missing => Path + "\nフォルダが見つかりません",
         SidebarItemState.NoResponse => Path + "\n応答がありません",
         _ when Kind == SidebarRowKind.Network => "ネットワーク上の PC\nクリックで新しいタブに開く",
+        _ when Kind == SidebarRowKind.RecycleBin => "削除した項目\nクリックで新しいタブに開く",
         _ => Path + "\nクリックで新しいタブに開く",
     };
 
@@ -205,6 +213,10 @@ public sealed partial class SidebarItemViewModel : ObservableObject, ICascadeAnc
     /// <summary>The row ネットワーク: its path is <see cref="NetworkPaths.Root"/>, listed by the network browser; never probed.</summary>
     public static SidebarItemViewModel ForNetwork(IconCache icons) =>
         new(NetworkPaths.Root, NetworkPaths.Root, NetworkPaths.RootName, SidebarRowKind.Network, null, icons) { State = SidebarItemState.Ok };
+
+    /// <summary>The row ごみ箱: its path is <see cref="RecycleBinPaths.Root"/>, listed from the drives' $I files; never probed.</summary>
+    public static SidebarItemViewModel ForRecycleBin(IconCache icons) =>
+        new(RecycleBinPaths.Root, RecycleBinPaths.Root, RecycleBinPaths.RootName, SidebarRowKind.RecycleBin, null, icons) { State = SidebarItemState.Ok };
 
     /// <summary>A drive row takes the name of what the drive is now (a label that was read or changed, the mapped path).</summary>
     public void UpdateDrive(DriveEntry drive)

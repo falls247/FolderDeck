@@ -1247,9 +1247,12 @@ public sealed partial class MainViewModel : ObservableObject
 
     private bool CanGoUpNow() => ActivePane.CanGoUp;
 
-    /// <summary>The folder above <paramref name="root"/>; above a share its computer, above a computer ネットワーク (<see cref="NetworkPaths.ParentOf"/>).</summary>
+    /// <summary>
+    /// The folder above <paramref name="root"/>; above a share its computer, above a computer ネットワーク
+    /// (<see cref="NetworkPaths.ParentOf"/>), above a deleted folder ごみ箱 (<see cref="RecycleBinPaths.ParentOf"/>).
+    /// </summary>
     private static string ParentPlaceOf(string root) =>
-        PathTools.ParentOf(root) is { Length: > 0 } parent ? parent : NetworkPaths.ParentOf(root) ?? string.Empty;
+        RecycleBinPaths.ParentOf(root) ?? (PathTools.ParentOf(root) is { Length: > 0 } parent ? parent : NetworkPaths.ParentOf(root) ?? string.Empty);
 
     [RelayCommand(AllowConcurrentExecutions = true)]
     private Task GoBack()
@@ -1537,10 +1540,15 @@ public sealed partial class MainViewModel : ObservableObject
         }
     }
 
-    /// <summary>「ネットワーク」 (or Explorer's name of it) and <c>\\server</c> typed in the address bar, as the place to open; null for anything else.</summary>
+    /// <summary>「ネットワーク」 (or Explorer's name of it), <c>\\server</c> and 「ごみ箱」 typed in the address bar, as the place to open; null for anything else.</summary>
     private static string? NetworkPlaceOf(string typed)
     {
         string text = typed.Trim().Trim('"');
+        if (text == RecycleBinPaths.RootName || RecycleBinPaths.IsRoot(text))
+        {
+            return RecycleBinPaths.Root;
+        }
+
         return text == NetworkPaths.RootName || NetworkPaths.IsRoot(text) ? NetworkPaths.Root : NetworkPaths.NormalizeServer(text);
     }
 
@@ -2258,9 +2266,9 @@ public sealed partial class MainViewModel : ObservableObject
     /// <summary>Counts a use (§10.4) and refreshes the tabs built from usage.</summary>
     public void RecordUse(string path, ItemKind kind)
     {
-        if (NetworkPaths.IsVirtual(path))
+        if (NetworkPaths.IsVirtual(path) || RecycleBinPaths.IsInBin(path))
         {
-            return; // ネットワーク and a computer are always at hand in the PC section, and no path the history can check
+            return; // ネットワーク, a computer and ごみ箱 are always at hand in the PC section; a $R path is no path to come back to
         }
 
         _services.Stores.History.Record(path, kind);
@@ -2289,6 +2297,18 @@ public sealed partial class MainViewModel : ObservableObject
     public async Task ShowInExplorerAsync(ItemRef item)
     {
         bool newTab = Settings.OpenExplorerInNewTab;
+        if (RecycleBinPaths.IsInBin(item.Path))
+        {
+            // Explorer's own ごみ箱, not its $Recycle.Bin folder (whose $R names mean nothing). Not recorded.
+            var bin = newTab ? await ExplorerTabs.OpenAsync(RecycleBinPaths.Root) : await Task.Run(() => ShellActions.OpenInExplorer(RecycleBinPaths.Root));
+            if (!bin.Success)
+            {
+                Message.Error(bin.Error!);
+            }
+
+            return;
+        }
+
         var result = (item.IsFolder, newTab) switch
         {
             (true, true) => await ExplorerTabs.OpenAsync(item.Path),
@@ -2398,7 +2418,8 @@ public sealed partial class MainViewModel : ObservableObject
     /// The same rule holds for the Delete key and for a selection of several items (every item must pass).
     /// </summary>
     public static bool CanDelete(ItemRef item) =>
-        item.Context is ItemContext.InnerCard or ItemContext.Row && item.Card?.IsDisabled != true;
+        item.Context is ItemContext.InnerCard or ItemContext.Row && item.Card?.IsDisabled != true
+        && !RecycleBinPaths.IsInBin(item.Path); // in ごみ箱: 完全に削除 (DeleteForeverAsync), never to the bin again
 
     /// <summary>How many paths the delete confirmation lists before "…ほか n 個".</summary>
     private const int DeleteConfirmPathLimit = 5;
@@ -2415,6 +2436,13 @@ public sealed partial class MainViewModel : ObservableObject
         int n = items.Count;
         if (n == 0)
         {
+            return;
+        }
+
+        if (items.Any(i => RecycleBinPaths.IsInBin(i.Path)))
+        {
+            // The Delete key in ごみ箱: deletes for good, after its own confirmation (refused inside a deleted folder).
+            await DeleteForeverAsync(items);
             return;
         }
 
@@ -2482,7 +2510,8 @@ public sealed partial class MainViewModel : ObservableObject
     public static bool CanRename(ItemRef item) =>
         item.Context is ItemContext.InnerCard
         && item.Card is { IsDisabled: false, IsBusy: false }
-        && !PathTools.IsRoot(item.Path);
+        && !PathTools.IsRoot(item.Path)
+        && !RecycleBinPaths.IsInBin(item.Path);
 
     /// <summary>
     /// F2: the card whose edit box opens, or null (nothing selected: the key does nothing; a
@@ -3581,7 +3610,7 @@ public sealed partial class MainViewModel : ObservableObject
         }
 
         // ネットワーク and a computer are no folders to put anything in (a share is).
-        bool usable = item.IsFolder && !item.IsDisabled && item.Card?.IsDisabled != true && !NetworkPaths.IsVirtual(item.Path);
+        bool usable = item.IsFolder && !item.IsDisabled && item.Card?.IsDisabled != true && !NetworkPaths.IsVirtual(item.Path) && !RecycleBinPaths.IsInBin(item.Path);
         return usable && PathTools.IsFullyQualified(item.Path) ? item.Path : null;
     }
 
@@ -4250,6 +4279,11 @@ public sealed partial class MainViewModel : ObservableObject
 
     public void TogglePin(ItemRef item)
     {
+        if (RecycleBinPaths.IsInBin(item.Path))
+        {
+            return; // a $R path is no item to keep at hand
+        }
+
         var pins = _services.Stores.Pins;
         bool reloadFrequent = true;
         if (pins.IsPinned(item.Path))
