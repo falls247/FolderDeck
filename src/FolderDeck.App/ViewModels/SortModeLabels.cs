@@ -16,6 +16,22 @@ public static class SortModeLabels
 
     /// <summary>The tooltip of <see cref="ResetManual"/> for a tab of <paramref name="kind"/>.</summary>
     public static string ResetManualTipFor(TabKind kind) => kind == TabKind.Folder ? ResetManualFolderTip : ResetManualTip;
+    /// <summary>The submenu of the groupings (the toolbar's 並べ替え menu, the blank area's menu).</summary>
+    public const string GroupMenu = "グループで表示";
+
+    /// <summary>
+    /// Menu item text of a grouping. At a top level (最近の履歴 / よく使う項目) the dates are when the
+    /// items were used, elsewhere when they were modified.
+    /// </summary>
+    public static string Group(CardGroupMode mode, bool topLevel) => mode switch
+    {
+        CardGroupMode.Type => "種類",
+        CardGroupMode.Day => topLevel ? "使った日" : "更新日（日ごと）",
+        CardGroupMode.Week => topLevel ? "使った週" : "更新日（週ごと）",
+        CardGroupMode.Month => topLevel ? "使った月" : "更新日（月ごと）",
+        _ => "なし",
+    };
+
     /// <summary>Short text on the toolbar button.</summary>
     public static string Short(CardSortMode mode) => mode switch
     {

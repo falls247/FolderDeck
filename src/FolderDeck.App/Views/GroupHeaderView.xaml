@@ -1,0 +1,43 @@
+<UserControl x:Class="FolderDeck.Views.GroupHeaderView"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             Focusable="False">
+    <!--
+      The heading of a group of a grouped list (DataContext: CardGroupView): 「▼ Microsoft Word 文書 (2)」
+      and a line to the right edge, as Explorer draws it. A click collapses / expands the group
+      (ToggleEvent, handled by MainWindow). A ButtonBase: the window's blank-area press (marquee,
+      clearing the selection) and the item pointer tracking leave it alone.
+      Its height is set by the list (the details row height, or CardGrid.HeaderHeight): the lists
+      compute their rows' positions from it (RowMap).
+    -->
+    <Button x:Name="Head" Click="OnClick" Focusable="False" Cursor="Hand"
+            HorizontalContentAlignment="Stretch" VerticalContentAlignment="Stretch"
+            ToolTip="クリックでこのグループを折りたたむ / 開く" ToolTipService.InitialShowDelay="900">
+        <Button.Template>
+            <ControlTemplate TargetType="{x:Type Button}">
+                <Border x:Name="Bd" Background="Transparent" CornerRadius="4" Padding="6,0">
+                    <ContentPresenter />
+                </Border>
+                <ControlTemplate.Triggers>
+                    <Trigger Property="IsMouseOver" Value="True">
+                        <Setter TargetName="Bd" Property="Background" Value="{DynamicResource Brush.Surface3}" />
+                    </Trigger>
+                </ControlTemplate.Triggers>
+            </ControlTemplate>
+        </Button.Template>
+        <Grid>
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="Auto" />
+                <ColumnDefinition Width="Auto" />
+                <ColumnDefinition Width="*" />
+            </Grid.ColumnDefinitions>
+            <TextBlock Grid.Column="0" Text="{Binding Glyph}" FontSize="9" Margin="0,0,8,0"
+                       VerticalAlignment="Center" Foreground="{DynamicResource Brush.Muted}" />
+            <TextBlock Grid.Column="1" Text="{Binding HeaderText}" VerticalAlignment="Center"
+                       FontFamily="{StaticResource Font.UI}" FontSize="{DynamicResource Size.Details.HeaderFont}"
+                       FontWeight="SemiBold" Foreground="{DynamicResource Brush.Accent}" TextTrimming="CharacterEllipsis" />
+            <Rectangle Grid.Column="2" Height="1" Margin="10,0,4,0" VerticalAlignment="Center"
+                       Fill="{DynamicResource Brush.Border}" />
+        </Grid>
+    </Button>
+</UserControl>

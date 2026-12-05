@@ -333,6 +333,7 @@ public static class PaneLayoutSettings
                     FileId = blankRoot || string.IsNullOrWhiteSpace(tab.FileId) ? null : tab.FileId,
                     CardShape = tab.CardShape is null ? null : CardShapes.ToSetting(CardShapes.FromSetting(tab.CardShape)),
                     SortMode = tab.SortMode is null ? null : CardSortModes.ToSetting(CardSortModes.FromSetting(tab.SortMode)),
+                    GroupMode = tab.GroupMode is null ? null : CardGroupModes.ToSetting(CardGroupModes.FromSetting(tab.GroupMode)),
                     CardSize = tab.CardSize is { } size ? AppSettings.ClampCardSize(size) : null,
                     // null (saved before the widths were kept per tab): the tab used last's, when it is opened
                     DetailsColumns = tab.DetailsColumns is null ? null : Layout.DetailsColumns.Normalize(tab.DetailsColumns),

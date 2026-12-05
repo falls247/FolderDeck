@@ -2,6 +2,7 @@
              xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:views="clr-namespace:FolderDeck.Views"
+             xmlns:vm="clr-namespace:FolderDeck.ViewModels"
              Focusable="False">
     <!--
       Cards are grouped into rows of N (N from §6.1's formula) and the rows are virtualized by a
@@ -33,7 +34,15 @@
                 <VirtualizingStackPanel />
             </ItemsPanelTemplate>
         </ItemsControl.ItemsPanel>
-        <ItemsControl.ItemTemplate>
+        <!--
+          The rows are CardRow (cards), and while the tab groups its items (GroupedCards) a heading
+          (CardGroupView) before each group: one template per type. A heading is exactly
+          CardGrid.HeaderHeight high (no margin): the rows' positions are computed from it (RowMap).
+        -->
+        <ItemsControl.Resources>
+            <DataTemplate DataType="{x:Type vm:CardGroupView}">
+                <views:GroupHeaderView Height="{x:Static views:CardGrid.HeaderHeight}" Margin="0,0,8,0" />
+            </DataTemplate>
             <DataTemplate DataType="{x:Type views:CardRow}">
                 <!-- CardRowItems: a plain automation group of the cards (no item peer per card, see ItemViewAutomationPeer.cs) -->
                 <views:CardRowItems ItemsSource="{Binding Cards}" Focusable="False" Margin="0,0,-12,12">
@@ -50,6 +59,6 @@
                     </ItemsControl.ItemTemplate>
                 </views:CardRowItems>
             </DataTemplate>
-        </ItemsControl.ItemTemplate>
+        </ItemsControl.Resources>
     </ItemsControl>
 </UserControl>

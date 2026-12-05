@@ -20,10 +20,11 @@ public sealed record MarqueeHandlers(Action Started, Action<IReadOnlyList<CardVi
 
 /// <summary>
 /// Where the cells of an items view are, in the coordinates of its rows host (the surface):
-/// <see cref="Origin"/> is where the content's (0, 0) lies (row 0, column 0, which may be scrolled
-/// away), <see cref="Grid"/> the cell sizes and pitches measured from realized rows.
+/// <see cref="Origin"/> is where the content's (0, 0) lies (the top of the first row, which may be
+/// scrolled away), <see cref="Rows"/> the rows (group headings included) with the pitches measured
+/// from realized rows, and the size of a cell and the horizontal pitch.
 /// </summary>
-internal readonly record struct MarqueeLayout(Point Origin, CellGrid Grid);
+internal readonly record struct MarqueeLayout(Point Origin, RowMap Rows, double CellWidth, double CellHeight, double PitchX);
 
 /// <summary>
 /// The rubber-band selection of one items view (the card grid or the details list), from a press
@@ -172,16 +173,19 @@ internal sealed class MarqueeSelector
         var layout = Measure();
         Point origin = layout?.Origin ?? Origin();
         var rect = MarqueeRect.Between(_anchor.X, _anchor.Y, pointer.X - origin.X, pointer.Y - origin.Y);
-        var span = layout is { } l ? MarqueeGrid.Span(rect, l.Grid) : CellSpan.Empty;
+        var span = layout is { } l ? MarqueeGrid.Span(rect, l.Rows, l.CellWidth, l.CellHeight, l.PitchX) : CellSpan.Empty;
         if (span != _span)
         {
             _span = span;
             var box = new List<CardViewModel>();
             if (layout is { } g)
             {
-                foreach (int index in MarqueeGrid.Indices(span, g.Grid.Columns, Math.Min(g.Grid.Count, _items.Count)))
+                foreach (int index in MarqueeGrid.Indices(span, g.Rows))
                 {
-                    box.Add(_items[index]);
+                    if (index < _items.Count)
+                    {
+                        box.Add(_items[index]);
+                    }
                 }
             }
 

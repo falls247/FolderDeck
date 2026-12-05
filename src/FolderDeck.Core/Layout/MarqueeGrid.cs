@@ -74,6 +74,65 @@ public static class MarqueeGrid
         }
     }
 
+    /// <summary>
+    /// <see cref="Span(MarqueeRect, CellGrid)"/> over the item rows of <paramref name="rows"/> (rows of
+    /// different groups, headings between them): <see cref="CellSpan.FirstRow"/> and
+    /// <see cref="CellSpan.LastRow"/> are indices into <see cref="RowMap.ItemRows"/>. A cell of an item
+    /// row covers [Top, Top + <paramref name="cellHeight"/>); the headings select nothing.
+    /// </summary>
+    public static CellSpan Span(MarqueeRect rect, RowMap rows, double cellWidth, double cellHeight, double pitchX)
+    {
+        if (rows.Count <= 0 || rows.ItemRows.Count == 0
+            || !Positive(cellWidth) || !Positive(cellHeight) || !Positive(pitchX)
+            || !Finite(rect.Left) || !Finite(rect.Top) || !Finite(rect.Right) || !Finite(rect.Bottom))
+        {
+            return CellSpan.Empty;
+        }
+
+        int first = -1;
+        int last = -1;
+        for (int r = 0; r < rows.ItemRows.Count; r++)
+        {
+            LayoutRow row = rows.ItemRow(r);
+            if (row.Top >= rect.Bottom)
+            {
+                break;
+            }
+
+            if (row.Top + cellHeight > rect.Top)
+            {
+                if (first < 0)
+                {
+                    first = r;
+                }
+
+                last = r;
+            }
+        }
+
+        (int firstColumn, int lastColumn) = Range(rect.Left, rect.Right, cellWidth, pitchX, rows.Columns);
+        var span = first < 0 ? CellSpan.Empty : new CellSpan(first, last, firstColumn, lastColumn);
+        return span.IsEmpty ? CellSpan.Empty : span;
+    }
+
+    /// <summary>The item indices of a span from <see cref="Span(MarqueeRect, RowMap, double, double, double)"/>, row by row, without the missing cells of partial rows.</summary>
+    public static IEnumerable<int> Indices(CellSpan span, RowMap rows)
+    {
+        if (span.IsEmpty)
+        {
+            yield break;
+        }
+
+        for (int r = span.FirstRow; r <= span.LastRow && r < rows.ItemRows.Count; r++)
+        {
+            LayoutRow row = rows.ItemRow(r);
+            for (int c = span.FirstColumn; c <= span.LastColumn && c < row.Count; c++)
+            {
+                yield return row.Start + c;
+            }
+        }
+    }
+
     // The first index whose cell ends after `low`, and the last whose cell starts before `high`.
     // Only the far side is clamped: clamping the first index down to count - 1 would let a
     // rectangle below the content pick the last row.

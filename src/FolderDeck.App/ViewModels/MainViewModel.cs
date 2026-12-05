@@ -120,6 +120,9 @@ public sealed partial class MainViewModel : ObservableObject
     /// </summary>
     private CardSortMode _lastSortMode;
 
+    /// <summary>Grouping of the tab used last, as <see cref="_lastSortMode"/>; saved as <c>last_group_mode</c>.</summary>
+    private CardGroupMode _lastGroupMode;
+
     /// <summary>The shown tab; <see cref="NoTab"/> (never null) while no tab is open.</summary>
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(ShownLayout), nameof(ActivePane), nameof(CanGoBack), nameof(CanGoForward), nameof(HasTab), nameof(HasPanes), nameof(CanSplit), nameof(IsPaneLimitReached))]
@@ -377,6 +380,7 @@ public sealed partial class MainViewModel : ObservableObject
     private void MirrorPane(PaneViewModel pane)
     {
         _lastSortMode = pane.SortMode;
+        _lastGroupMode = pane.GroupMode;
         if (CardShape != pane.CardShape)
         {
             if (!_activatingShownPane)
@@ -426,7 +430,7 @@ public sealed partial class MainViewModel : ObservableObject
     /// So does one saved before the details list's widths were kept per tab (no details_columns).
     private void RestoreViewState(PaneViewModel tab, OpenTabSetting entry) =>
         tab.SetViewState(
-            CardShapes.FromSetting(entry.CardShape), CardSortModes.FromSetting(entry.SortMode), entry.CardSize ?? CardSize,
+            CardShapes.FromSetting(entry.CardShape), CardSortModes.FromSetting(entry.SortMode), CardGroupModes.FromSetting(entry.GroupMode), entry.CardSize ?? CardSize,
             entry.DetailsColumns is { } widths
                 ? new(DetailsColumnRules.Normalize(widths), DetailsColumnRules.NormalizeKey(entry.DetailsWidenedColumn))
                 : LastDetails);
@@ -440,7 +444,9 @@ public sealed partial class MainViewModel : ObservableObject
     /// Call before the tab is shown. The three callers: OpenFolderTabAsync, OpenQuickTabAsync, NavigateAsync.
     /// </summary>
     private void InheritViewState(PaneViewModel tab) =>
-        tab.SetViewState(HasTab ? ActivePane.CardShape : CardShape, HasTab ? ActivePane.SortMode : _lastSortMode, HasTab ? ActivePane.CardSize : CardSize, LastDetails);
+        tab.SetViewState(
+            HasTab ? ActivePane.CardShape : CardShape, HasTab ? ActivePane.SortMode : _lastSortMode, HasTab ? ActivePane.GroupMode : _lastGroupMode,
+            HasTab ? ActivePane.CardSize : CardSize, LastDetails);
 
     // ---- startup / shutdown -----------------------------------------------------------------
 
@@ -461,6 +467,7 @@ public sealed partial class MainViewModel : ObservableObject
         AutoShortenTabs = settings.AutoShortenTabs;
         SyncCardShape(CardShapes.FromSetting(settings.CardShape)); // the selected tab's follows below
         _lastSortMode = CardSortModes.FromSetting(settings.LastSortMode);
+        _lastGroupMode = CardGroupModes.FromSetting(settings.LastGroupMode);
         SidebarWidth = settings.SidebarWidth;
 
         // A folder tab whose folder is gone stays, with its error banner: the user closes it. A fixed
@@ -555,6 +562,7 @@ public sealed partial class MainViewModel : ObservableObject
             FileId = pane.Identity,
             CardShape = CardShapes.ToSetting(pane.CardShape),
             SortMode = CardSortModes.ToSetting(pane.SortMode),
+            GroupMode = CardGroupModes.ToSetting(pane.GroupMode),
             CardSize = pane.CardSize,
             DetailsColumns = new Dictionary<string, double>(pane.DetailsColumns),
             DetailsWidenedColumn = pane.DetailsWidenedColumn,
@@ -580,6 +588,7 @@ public sealed partial class MainViewModel : ObservableObject
         RecordRegisteredPanes();
         string lastShape = CardShapes.ToSetting(HasTab ? ActivePane.CardShape : CardShape);
         string lastSort = CardSortModes.ToSetting(HasTab ? ActivePane.SortMode : _lastSortMode);
+        string lastGroup = CardGroupModes.ToSetting(HasTab ? ActivePane.GroupMode : _lastGroupMode);
         int lastSize = HasTab ? ActivePane.CardSize : CardSize;
         var lastDetails = _lastDetails = LastDetails; // kept for the time no tab is open
         _services.Stores.Settings.Update(s =>
@@ -600,6 +609,7 @@ public sealed partial class MainViewModel : ObservableObject
                 // The view of the tab used last: before the tabs are restored it is not known yet (defaults).
                 s.CardShape = lastShape;
                 s.LastSortMode = lastSort;
+                s.LastGroupMode = lastGroup;
             }
 
             s.SidebarWidth = SidebarWidth;
@@ -890,7 +900,7 @@ public sealed partial class MainViewModel : ObservableObject
     /// history and scroll position. A class: a layout holds its panes by reference.
     /// </summary>
     private sealed record PaneSnapshot(
-        TabKind Kind, NavLocation Location, string? Identity, CardShape Shape, CardSortMode Sort, int CardSize, DetailsWidths Details,
+        TabKind Kind, NavLocation Location, string? Identity, CardShape Shape, CardSortMode Sort, CardGroupMode Group, int CardSize, DetailsWidths Details,
         IReadOnlyList<NavEntry> Back, IReadOnlyList<NavEntry> Forward, double ScrollOffset);
 
     private readonly ClosedTabStack<ClosedTab> _closedTabs = new();
@@ -914,7 +924,7 @@ public sealed partial class MainViewModel : ObservableObject
 
         double offset = IsVisible(tab) ? View?.GetScrollOffset(tab) ?? 0 : tab.SavedScrollOffset;
         _closedTabs.Push(
-            new ClosedTab(new PaneSnapshot(tab.Kind, tab.Location, tab.Identity, tab.CardShape, tab.SortMode, tab.CardSize, tab.Details, [.. tab.BackStack], [.. tab.ForwardStack], offset)),
+            new ClosedTab(new PaneSnapshot(tab.Kind, tab.Location, tab.Identity, tab.CardShape, tab.SortMode, tab.GroupMode, tab.CardSize, tab.Details, [.. tab.BackStack], [.. tab.ForwardStack], offset)),
             index);
     }
 
@@ -977,7 +987,7 @@ public sealed partial class MainViewModel : ObservableObject
         var location = folderTab ? source.Location : new NavLocation(TabKind.Folder, source.Location.Root, source.Location.Rel);
         var tab = AddFolderTab(location, index + 1);
         var state = new PaneSnapshot(
-            TabKind.Folder, location, source.Identity, source.CardShape, source.SortMode, source.CardSize, source.Details,
+            TabKind.Folder, location, source.Identity, source.CardShape, source.SortMode, source.GroupMode, source.CardSize, source.Details,
             folderTab ? [.. source.BackStack] : [], folderTab ? [.. source.ForwardStack] : [], offset);
         await ShowRestoredTabAsync(tab, [(tab.ActivePane, state)]);
     }
@@ -994,7 +1004,7 @@ public sealed partial class MainViewModel : ObservableObject
         foreach (var (pane, state) in panes)
         {
             pane.SetIdentity(state.Location, state.Identity); // a folder renamed or moved meanwhile is followed on load
-            pane.SetViewState(state.Shape, state.Sort, state.CardSize, state.Details);
+            pane.SetViewState(state.Shape, state.Sort, state.Group, state.CardSize, state.Details);
             pane.BackStack.Clear();
             pane.BackStack.AddRange(state.Back);
             pane.ForwardStack.Clear();
@@ -1390,6 +1400,7 @@ public sealed partial class MainViewModel : ObservableObject
     /// <summary>Selects the card of <paramref name="path"/> alone (anchor and cursor on it) and scrolls to it; nothing when the list does not show it.</summary>
     private void FocusItem(PaneViewModel pane, string path)
     {
+        pane.ExpandGroupsOf([path]);
         var card = pane.Cards.FirstOrDefault(c => !c.IsDisabled && PathTools.PathEquals(c.Path, path));
         if (card is null)
         {
@@ -1819,6 +1830,27 @@ public sealed partial class MainViewModel : ObservableObject
 
         SaveSortMode(tab, mode);
         tab.ApplyOrder();
+        View?.ScrollTo(0);
+    }
+
+    /// <summary>
+    /// Groups the shown tab's items under headings (種類 / 日 / 週 / 月) or stops grouping: the toolbar's
+    /// 並べ替え menu and the blank area's 「グループで表示」. Saved per tab, as the sort mode.
+    /// </summary>
+    public void SetGroupMode(CardGroupMode mode) => SetGroupMode(ActivePane, mode);
+
+    /// <summary><see cref="SetGroupMode(CardGroupMode)"/> for the tab a menu was opened for: nothing when another tab is shown by now.</summary>
+    public void SetGroupMode(PaneViewModel tab, CardGroupMode mode)
+    {
+        View?.CloseCascade();
+        if (!HasTab || !ReferenceEquals(tab, ActivePane) || tab.GroupMode == mode)
+        {
+            return;
+        }
+
+        tab.GroupMode = mode; // regroups the shown cards; first: SaveLocations reads it
+        _lastGroupMode = mode;
+        SaveLocations();
         View?.ScrollTo(0);
     }
 
@@ -2838,6 +2870,7 @@ public sealed partial class MainViewModel : ObservableObject
             return null;
         }
 
+        tab.ExpandGroupsOf([path]); // a new folder in a collapsed group: open it to rename the folder
         var card = tab.Cards.FirstOrDefault(c => PathTools.PathEquals(c.Path, path));
         if (card is null)
         {
@@ -2954,6 +2987,7 @@ public sealed partial class MainViewModel : ObservableObject
         {
             // In display order, so the anchor and the cursor go to the first one shown, and that one is
             // scrolled to: a paste landing below the viewport is otherwise not seen at all.
+            pane.ExpandGroupsOf(arrived);
             var shown = pane.Cards.Where(c => !c.IsDisabled && arrived.Contains(c.Path)).ToList();
             pane.Selection.Replace(shown.Count > 0 ? shown.Select(c => c.Path) : paths);
             pane.Selection.Prune(pane.SelectableKeys());
@@ -3307,7 +3341,9 @@ public sealed partial class MainViewModel : ObservableObject
         }
 
         var cards = ActivePane.Cards;
-        int index = GridNavigation.Move(CursorIndex(), key, cards.Count, columns, pageRows);
+        // A grouped list starts a row at every group (its headings take no cursor): the rows come from the groups.
+        var rows = RowMap.Build(GroupedCards.SpansOf(cards), cards.Count, columns, itemPitch: 1, headerPitch: 1);
+        int index = GridNavigation.Move(CursorIndex(), key, rows, pageRows);
         if (index < 0)
         {
             return null;
