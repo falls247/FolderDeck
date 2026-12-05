@@ -617,6 +617,44 @@ internal static class ShellInterop
         return PInvoke.DwmGetWindowAttribute(window, Windows.Win32.Graphics.Dwm.DWMWINDOWATTRIBUTE.DWMWA_CLOAKED, &cloaked, sizeof(uint)).Succeeded && cloaked != 0;
     }
 
+    /// <summary>
+    /// The restored (not maximized, not minimized) rectangle of a window in physical pixels (workspace coordinates),
+    /// and whether it comes back maximized from the taskbar. Null when Windows does not say.
+    /// </summary>
+    public static (Rect Normal, bool RestoresMaximized)? GetNormalPlacement(IntPtr hwnd)
+    {
+        var placement = new WINDOWPLACEMENT { length = (uint)Marshal.SizeOf<WINDOWPLACEMENT>() };
+        if (hwnd == IntPtr.Zero || !PInvoke.GetWindowPlacement(new HWND(hwnd), ref placement))
+        {
+            return null;
+        }
+
+        var r = placement.rcNormalPosition;
+        bool maximized = (placement.flags & WINDOWPLACEMENT_FLAGS.WPF_RESTORETOMAXIMIZED) != 0;
+        return (new Rect(r.left, r.top, r.right - r.left, r.bottom - r.top), maximized);
+    }
+
+    /// <summary>
+    /// Gives a window that is not shown yet its restored rectangle in physical pixels (as <see cref="GetNormalPlacement"/>
+    /// read it). Keeps it hidden. Set twice: moved to a monitor of another DPI, the window is scaled by WM_DPICHANGED
+    /// (Windows' suggested size), and the second call, on that monitor already, puts the exact size back.
+    /// </summary>
+    public static bool SetHiddenNormalPlacement(IntPtr hwnd, Rect normal)
+    {
+        var h = new HWND(hwnd);
+        var placement = new WINDOWPLACEMENT { length = (uint)Marshal.SizeOf<WINDOWPLACEMENT>() };
+        if (hwnd == IntPtr.Zero || PInvoke.IsWindowVisible(h) || !PInvoke.GetWindowPlacement(h, ref placement))
+        {
+            return false;
+        }
+
+        placement.flags = 0;
+        placement.showCmd = SHOW_WINDOW_CMD.SW_HIDE;
+        placement.rcNormalPosition = new RECT((int)normal.Left, (int)normal.Top, (int)normal.Right, (int)normal.Bottom);
+        bool done = PInvoke.SetWindowPlacement(h, in placement);
+        return PInvoke.SetWindowPlacement(h, in placement) && done;
+    }
+
     public static unsafe Rect? GetWindowRect(IntPtr hwnd)
     {
         if (PInvoke.GetWindowRect(new HWND(hwnd), out RECT r))

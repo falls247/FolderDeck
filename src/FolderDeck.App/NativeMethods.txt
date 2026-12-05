@@ -154,3 +154,5 @@ NetShareEnum
 SHARE_INFO_1
 NetApiBufferFree
 SHEmptyRecycleBin
+GetWindowPlacement
+SetWindowPlacement

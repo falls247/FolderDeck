@@ -776,6 +776,48 @@ public class SettingsStoreTests
     }
 
     [Fact]
+    public void Window_KeepsThePhysicalRectangleAcrossReload()
+    {
+        using var tmp = new TempDir();
+        string file = tmp.Combine("settings.json");
+        var store = new SettingsStore(file, FakeClock.Fixed());
+        store.Load();
+        store.Update(s => s.Window = new WindowPlacementSetting
+        {
+            Left = 912, Top = 1208, Width = 1258, Height = 816, Maximized = true,
+            Normal = new PixelRect(1140, 1510, 1572, 1020), // on a monitor at 125 %
+        });
+        store.Flush();
+        Assert.Contains("\"normal\"", File.ReadAllText(file));
+
+        var reloaded = new SettingsStore(file, FakeClock.Fixed());
+        reloaded.Load();
+        var window = reloaded.Current.Window!;
+        Assert.Equal(new PixelRect(1140, 1510, 1572, 1020), window.Normal);
+        Assert.True(window.Maximized);
+        Assert.Equal(912, window.Left);
+    }
+
+    [Fact]
+    public void Window_OfABrokenFile_FallsBackToTheDefaults()
+    {
+        using var tmp = new TempDir();
+        string file = tmp.Combine("settings.json");
+        File.WriteAllText(file, """{"version":3,"window":{"left":100,"top":null,"width":1e300,"height":-5,"normal":{"left":0,"top":0,"width":3,"height":3}}}""");
+        var store = new SettingsStore(file, FakeClock.Fixed());
+        store.Load();
+        var window = store.Current.Window!;
+        Assert.Null(window.Normal); // too small to be a window
+        Assert.Null(window.Left); // one of the two is missing: centred
+        Assert.Equal(1280, window.Width);
+        Assert.Equal(800, window.Height);
+
+        File.WriteAllText(file, """{"version":3,"window":{"normal":{"left":10}}}"""); // fields missing
+        store.Load();
+        Assert.Null(store.Current.Window!.Normal);
+    }
+
+    [Fact]
     public void OpenTabs_KeepTheFolderIdentity()
     {
         using var tmp = new TempDir();

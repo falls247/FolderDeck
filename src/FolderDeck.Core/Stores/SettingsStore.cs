@@ -5,6 +5,11 @@ using FolderDeck.Core.Ordering;
 
 namespace FolderDeck.Core.Stores;
 
+/// <summary>
+/// Where the main window was (<c>window</c>). <see cref="Left"/> … <see cref="Height"/> are DIPs as WPF reports them,
+/// which depend on the DPI of the monitor the window was on; <see cref="Normal"/> is the restored (not maximized)
+/// rectangle in physical pixels, which the window gets back exactly on any monitor. Older versions read the DIPs only.
+/// </summary>
 public sealed class WindowPlacementSetting
 {
     public double? Left { get; set; }
@@ -16,6 +21,18 @@ public sealed class WindowPlacementSetting
     public double Height { get; set; } = 800;
 
     public bool Maximized { get; set; }
+
+    /// <summary>The restored rectangle in physical pixels (workspace coordinates, as GetWindowPlacement); null: unknown.</summary>
+    public PixelRect? Normal { get; set; }
+}
+
+/// <summary>A rectangle in physical pixels.</summary>
+public sealed record PixelRect(int Left, int Top, int Width, int Height)
+{
+    /// <summary>Too small or too large to be a window (a broken file): not used.</summary>
+    [JsonIgnore]
+    public bool IsPlausible => Width >= 100 && Height >= 100 && Width <= 100_000 && Height <= 100_000
+        && Math.Abs((long)Left) <= 1_000_000 && Math.Abs((long)Top) <= 1_000_000;
 }
 
 public sealed class LocationSetting
@@ -923,6 +940,27 @@ public sealed class AppSettings
             Window.Height = 800;
         }
 
+        if (Window.Width > 100_000 || double.IsInfinity(Window.Width))
+        {
+            Window.Width = 1280;
+        }
+
+        if (Window.Height > 100_000 || double.IsInfinity(Window.Height))
+        {
+            Window.Height = 800;
+        }
+
+        if (Window.Left is not double left || !double.IsFinite(left) || Window.Top is not double top || !double.IsFinite(top))
+        {
+            Window.Left = null; // centred on the primary monitor
+            Window.Top = null;
+        }
+
+        if (Window.Normal is { IsPlausible: false })
+        {
+            Window.Normal = null;
+        }
+
         SortModes ??= new Dictionary<string, string>();
         if (SortModes.Remove(LegacyTabRegistered, out string? legacy) && !SortModes.ContainsKey(TabFolder))
         {
@@ -1005,6 +1043,7 @@ public sealed class AppSettings
             Width = Window.Width,
             Height = Window.Height,
             Maximized = Window.Maximized,
+            Normal = Window.Normal, // a record: never changed in place
         };
         copy.Locations = Locations?.ToDictionary(kv => kv.Key, kv => new LocationSetting { Root = kv.Value.Root, Path = kv.Value.Path });
         // Every member of OpenTabSetting: Current is handed out through this copy.
