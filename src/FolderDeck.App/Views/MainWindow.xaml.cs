@@ -845,6 +845,15 @@ public partial class MainWindow : Window, IMainView, ICardHost
                 }
 
                 break;
+            case Key.D when !inTextBox && Keyboard.Modifiers == (ModifierKeys.Control | ModifierKeys.Shift) && !IsMenuTakingKeys():
+                e.Handled = true; // the duplicates of the selected files, or of the whole folder
+                if (!e.IsRepeat)
+                {
+                    _cascade.CloseAll();
+                    _vm.FindDuplicatesFromKeys();
+                }
+
+                break;
             case Key.S when !inTextBox && Keyboard.Modifiers == ModifierKeys.Control:
                 e.Handled = true; // the clipboard image as a PNG file in the folder shown, in its edit box
                 if (!e.IsRepeat)
@@ -966,7 +975,18 @@ public partial class MainWindow : Window, IMainView, ICardHost
         if (key == Key.Escape && modifiers == ModifierKeys.None)
         {
             _typedName.Clear();
-            return _vm.ClearSelection();
+            if (_vm.ClearSelection())
+            {
+                return true;
+            }
+
+            if (_vm.HasTab && _vm.ActivePane.IsShowingDuplicates)
+            {
+                _vm.ActivePane.EndDuplicates(); // the next Esc: the folder's own list comes back
+                return true;
+            }
+
+            return false;
         }
 
         // Arrows, Home / End, PageUp / PageDown move the keyboard cursor (ADR-1: the items never take
@@ -1133,6 +1153,7 @@ public partial class MainWindow : Window, IMainView, ICardHost
             if (!e.IsRepeat) // a held key undoes once
             {
                 _cascade.CloseAll(); // as Delete: the reload replaces the cascade
+                _vm.LeaveDuplicates(); // what comes back is shown in the folder's own list
                 _ = redoKeys ? _vm.RedoAsync() : _vm.UndoAsync();
             }
 
@@ -1187,6 +1208,7 @@ public partial class MainWindow : Window, IMainView, ICardHost
 
                 if (_vm.PasteFolderOf(null) is { } folder)
                 {
+                    _vm.LeaveDuplicates(); // the pasted items are shown in the folder's own list
                     _ = _vm.PasteAsync(folder);
                 }
                 else
@@ -2254,6 +2276,7 @@ public partial class MainWindow : Window, IMainView, ICardHost
         }
 
         _cascade.CloseAll();
+        _vm.LeaveDuplicates(); // the new item and its edit box are in the folder's own list
 
         // The keys typed meanwhile must reach no control: a toolbar button keeps the focus after a
         // click (Space would press it, arrows would switch the view) and would eat the text input.
@@ -2935,6 +2958,14 @@ public partial class MainWindow : Window, IMainView, ICardHost
         if (e.PropertyName == nameof(MainViewModel.ActivePane))
         {
             EndSearch();
+        }
+    }
+
+    private void OnDuplicateClearClick(object sender, RoutedEventArgs e)
+    {
+        if (_vm.HasTab)
+        {
+            _vm.ActivePane.EndDuplicates();
         }
     }
 

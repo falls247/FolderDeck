@@ -141,6 +141,7 @@ public sealed class ContextMenuFactory
         if (card is not null && _vm.IsShownCard(card))
         {
             entries.Add(TypeSelectEntry());
+            AddDuplicateEntries(entries, card.Kind == CardKind.File && !disabled ? [card.Path] : null);
         }
 
         // 「…で開く」 as on the blank area (in the details view nearly every right click lands on a
@@ -236,6 +237,7 @@ public sealed class ContextMenuFactory
         AddClipboardEntries(entries, group, pasteItem: null, separator: false, keys: true); // the group is the selection
         entries.Add(new("パスをコピー", CopyGlyph, true, () => _vm.CopyPaths(group)));
         entries.Add(TypeSelectEntry());
+        AddDuplicateEntries(entries, [.. group.Where(i => !i.IsFolder).Select(i => i.Path)]);
 
         // 「…で開く」 for the folder the selection is in (always one inside a folder tab; the cards
         // of 最近の履歴 / よく使う項目 may be in several, then there is none to offer), as for one
@@ -433,6 +435,7 @@ public sealed class ContextMenuFactory
             new("貼り付け", PasteGlyph, _vm.CanPaste(folder), () =>
             {
                 BeforeNavigate?.Invoke(); // the transfer reloads the list
+                _vm.LeaveDuplicates(); // as Ctrl + V
                 _ = _vm.PasteAsync(folder!);
             }, Keys: ShortcutId.Paste), // the folder of Ctrl + V too (PasteFolderOf(null))
         };
@@ -465,6 +468,7 @@ public sealed class ContextMenuFactory
             entries.Add(new($"元に戻す（{undo.Label}）", UndoGlyph, !_vm.IsFileOperationRunning, () =>
             {
                 BeforeNavigate?.Invoke(); // the reload replaces the cascade
+                _vm.LeaveDuplicates(); // as Ctrl + Z
                 _ = _vm.UndoAsync(undo);
             }, Keys: ShortcutId.Undo));
         }
@@ -474,6 +478,7 @@ public sealed class ContextMenuFactory
             entries.Add(new($"やり直し（{redo.Label}）", RedoGlyph, !_vm.IsFileOperationRunning, () =>
             {
                 BeforeNavigate?.Invoke();
+                _vm.LeaveDuplicates(); // as Ctrl + Y
                 _ = _vm.RedoAsync(redo);
             }, Keys: ShortcutId.Redo));
         }
@@ -481,6 +486,7 @@ public sealed class ContextMenuFactory
         entries.Add(MenuEntry.Separator);
         entries.Add(SortEntry());
         entries.Add(TypeSelectEntry());
+        AddDuplicateEntries(entries, files: null);
         entries.Add(new("最新の情報に更新", RefreshGlyph, true, () => _vm.RefreshCommand.Execute(null), Keys: ShortcutId.Refresh));
         AddPaneEntries(entries);
 
@@ -710,6 +716,51 @@ public sealed class ContextMenuFactory
         }
 
         return new("ファイル種別選択", SelectGlyph, children.Count > 0, null, Children: children);
+    }
+
+    /// <summary>
+    /// The duplicates (files with the same contents): 「重複ファイルを探す」 on the blank area,
+    /// 「同じ中身のファイルを探す」 for <paramref name="files"/> (the item or the selection's files);
+    /// while they are shown, 「各グループで 1 件を残して選択」 and 「重複の表示を終える」 instead. Only in a
+    /// folder of the disk (<see cref="PaneViewModel.CanFindDuplicates"/>; not a network place or
+    /// share). For the tab of the right click only (RunEntry may run the action after the menu closed).
+    /// </summary>
+    private void AddDuplicateEntries(List<MenuEntry> entries, IReadOnlyList<string>? files)
+    {
+        if (!_vm.HasTab)
+        {
+            return;
+        }
+
+        var tab = _vm.ActivePane;
+        void Run(Action action)
+        {
+            if (ReferenceEquals(tab, _vm.ActivePane))
+            {
+                action();
+            }
+        }
+
+        if (tab.IsShowingDuplicates)
+        {
+            entries.Add(new("各グループで 1 件を残して選択", SelectGlyph, true, () => Run(_vm.SelectDuplicatesExceptKept)));
+            entries.Add(new("重複の表示を終える", DuplicateGlyph, true, () => Run(tab.EndDuplicates)));
+            return;
+        }
+
+        if (!tab.CanFindDuplicates)
+        {
+            return;
+        }
+
+        if (files is null)
+        {
+            entries.Add(new("重複ファイルを探す", DuplicateGlyph, true, () => Run(() => _vm.FindDuplicates()), Keys: ShortcutId.FindDuplicates));
+        }
+        else if (files.Count > 0)
+        {
+            entries.Add(new("同じ中身のファイルを探す", DuplicateGlyph, true, () => Run(() => _vm.FindDuplicates(files)), Keys: ShortcutId.FindDuplicates));
+        }
     }
 
     /// <summary>The menu of the PC section header: エクスプローラーで開く (This PC).</summary>
@@ -983,6 +1034,7 @@ public sealed class ContextMenuFactory
     private const string SortGlyph = "\uE8CB"; // Sort (as the toolbar's sort button)
     private const string CheckGlyph = "\uE73E"; // CheckMark
     private const string SelectGlyph = "\uE762"; // MultiSelect
+    private const string DuplicateGlyph = "\uF413"; // CopyTo (重複ファイル)
     private const string FolderGlyph = "\uE8B7"; // Folder
     private const string FileGlyph = "\uE8A5"; // Document
     private const string UndoGlyph = "\uE7A7"; // Undo (\u5143\u306B\u623B\u3059; the reset of the manual order, as the toolbar)
