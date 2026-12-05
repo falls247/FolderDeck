@@ -10,6 +10,9 @@ public enum RegisteredSectionKind
 
     /// <summary>登録ペイン (registered_panes.json).</summary>
     Panes,
+
+    /// <summary>登録ファイル (registered_files.json).</summary>
+    Files,
 }
 
 /// <summary>

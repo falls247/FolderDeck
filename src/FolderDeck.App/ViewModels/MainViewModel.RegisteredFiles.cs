@@ -13,7 +13,7 @@ namespace FolderDeck.ViewModels;
 // The section above 登録フォルダ. The store is a RegisteredFoldersStore of PathKind.File (same format as
 // registered_folders.json). A row opens its file with the file's program (OpenFileAsync: the same
 // confirmation for programs, the same use record as a card); it has no cascade and is not dragged.
-// The order changes with the row menu's 上に移動 / 下に移動. A renamed or moved folder takes the files
+// The order changes with the row menu's 上に移動 / 下に移動 (among the rows of the same 登録グループ). A renamed or moved folder takes the files
 // under it along (ApplyRename); a file renamed by itself is not followed and shows as missing.
 
 public sealed partial class MainViewModel
@@ -74,6 +74,7 @@ public sealed partial class MainViewModel
 
         OnPropertyChanged(nameof(HasNoRegisteredFiles));
         OnPropertyChanged(nameof(RegisteredFilesCountText));
+        ArrangeRegisteredFileRows();
         foreach (var row in check)
         {
             _ = CheckRegisteredFileAsync(row);
@@ -213,20 +214,57 @@ public sealed partial class MainViewModel
         RefreshRegisteredFiles();
     }
 
-    /// <summary>Where the row is among the 登録ファイル (for the menu's 上に移動 / 下に移動).</summary>
-    public (int Index, int Count) RegisteredFilePosition(RegisteredFileItemViewModel row) => (RegisteredFiles.IndexOf(row), RegisteredFiles.Count);
-
-    /// <summary>Moves a 登録ファイル one place up (<paramref name="step"/> -1) or down (+1); saved at once.</summary>
-    public void StepRegisteredFile(RegisteredFileItemViewModel row, int step)
+    /// <summary>
+    /// A 登録ファイル row was dragged to <paramref name="insertIndex"/> of <see cref="RegisteredFileRows"/> (0…Count,
+    /// counted with the row still in place; the headings count): it goes into the group of the row above the drop
+    /// (<see cref="RegisteredGrouping.Drop"/>, as a 登録フォルダ row), and the new order and group are saved.
+    /// </summary>
+    public void MoveRegisteredFile(RegisteredFileItemViewModel row, int insertIndex)
     {
-        var ids = RegisteredFiles.Select(r => r.Id).ToList();
-        int from = ids.IndexOf(row.Id);
-        int to = from + step;
-        if (from < 0 || to < 0 || to >= ids.Count)
+        var entries = FilesStore.GroupedEntries;
+        var rows = RegisteredGrouping.Arrange(entries, FilesStore.Groups);
+        if (RegisteredGrouping.Drop(rows, entries, row.Id, insertIndex) is not { } drop)
         {
             return;
         }
 
+        FilesStore.SetGroup(row.Id, drop.GroupId);
+        FilesStore.Reorder(drop.Order);
+        RefreshRegisteredFiles();
+    }
+
+    /// <summary>
+    /// The ids of the 登録ファイル in the row's 登録グループ (none: those in no group), in the store's order:
+    /// what 上に移動 / 下に移動 step through, as the rows are shown.
+    /// </summary>
+    private List<string> FileGroupMates(RegisteredFileItemViewModel row)
+    {
+        var entries = FilesStore.GroupedEntries;
+        string? group = entries.FirstOrDefault(e => e.Id == row.Id).GroupId;
+        return entries.Where(e => string.Equals(e.GroupId, group, StringComparison.Ordinal)).Select(e => e.Id).ToList();
+    }
+
+    /// <summary>Where the row is among the 登録ファイル of its group (for the menu's 上に移動 / 下に移動).</summary>
+    public (int Index, int Count) RegisteredFilePosition(RegisteredFileItemViewModel row)
+    {
+        var mates = FileGroupMates(row);
+        return (mates.IndexOf(row.Id), mates.Count);
+    }
+
+    /// <summary>Moves a 登録ファイル one place up (<paramref name="step"/> -1) or down (+1) within its group; saved at once.</summary>
+    public void StepRegisteredFile(RegisteredFileItemViewModel row, int step)
+    {
+        var mates = FileGroupMates(row);
+        int at = mates.IndexOf(row.Id);
+        if (at < 0 || at + step < 0 || at + step >= mates.Count)
+        {
+            return;
+        }
+
+        // Swap with the neighbour of the same group in the whole order (rows of other groups stay where they are).
+        var ids = FilesStore.Folders.Select(f => f.Id).ToList();
+        int from = ids.IndexOf(row.Id);
+        int to = ids.IndexOf(mates[at + step]);
         (ids[from], ids[to]) = (ids[to], ids[from]);
         if (FilesStore.Reorder(ids))
         {

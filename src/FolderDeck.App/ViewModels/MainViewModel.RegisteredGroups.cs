@@ -3,17 +3,24 @@ using FolderDeck.Core.Stores;
 
 namespace FolderDeck.ViewModels;
 
-// ---- 登録グループ: named headings in the sections 登録フォルダ and 登録ペイン ------------------------------------
+// ---- 登録グループ: named headings in the sections 登録ファイル, 登録フォルダ and 登録ペイン ---------------------------
 //
 // Each section has its own groups (kept in its own file). The rows a section's ItemsControl shows are
-// RegisteredRows / RegisteredPaneRows: first the entries in no group, then each group's heading
+// RegisteredRows / RegisteredPaneRows / RegisteredFileRows: first the entries in no group, then each group's heading
 // (SidebarGroupViewModel) and, while it is expanded, its members (RegisteredGrouping.Arrange). Registered
-// and RegisteredPanes stay the flat lists of every entry: lookups, counts and the cascade use them.
+// RegisteredPanes and RegisteredFiles stay the flat lists of every entry: lookups, counts and the cascade use them.
 
 public sealed partial class MainViewModel
 {
     private readonly Dictionary<string, SidebarGroupViewModel> _folderGroups = new(StringComparer.Ordinal);
     private readonly Dictionary<string, SidebarGroupViewModel> _paneGroups = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, SidebarGroupViewModel> _fileGroups = new(StringComparer.Ordinal);
+
+    /// <summary>What the 登録ファイル rows show: <see cref="RegisteredFileItemViewModel"/> and <see cref="SidebarGroupViewModel"/>.</summary>
+    public ObservableCollection<object> RegisteredFileRows { get; } = [];
+
+    /// <summary>No file and no group: the section shows its hint.</summary>
+    public bool HasNoRegisteredFileRows => RegisteredFileRows.Count == 0;
 
     /// <summary>What the 登録フォルダ rows show: <see cref="SidebarItemViewModel"/> and <see cref="SidebarGroupViewModel"/>.</summary>
     public ObservableCollection<object> RegisteredRows { get; } = [];
@@ -27,13 +34,24 @@ public sealed partial class MainViewModel
     /// <summary>No pane and no group: the section shows its hint.</summary>
     public bool HasNoRegisteredPaneRows => RegisteredPaneRows.Count == 0;
 
-    private IRegisteredGroupStore GroupStore(RegisteredSectionKind kind) =>
-        kind == RegisteredSectionKind.Folders ? _services.Stores.Registered : _services.Stores.Panes;
+    private IRegisteredGroupStore GroupStore(RegisteredSectionKind kind) => kind switch
+    {
+        RegisteredSectionKind.Folders => _services.Stores.Registered,
+        RegisteredSectionKind.Files => _services.Stores.Files,
+        _ => _services.Stores.Panes,
+    };
+
+    private Dictionary<string, SidebarGroupViewModel> HeadingsOf(RegisteredSectionKind kind) => kind switch
+    {
+        RegisteredSectionKind.Folders => _folderGroups,
+        RegisteredSectionKind.Files => _fileGroups,
+        _ => _paneGroups,
+    };
 
     /// <summary>The groups of a section in their order (the menus list them).</summary>
     public IReadOnlyList<SidebarGroupViewModel> RegisteredGroupsOf(RegisteredSectionKind kind)
     {
-        var groups = kind == RegisteredSectionKind.Folders ? _folderGroups : _paneGroups;
+        var groups = HeadingsOf(kind);
         return GroupStore(kind).Groups.Select(g => groups.TryGetValue(g.Id, out var vm) ? vm : null).OfType<SidebarGroupViewModel>().ToList();
     }
 
@@ -69,7 +87,12 @@ public sealed partial class MainViewModel
     /// </summary>
     public void DeleteRegisteredGroup(SidebarGroupViewModel group)
     {
-        string what = group.Section == RegisteredSectionKind.Folders ? "登録フォルダ" : "登録ペイン";
+        string what = group.Section switch
+        {
+            RegisteredSectionKind.Folders => "登録フォルダ",
+            RegisteredSectionKind.Files => "登録ファイル",
+            _ => "登録ペイン",
+        };
         if (group.Count > 0
             && View?.Confirm(
                 "登録グループを削除しますか？",
@@ -158,13 +181,17 @@ public sealed partial class MainViewModel
 
     private void RefreshSection(RegisteredSectionKind kind)
     {
-        if (kind == RegisteredSectionKind.Folders)
+        switch (kind)
         {
-            RefreshRegistered();
-        }
-        else
-        {
-            RefreshRegisteredPanes();
+            case RegisteredSectionKind.Folders:
+                RefreshRegistered();
+                break;
+            case RegisteredSectionKind.Files:
+                RefreshRegisteredFiles();
+                break;
+            default:
+                RefreshRegisteredPanes();
+                break;
         }
     }
 
@@ -174,6 +201,14 @@ public sealed partial class MainViewModel
         var byId = Registered.GroupBy(r => r.Id, StringComparer.Ordinal).ToDictionary(g => g.Key, g => g.First(), StringComparer.Ordinal);
         ArrangeRows(RegisteredSectionKind.Folders, RegisteredRows, _folderGroups, id => byId.GetValueOrDefault(id), (row, grouped) => ((SidebarItemViewModel)row).IsGrouped = grouped);
         OnPropertyChanged(nameof(HasNoRegisteredRows));
+    }
+
+    /// <summary>The 登録ファイル rows follow the store (called by <see cref="RefreshRegisteredFiles"/>, after <see cref="RegisteredFiles"/>).</summary>
+    private void ArrangeRegisteredFileRows()
+    {
+        var byId = RegisteredFiles.GroupBy(r => r.Id, StringComparer.Ordinal).ToDictionary(g => g.Key, g => g.First(), StringComparer.Ordinal);
+        ArrangeRows(RegisteredSectionKind.Files, RegisteredFileRows, _fileGroups, id => byId.GetValueOrDefault(id), (row, grouped) => ((RegisteredFileItemViewModel)row).IsGrouped = grouped);
+        OnPropertyChanged(nameof(HasNoRegisteredFileRows));
     }
 
     /// <summary>The 登録ペイン rows follow the store (called by <see cref="RefreshRegisteredPanes"/>, after <see cref="RegisteredPanes"/>).</summary>

@@ -207,6 +207,11 @@ public partial class MainWindow : Window, IMainView, ICardHost
             _cascade.CloseAll();
             _ = _vm.OpenRegisteredFileAsync(row);
         };
+        Sidebar.FileMoveRequested += (row, insertIndex) =>
+        {
+            _cascade.CloseAll(); // the rows below move
+            _vm.MoveRegisteredFile(row, insertIndex);
+        };
         Sidebar.FileItemContextMenu += (row, element) =>
         {
             _cascade.CloseAll();

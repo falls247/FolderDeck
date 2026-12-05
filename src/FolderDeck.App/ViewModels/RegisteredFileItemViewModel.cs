@@ -19,6 +19,10 @@ public sealed partial class RegisteredFileItemViewModel : ObservableObject
     [NotifyPropertyChangedFor(nameof(IsDisabled), nameof(ToolTipText))]
     private SidebarItemState _state = SidebarItemState.Checking;
 
+    /// <summary>The row is listed under a 登録グループ (indented).</summary>
+    [ObservableProperty]
+    private bool _isGrouped;
+
     public RegisteredFileItemViewModel(string id, string path, IconCache icons)
     {
         Id = id;

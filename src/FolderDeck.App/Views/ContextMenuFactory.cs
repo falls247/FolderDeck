@@ -583,7 +583,7 @@ public sealed class ContextMenuFactory
 
     /// <summary>
     /// The menu of a 登録ファイル row of the sidebar: 開く, エクスプローラーで表示, パスをコピー, 上に移動 / 下に移動,
-    /// 登録の解除 (also for a missing file: that is how it gets off the sidebar).
+    /// 登録の解除 (also for a missing file: that is how it gets off the sidebar), 登録グループへ移動 ▶.
     /// </summary>
     public void ShowRegisteredFile(RegisteredFileItemViewModel row, FrameworkElement target)
     {
@@ -599,6 +599,8 @@ public sealed class ContextMenuFactory
             new("下に移動", MoveDownGlyph, index >= 0 && index < count - 1, () => _vm.StepRegisteredFile(row, +1)),
             MenuEntry.Separator,
             new("登録の解除", RemoveGlyph, true, () => _vm.UnregisterFile(row)),
+            MenuEntry.Separator,
+            MoveToGroupEntry(RegisteredSectionKind.Files, row.Id),
         };
         Open(Render(entries, target));
     }

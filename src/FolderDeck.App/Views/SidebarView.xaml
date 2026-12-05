@@ -8,7 +8,9 @@
          follow 文字の大きさ (Size.Sidebar.*, TextScale); icons keep their sizes.
          クイック アクセス: 最近の履歴 / よく使う項目 (a click opens or shows that tab).
          登録ファイル: one row per file (registered_files.json); a click opens the file, a right-click its menu;
-         no hover, no drag. Files dropped on the section are registered; the header's button picks files.
+         no hover. A drag moves the row within the section (into the 登録グループ of the row above, as a 登録フォルダ row);
+         files dropped on the section are registered; the header's button picks files.
+         登録グループ as in 登録フォルダ (a row goes into one with its menu's 登録グループへ移動).
          登録フォルダ: one row per folder (name only). Resting on a row opens the cascade beside it,
          a click opens the folder in a new tab, a drag moves the row (or hands the folder to another app).
          登録ペイン: one row per saved pane layout (registered_panes.json); a click opens it, a right-click its menu;
@@ -160,8 +162,8 @@
             <Border x:Name="Row" Height="{DynamicResource Size.Sidebar.Row}" CornerRadius="6" Padding="8,0,6,0" Background="Transparent" Cursor="Hand"
                     ToolTip="{Binding ToolTipText}" ToolTipService.InitialShowDelay="900" ToolTipService.Placement="Mouse"
                     AutomationProperties.Name="{Binding Name}"
-                    MouseLeftButtonDown="OnFileRowLeftDown" MouseLeftButtonUp="OnFileRowLeftUp"
-                    MouseRightButtonUp="OnFileRowRightUp">
+                    MouseLeftButtonDown="OnFileRowLeftDown" MouseMove="OnFileRowMove" MouseLeftButtonUp="OnFileRowLeftUp"
+                    MouseRightButtonUp="OnFileRowRightUp" LostMouseCapture="OnFileRowLostCapture">
                 <Grid>
                     <Grid.ColumnDefinitions>
                         <ColumnDefinition Width="24" />
@@ -185,6 +187,9 @@
                     <Setter TargetName="Warn" Property="Visibility" Value="Visible" />
                     <Setter TargetName="NameText" Property="Foreground" Value="{DynamicResource Brush.Muted}" />
                     <Setter TargetName="NameText" Property="TextDecorations" Value="Strikethrough" />
+                </DataTrigger>
+                <DataTrigger Binding="{Binding IsGrouped}" Value="True">
+                    <Setter TargetName="Row" Property="Padding" Value="26,0,6,0" />
                 </DataTrigger>
             </DataTemplate.Triggers>
         </DataTemplate>
@@ -257,6 +262,7 @@
 
         <views:SidebarRowTemplateSelector x:Key="FolderRows" Group="{StaticResource GroupRow}" Item="{StaticResource SidebarRow}" />
         <views:SidebarRowTemplateSelector x:Key="PaneRows" Group="{StaticResource GroupRow}" Item="{StaticResource PaneRow}" />
+        <views:SidebarRowTemplateSelector x:Key="FileRows" Group="{StaticResource GroupRow}" Item="{StaticResource FileRow}" />
     </UserControl.Resources>
 
     <Grid>
@@ -290,7 +296,7 @@
                     Command="{Binding DataContext.OpenQuickTabCommand, RelativeSource={RelativeSource AncestorType={x:Type UserControl}}}" />
         </StackPanel>
 
-        <DockPanel x:Name="FilesHeader" Grid.Row="2" Margin="6,2,6,0" Background="Transparent" AllowDrop="True">
+        <DockPanel x:Name="FilesHeader" Grid.Row="2" Margin="6,2,6,0" Background="Transparent" AllowDrop="True" MouseRightButtonUp="OnFilesAreaRightUp">
             <Button DockPanel.Dock="Right" Style="{StaticResource Btn.Icon}" Width="30" Height="28" FontSize="14" Content="&#xE8E5;" AutomationProperties.Name="ファイルを選んで登録" Margin="2,0,0,0"
                     ToolTip="ファイルを選んで登録…（ファイルをここへドロップしても登録できます）" Command="{Binding BrowseFilesCommand}" />
             <Button Style="{StaticResource SectionHeader}" DataContext="{Binding FilesSection}"
@@ -298,15 +304,19 @@
         </DockPanel>
 
         <!-- The rows of 登録ファイル (no drag of a row; files dropped here are registered: MainWindow.IsInFilesArea). -->
-        <Grid x:Name="FilesBody" Grid.Row="3" Background="Transparent" AllowDrop="True" Visibility="{Binding FilesSection.IsExpanded, Converter={StaticResource BoolToVis}}">
+        <Grid x:Name="FilesBody" Grid.Row="3" Background="Transparent" AllowDrop="True" MouseRightButtonUp="OnFilesAreaRightUp" Visibility="{Binding FilesSection.IsExpanded, Converter={StaticResource BoolToVis}}">
             <ScrollViewer x:Name="FilesScroller" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" Focusable="False">
-                <ItemsControl x:Name="FileRowList" ItemsSource="{Binding RegisteredFiles}" ItemTemplate="{StaticResource FileRow}" Focusable="False" Margin="6,2,6,8" />
+                <ItemsControl x:Name="FileRowList" ItemsSource="{Binding RegisteredFileRows}" ItemTemplateSelector="{StaticResource FileRows}" Focusable="False" Margin="6,2,6,8" />
             </ScrollViewer>
 
             <TextBlock Margin="14,4,12,8" VerticalAlignment="Top" TextWrapping="Wrap" FontSize="{DynamicResource Size.Sidebar.HintFont}"
                        Foreground="{DynamicResource Brush.Muted}" IsHitTestVisible="False"
                        Text="よく使うファイルをここへドロップするか、右クリックの「登録ファイルに追加」で登録できます"
-                       Visibility="{Binding HasNoRegisteredFiles, Converter={StaticResource BoolToVis}}" />
+                       Visibility="{Binding HasNoRegisteredFileRows, Converter={StaticResource BoolToVis}}" />
+
+            <!-- where a dragged row or 登録グループ heading lands -->
+            <Border x:Name="FilesDropLine" Height="2" CornerRadius="1" Margin="8,0" VerticalAlignment="Top" Background="{DynamicResource Brush.Accent}"
+                    Visibility="Collapsed" IsHitTestVisible="False" />
         </Grid>
 
         <DockPanel x:Name="RegisteredHeader" Grid.Row="4" Margin="6,2,6,0" Background="Transparent" MouseRightButtonUp="OnRegisteredAreaRightUp">

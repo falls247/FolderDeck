@@ -39,6 +39,12 @@ public partial class SidebarView : UserControl
     /// <summary>The 登録ファイル row pressed with the left button (a release on it is a click).</summary>
     private RegisteredFileItemViewModel? _pressedFile;
 
+    /// <summary>Where <see cref="_pressedFile"/> was pressed (this control's coordinates): past the drag distance it is dragged.</summary>
+    private Point _filePressedAt;
+
+    /// <summary>The 登録ファイル row being dragged within its section (the row holds the mouse capture).</summary>
+    private FileRowDrag? _fileDrag;
+
     private SidebarItemViewModel? _pressed;
     private Point _pressedAt;
 
@@ -149,6 +155,12 @@ public partial class SidebarView : UserControl
 
     /// <summary>A 登録ファイル row was right-clicked (its menu).</summary>
     public event Action<RegisteredFileItemViewModel, FrameworkElement>? FileItemContextMenu;
+
+    /// <summary>
+    /// A 登録ファイル row was dragged and released among the section's rows: it goes to that insertion index of
+    /// <see cref="MainViewModel.RegisteredFileRows"/> (0…Count, counted with the row still in place; headings count).
+    /// </summary>
+    public event Action<RegisteredFileItemViewModel, int>? FileMoveRequested;
 
     /// <summary>A 登録ペイン row was right-clicked (its menu: 開く / 現在のペインで上書き / 名前の変更 / 削除), placed at the row.</summary>
     public event Action<RegisteredPaneItemViewModel, FrameworkElement>? PaneItemContextMenu;
@@ -426,11 +438,89 @@ public partial class SidebarView : UserControl
 
         // A double click must not open the file twice: only the first press counts.
         _pressedFile = e.ClickCount == 1 ? FileOf(sender) : null;
+        _filePressedAt = e.GetPosition(this);
+    }
+
+    /// <summary>
+    /// Past the drag distance with the left button held, a pressed row is dragged (no click on release): the row
+    /// takes the mouse capture and the line shows where it lands. Within the section only (no OLE drag: the
+    /// row is not handed to other apps).
+    /// </summary>
+    private void OnFileRowMove(object sender, MouseEventArgs e)
+    {
+        if (_fileDrag is { } drag)
+        {
+            drag.Target = ShowRowTarget(FileRowList, FilesBody, FilesDropLine, e.GetPosition(FilesBody), refuseOutside: true);
+            return;
+        }
+
+        if (_pressedFile is not { } item || !ReferenceEquals(item, FileOf(sender)) || e.LeftButton != MouseButtonState.Pressed
+            || sender is not FrameworkElement row)
+        {
+            return;
+        }
+
+        Vector moved = e.GetPosition(this) - _filePressedAt;
+        if (!FileDrag.IsDragGesture(moved.X, moved.Y, SystemParameters.MinimumHorizontalDragDistance, SystemParameters.MinimumVerticalDragDistance))
+        {
+            return;
+        }
+
+        _pressedFile = null; // a drag never opens the file on release
+        drag = new FileRowDrag(item, row);
+        _fileDrag = drag;
+        row.Opacity = 0.5;
+        if (!row.CaptureMouse())
+        {
+            EndFileDrag();
+            return;
+        }
+
+        drag.Target = ShowRowTarget(FileRowList, FilesBody, FilesDropLine, e.GetPosition(FilesBody), refuseOutside: true);
+    }
+
+    /// <summary>The capture went elsewhere (another window, Alt + Tab, a menu) before the release: the row stays.</summary>
+    private void OnFileRowLostCapture(object sender, MouseEventArgs e)
+    {
+        if (_fileDrag is { } drag && ReferenceEquals(drag.Row, sender))
+        {
+            EndFileDrag();
+        }
+    }
+
+    private void EndFileDrag()
+    {
+        if (_fileDrag is not { } drag)
+        {
+            return;
+        }
+
+        _fileDrag = null; // first: releasing the capture raises LostMouseCapture
+        drag.Row.Opacity = 1;
+        FilesDropLine.Visibility = Visibility.Collapsed;
+        if (drag.Row.IsMouseCaptured)
+        {
+            drag.Row.ReleaseMouseCapture();
+        }
     }
 
     private void OnFileRowLeftUp(object sender, MouseButtonEventArgs e)
     {
         e.Handled = true;
+        if (_fileDrag is { } drag)
+        {
+            int? target = ShowRowTarget(FileRowList, FilesBody, FilesDropLine, e.GetPosition(FilesBody), refuseOutside: true);
+            EndFileDrag();
+            _rocker.LeftUp();
+            _pressedFile = null;
+            if (target is int index)
+            {
+                FileMoveRequested?.Invoke(drag.Item, index);
+            }
+
+            return;
+        }
+
         var pressed = _pressedFile;
         _pressedFile = null;
         if (_rocker.LeftUp() || _paneRocker)
@@ -514,8 +604,12 @@ public partial class SidebarView : UserControl
         }
 
         _pressedGroup = null; // a drag never folds the group on release
-        bool folders = group.Section == RegisteredSectionKind.Folders;
-        drag = new GroupDrag(group, row, folders ? Rows : PaneRowList, folders ? RegisteredBody : PanesBody, folders ? DropLine : PanesDropLine);
+        drag = group.Section switch
+        {
+            RegisteredSectionKind.Folders => new GroupDrag(group, row, Rows, RegisteredBody, DropLine),
+            RegisteredSectionKind.Files => new GroupDrag(group, row, FileRowList, FilesBody, FilesDropLine),
+            _ => new GroupDrag(group, row, PaneRowList, PanesBody, PanesDropLine),
+        };
         _groupDrag = drag;
         row.Opacity = 0.5;
         if (!row.CaptureMouse())
@@ -645,6 +739,8 @@ public partial class SidebarView : UserControl
     private void OnRegisteredAreaRightUp(object sender, MouseButtonEventArgs e) => AreaRightUp(RegisteredSectionKind.Folders, sender, e);
 
     private void OnPanesAreaRightUp(object sender, MouseButtonEventArgs e) => AreaRightUp(RegisteredSectionKind.Panes, sender, e);
+
+    private void OnFilesAreaRightUp(object sender, MouseButtonEventArgs e) => AreaRightUp(RegisteredSectionKind.Files, sender, e);
 
     /// <summary>A right-click on a section's header or on the blank area around its rows (the rows handle their own).</summary>
     private void AreaRightUp(RegisteredSectionKind kind, object sender, MouseButtonEventArgs e)
@@ -800,22 +896,31 @@ public partial class SidebarView : UserControl
     /// </summary>
     private void ShowTarget(Point p)
     {
-        if (_drag is not { } drag)
+        if (_drag is { } drag)
         {
-            return;
+            drag.Target = ShowRowTarget(Rows, RegisteredBody, DropLine, p);
         }
+    }
 
-        int count = Rows.Items.Count;
+    /// <summary>
+    /// The insertion index among the rows of <paramref name="list"/> for a drop at <paramref name="p"/> (coordinates of
+    /// <paramref name="body"/>, which the line is placed in): before the row whose upper half the pointer is on or
+    /// above, else after the last row; null without rows. The line never leaves the body. A file row dragged out of
+    /// its section (<paramref name="refuseOutside"/>: the capture follows the pointer anywhere) lands nowhere.
+    /// </summary>
+    private static int? ShowRowTarget(ItemsControl list, FrameworkElement body, FrameworkElement line, Point p, bool refuseOutside = false)
+    {
+        int count = list.Items.Count;
         int index = count;
         double lineY = 0;
         for (int i = 0; i < count; i++)
         {
-            if (Rows.ItemContainerGenerator.ContainerFromIndex(i) is not FrameworkElement container)
+            if (list.ItemContainerGenerator.ContainerFromIndex(i) is not FrameworkElement container)
             {
                 continue;
             }
 
-            Point top = container.TranslatePoint(new Point(0, 0), RegisteredBody);
+            Point top = container.TranslatePoint(new Point(0, 0), body);
             lineY = top.Y + container.ActualHeight;
             if (p.Y < top.Y + (container.ActualHeight / 2))
             {
@@ -825,15 +930,17 @@ public partial class SidebarView : UserControl
             }
         }
 
-        drag.Target = count == 0 ? null : index;
-        if (drag.Target is null || lineY < 0 || lineY > RegisteredBody.ActualHeight)
+        bool outside = refuseOutside && (p.X < 0 || p.X > body.ActualWidth || p.Y < 0 || p.Y > body.ActualHeight);
+        int? target = count == 0 || outside ? null : index;
+        if (target is null || lineY < 0 || lineY > body.ActualHeight)
         {
-            DropLine.Visibility = Visibility.Collapsed;
-            return;
+            line.Visibility = Visibility.Collapsed;
+            return target;
         }
 
-        DropLine.Margin = new Thickness(8, Math.Max(0, lineY - 1), 8, 0);
-        DropLine.Visibility = Visibility.Visible;
+        line.Margin = new Thickness(8, Math.Max(0, lineY - 1), 8, 0);
+        line.Visibility = Visibility.Visible;
+        return target;
     }
 
     /// <summary>A 登録グループ heading being dragged: its row (with the capture), its section's list, body and drop line.</summary>
@@ -850,6 +957,17 @@ public partial class SidebarView : UserControl
         public FrameworkElement Line { get; } = line;
 
         /// <summary>Where the group lands (null: outside the section's rows, the drop changes nothing).</summary>
+        public int? Target { get; set; }
+    }
+
+    /// <summary>A 登録ファイル row being dragged within its section: the row (with the capture) and where it lands.</summary>
+    private sealed class FileRowDrag(RegisteredFileItemViewModel item, FrameworkElement row)
+    {
+        public RegisteredFileItemViewModel Item { get; } = item;
+
+        public FrameworkElement Row { get; } = row;
+
+        /// <summary>The insertion index (null: outside the section's rows, the release changes nothing).</summary>
         public int? Target { get; set; }
     }
 
