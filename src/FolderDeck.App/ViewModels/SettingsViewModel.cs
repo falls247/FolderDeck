@@ -164,6 +164,10 @@ public sealed partial class SettingsViewModel : ObservableObject
     [ObservableProperty]
     private bool _videoPreview;
 
+    /// <summary>表示: ZIP の中身を一覧で表示する (<see cref="AppSettings.ArchiveBrowse"/>).</summary>
+    [ObservableProperty]
+    private bool _archiveBrowse;
+
     /// <summary>表示: クラウドの同期状態を表示する (<see cref="AppSettings.ShowSyncOverlays"/>).</summary>
     [ObservableProperty]
     private bool _showSyncOverlays;
@@ -226,6 +230,7 @@ public sealed partial class SettingsViewModel : ObservableObject
         _showSyncOverlays = settings.ShowSyncOverlays;
         _markdownPreview = settings.MarkdownPreview;
         _videoPreview = settings.VideoPreview;
+        _archiveBrowse = settings.ArchiveBrowse;
     }
 
     // One switch per theme (RadioButtons). Only "checked" counts: the one that gets unchecked
@@ -554,6 +559,7 @@ public sealed partial class SettingsViewModel : ObservableObject
         settings.ShowSyncOverlays = ShowSyncOverlays;
         settings.MarkdownPreview = MarkdownPreview;
         settings.VideoPreview = VideoPreview;
+        settings.ArchiveBrowse = ArchiveBrowse;
     }
 
     [RelayCommand]

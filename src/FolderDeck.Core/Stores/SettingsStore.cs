@@ -628,6 +628,13 @@ public sealed class AppSettings
     /// </summary>
     public bool VideoPreview { get; set; }
 
+    /// <summary>
+    /// ZIP の中身を一覧で表示する: resting on a zip archive (.zip / .jar / .nupkg) opens its contents as a
+    /// cascade list, folders in it open deeper lists, a file in it previews and a click opens a read-only copy
+    /// of it from a temporary folder (on, the default), or the preview shows only its file count (off).
+    /// </summary>
+    public bool ArchiveBrowse { get; set; } = true;
+
     public static int ClampCardSize(int value) => Snap(value, CardSizeMin, CardSizeMax, CardSizeStep);
 
     public static int ClampTextScale(int value) => Snap(value, TextScaleMin, TextScaleMax, TextScaleStep);

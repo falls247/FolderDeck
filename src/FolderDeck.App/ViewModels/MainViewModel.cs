@@ -2149,6 +2149,24 @@ public sealed partial class MainViewModel : ObservableObject
     /// false skips 実行形式の確認 (<see cref="Settings"/>.ConfirmExecutables): only the double click of
     /// ダブルクリックで開く passes it (see <see cref="ActivateCardAsync"/>).
     /// </param>
+    /// <summary>
+    /// Opens the copy of a zip archive's entry that the cascade extracted into a temporary folder
+    /// (programs were refused before). Not counted as a use and not added to the Windows recent items:
+    /// the temporary path would be listed there long after the copy is gone.
+    /// </summary>
+    public async Task OpenExtractedCopyAsync(string path, string name)
+    {
+        Message.ClearPersistent();
+        var result = await Task.Run(() => ShellActions.Open(path));
+        if (!result.Success)
+        {
+            Message.Error(result.Error ?? "開けませんでした。");
+            return;
+        }
+
+        Message.Success($"{name} のコピーを開きました（読み取り専用。編集しても ZIP には戻りません）。");
+    }
+
     public async Task OpenFileAsync(string path, CardViewModel? card, bool askBeforeProgram = true)
     {
         Message.ClearPersistent();
