@@ -399,7 +399,7 @@ App
 
 ### 3.2 カードの段階読み込み（§7.4.1）
 
-`CardView` が表示されると（`Loaded`）`Attach`（VM の購読）→ `UpdateAll`（読み込まれていない間の変更を取り戻す）→ `CardViewModel.Realize(thumbPx, iconPx)`、外れると（`Unloaded`）`Unrealize`（CTS をキャンセルし、画像と一覧を手放す）→ `Detach`。`EnsureListingAsync`（オーバーレイが一覧を求める）は、待つ間に `Unrealize` されたら件数だけ反映し、`Listing` は持たない。`CardGrid.Rebuild` は同じ位置に同じ `CardViewModel` が並ぶ行（`CardRow.Holds`）を残す（`_rows` は `ObservableCollection`。変わった行だけ置き換え、64 行を超えて変わるか列数が変わったら作り直す）ので、残った行のカードには `Unloaded` / `Loaded` が来ない。
+`CardView` が表示されると（`Loaded`）`Attach`（VM の購読）→ `UpdateAll`（読み込まれていない間の変更を取り戻す）→ `CardViewModel.Realize(thumbPx, iconPx)`、外れると（`Unloaded`）`Unrealize`（CTS をキャンセルし、画像と一覧を手放す）→ `Detach`。`EnsureListingAsync`（オーバーレイが一覧を求める）は、待つ間に `Unrealize` されたら件数だけ反映し、`Listing` は持たない。`CardGrid.Rebuild` は同じ位置に同じ `CardViewModel` が並ぶ行（`CardRow.Holds`）を残す（`_rows` は `ObservableCollection`。変わった行だけ置き換え、64 行を超えて変わるか列数が変わったら作り直す）ので、残った行のカードには `Unloaded` / `Loaded` が来ない。列数が変わる作り直し（サイドバーの表示 / 非表示、ウィンドウの幅、Ctrl + ホイール）では、表示領域の上端にかかる行の先頭のカードを `TopRowAnchor` で覚え、新しい列数でその行が同じ割合だけ上端にかかる位置へスクロールし直す（スクロール ビューアーはピクセルの位置をそのまま保つので、何もしないと別のカードが出て、行が減ると末尾に切り詰められる：End のあと少し戻してサイドバーを隠すと最後のカードに戻っていた）。行の高さは全行同じなので、新しいピッチは計測せず「新しいサムネイルの高さ + 古いピッチ − 古いサムネイルの高さ」で求める。
 
 詳細表示の行は `Realize` しない（I/O なし）。例外は追加の列（`details_extra_columns`）だけ：表示している列のセルが `Props[id]` にバインドされ（`DetailsRowView.BuildExtraCells` のトリガー。隠している列はバインドしない）、実体化した行の分だけ `ShellPropertyCache.GetAsync` で読む。
 
