@@ -217,6 +217,11 @@ public partial class MainWindow : Window, IMainView, ICardHost
             _cascade.CloseAll(); // the rows below the heading move
             _vm.ToggleRegisteredGroup(group);
         };
+        Sidebar.GroupMoveRequested += (group, insertIndex) =>
+        {
+            _cascade.CloseAll(); // the rows move
+            _vm.MoveRegisteredGroup(group, insertIndex);
+        };
         Sidebar.GroupAreaContextMenu += (kind, group, element) =>
         {
             _cascade.CloseAll();

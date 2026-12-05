@@ -186,13 +186,14 @@
         </DataTemplate>
 
         <!-- The heading of a 登録グループ: 「＞」 (down while open), the name and how many are in it. A click shows or
-             hides the members; a right-click opens the group's menu. Not a drop target of its own: a row
-             dragged right below it lands first in the group. -->
+             hides the members; a right-click opens the group's menu; a drag moves the group among the section's groups
+             (SidebarView.OnGroupMove). Not a drop target of its own: a row dragged right below it lands first in the group. -->
         <DataTemplate x:Key="GroupRow" DataType="{x:Type vm:SidebarGroupViewModel}">
             <Border x:Name="Row" Height="{DynamicResource Size.Sidebar.Row}" CornerRadius="6" Padding="6,0,6,0" Background="Transparent" Cursor="Hand"
-                    ToolTip="クリックで開く / 折りたたむ（右クリックでグループのメニュー）" ToolTipService.InitialShowDelay="900" ToolTipService.Placement="Mouse"
+                    ToolTip="クリックで開く / 折りたたむ（ドラッグで並べ替え、右クリックでグループのメニュー）" ToolTipService.InitialShowDelay="900" ToolTipService.Placement="Mouse"
                     AutomationProperties.Name="{Binding Name}"
-                    MouseLeftButtonDown="OnGroupLeftDown" MouseLeftButtonUp="OnGroupLeftUp" MouseRightButtonUp="OnGroupRightUp">
+                    MouseLeftButtonDown="OnGroupLeftDown" MouseMove="OnGroupMove" MouseLeftButtonUp="OnGroupLeftUp" MouseRightButtonUp="OnGroupRightUp"
+                    LostMouseCapture="OnGroupLostCapture">
                 <DockPanel>
                     <TextBlock x:Name="Chevron" DockPanel.Dock="Left" Text="&#xE70D;" FontFamily="{StaticResource Font.Icons}" FontSize="9"
                                Width="16" TextAlignment="Center" VerticalAlignment="Center" Margin="0,1,2,0"
@@ -283,16 +284,20 @@
                     Tag="{Binding DataContext.RegisteredPanesCountText, RelativeSource={RelativeSource AncestorType={x:Type UserControl}}}" />
         </DockPanel>
 
-        <!-- The rows of 登録ペイン (no drop target, no drag). -->
+        <!-- The rows of 登録ペイン (no drop target, no drag of a row; a 登録グループ heading is dragged within the section). -->
         <Grid x:Name="PanesBody" Grid.Row="5" Background="Transparent" MouseRightButtonUp="OnPanesAreaRightUp" Visibility="{Binding PanesSection.IsExpanded, Converter={StaticResource BoolToVis}}">
             <ScrollViewer x:Name="PanesScroller" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" Focusable="False">
-                <ItemsControl ItemsSource="{Binding RegisteredPaneRows}" ItemTemplateSelector="{StaticResource PaneRows}" Focusable="False" Margin="6,2,6,8" />
+                <ItemsControl x:Name="PaneRowList" ItemsSource="{Binding RegisteredPaneRows}" ItemTemplateSelector="{StaticResource PaneRows}" Focusable="False" Margin="6,2,6,8" />
             </ScrollViewer>
 
             <TextBlock Margin="14,4,12,8" VerticalAlignment="Top" TextWrapping="Wrap" FontSize="{DynamicResource Size.Sidebar.HintFont}"
                        Foreground="{DynamicResource Brush.Muted}" IsHitTestVisible="False"
                        Text="ペインを分割して、見出しの右のボタンで登録できます"
                        Visibility="{Binding HasNoRegisteredPaneRows, Converter={StaticResource BoolToVis}}" />
+
+            <!-- where a dragged 登録グループ heading lands -->
+            <Border x:Name="PanesDropLine" Height="2" CornerRadius="1" Margin="8,0" VerticalAlignment="Top" Background="{DynamicResource Brush.Accent}"
+                    Visibility="Collapsed" IsHitTestVisible="False" />
         </Grid>
 
         <Button Grid.Row="6" Margin="6,2,6,0" Style="{StaticResource SectionHeader}" DataContext="{Binding PcSection}"
