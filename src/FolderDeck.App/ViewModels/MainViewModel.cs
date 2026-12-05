@@ -1232,7 +1232,7 @@ public sealed partial class MainViewModel : ObservableObject
             : ActivePane.IsFolderTab
                 ? new NavLocation(TabKind.Folder, ParentPlaceOf(loc.Root), string.Empty)
                 : NavLocation.Top(loc.Tab);
-        return NavigateAsync(target, NavMode.New);
+        return NavigateAsync(target, NavMode.New, focusPath: ActivePane.CurrentFolderPath); // the folder left gets the focus, as in Explorer
     }
 
     private bool CanGoUpNow() => ActivePane.CanGoUp;
@@ -1317,9 +1317,10 @@ public sealed partial class MainViewModel : ObservableObject
     /// <paramref name="recordPath"/> is set when the move counts as a use (§10.4). A folder-tab
     /// location while anything but a folder tab is shown (a fixed tab, or no tab at all) opens a
     /// folder tab instead: the placeholder is never the tab that moves. A fixed tab that is the
-    /// target but not open joins the strip.
+    /// target but not open joins the strip. <paramref name="focusPath"/> (going up: the folder left)
+    /// is selected with the cursor on it and scrolled to, when the new list shows it.
     /// </summary>
-    public async Task NavigateAsync(NavLocation target, NavMode mode, double restoreOffset = 0, string? recordPath = null)
+    public async Task NavigateAsync(NavLocation target, NavMode mode, double restoreOffset = 0, string? recordPath = null, string? focusPath = null)
     {
         if (target.Tab == TabKind.None)
         {
@@ -1372,6 +1373,11 @@ public sealed partial class MainViewModel : ObservableObject
                 View?.ScrollTo(tab, restoreOffset); // the pane that moved, also when another one became active during the load
             }
 
+            if (focusPath is not null && tab.Location == target)
+            {
+                FocusItem(tab, focusPath);
+            }
+
             if (recordPath is not null)
             {
                 RecordUse(recordPath, ItemKind.Folder);
@@ -1379,6 +1385,19 @@ public sealed partial class MainViewModel : ObservableObject
         }
 
         SaveLocations();
+    }
+
+    /// <summary>Selects the card of <paramref name="path"/> alone (anchor and cursor on it) and scrolls to it; nothing when the list does not show it.</summary>
+    private void FocusItem(PaneViewModel pane, string path)
+    {
+        var card = pane.Cards.FirstOrDefault(c => !c.IsDisabled && PathTools.PathEquals(c.Path, path));
+        if (card is null)
+        {
+            return;
+        }
+
+        pane.Selection.Replace([card.Path]);
+        View?.RevealItem(pane, card);
     }
 
     private async Task<LoadOutcome> LoadTabAsync(PaneViewModel tab)
