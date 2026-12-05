@@ -398,7 +398,7 @@ public sealed partial class PaneViewModel : ObservableObject
     /// </summary>
     public bool CanReorder => !IsLoading && (IsFixedTab
         ? IsTop && _baseIsTop
-        : OrderFolder is not null && _deepRoot is null && _deepCards.Count == 0 && _contentRoot is null && _contentCards.Count == 0);
+        : OrderFolder is not null && _deepRoot is null && _deepCards.Count == 0 && _contentRoot is null && _contentCards.Count == 0 && _dupRoot is null);
 
     /// <summary>
     /// The folder whose drag order (card_order.json) this pane shows and saves: a folder tab's
@@ -493,6 +493,7 @@ public sealed partial class PaneViewModel : ObservableObject
         _loadCts?.Cancel();
         CancelDeepSearch(); // a closed tab keeps its Location: nothing else would stop the search of its subfolders
         CancelContentSearch();
+        CancelDuplicateSearch();
     }
 
     /// <summary>
@@ -609,6 +610,11 @@ public sealed partial class PaneViewModel : ObservableObject
         if (!IsNetworkPlace)
         {
             _ = CaptureIdentityAsync(Location, path);
+        }
+
+        if (_dupRoot is not null)
+        {
+            _ = Dispatcher.CurrentDispatcher.BeginInvoke(RefreshDuplicates); // once the load is over (DeepSearchRoot)
         }
 
         if (IsSearching)
@@ -752,6 +758,7 @@ public sealed partial class PaneViewModel : ObservableObject
 
         ShowCards(WithSavedOrder(cards, fresh.Path), isTop: false);
         ApplyFolderSummary(fresh, cards.Count);
+        RefreshDuplicates(); // a file of a group may be gone (the shown ones stay until the new result)
         return true;
     }
 
@@ -938,7 +945,8 @@ public sealed partial class PaneViewModel : ObservableObject
     public bool IsSearching => NameSearch.Terms(SearchText).Length > 0;
 
     /// <summary>The count beside the address bar: while searching, the matches of all items.</summary>
-    public string ShownCountText => !IsSearching ? CountText
+    public string ShownCountText => _dupRoot is not null ? DuplicateCountText()
+        : !IsSearching ? CountText
         : _deepRoot is null && _contentRoot is null ? $"一致 {Cards.Count:N0} / {_orderedCards.Count:N0}"
         : $"一致 {Cards.Count:N0}（{string.Join("・", SearchNotes())}）";
 
@@ -960,7 +968,8 @@ public sealed partial class PaneViewModel : ObservableObject
 
     /// <summary>The text over an empty list: while searching with no match, that nothing matched.</summary>
     public string? ShownEmptyText =>
-        IsSearching && Cards.Count == 0 && IsDeepSearching ? "サブフォルダを検索しています…"
+        _dupRoot is not null && Cards.Count == 0 ? (IsDupSearching ? "重複するファイルを探しています…" : "重複するファイルはありません。")
+        : IsSearching && Cards.Count == 0 && IsDeepSearching ? "サブフォルダを検索しています…"
         : IsSearching && Cards.Count == 0 && IsContentSearching ? "本文を検索しています…"
         : IsSearching && Cards.Count == 0 && (_orderedCards.Count > 0 || _deepRoot is not null || _contentRoot is not null) ? $"「{SearchText.Trim()}」に一致する項目はありません。"
         : EmptyText;
@@ -1471,7 +1480,8 @@ public sealed partial class PaneViewModel : ObservableObject
             (_direct, _directSource, _directQuery, _directFilter) = (direct, ordered, SearchText, filter);
         }
 
-        Cards = _deepCards.Count == 0 && _contentCards.Count == 0 ? direct
+        Cards = _dupRoot is not null ? _dupCards // the duplicates replace the folder's cards (no filter, no search)
+            : _deepCards.Count == 0 && _contentCards.Count == 0 ? direct
             : _contentCards.Count == 0 ? [.. direct, .. _deepCards] // the subfolders' matches after the folder's own
             : WithContentMatches([.. direct, .. _deepCards]);
 
@@ -1589,6 +1599,230 @@ public sealed partial class PaneViewModel : ObservableObject
         Show(ordered);
     }
 
+    // ---- duplicates: files with the same contents (「重複ファイルを探す」、Ctrl + Shift + D) --------
+
+    /// <summary>The found duplicates, group after group (the one to keep first in each); shown instead of the folder's cards.</summary>
+    private IReadOnlyList<CardViewModel> _dupCards = [];
+
+    /// <summary>The paths of each group of <see cref="_dupCards"/>, the one to keep first.</summary>
+    private IReadOnlyList<IReadOnlyList<string>> _dupGroups = [];
+
+    /// <summary>The folder the duplicates are looked for in, while they are shown; null otherwise.</summary>
+    private string? _dupRoot;
+    private IReadOnlyCollection<string>? _dupTargets;
+    private bool _dupRecursive;
+    private CancellationTokenSource? _dupCts;
+    private DuplicateProgress _dupProgress;
+    private DuplicateResult? _dupResult;
+
+    /// <summary>The duplicates are being looked for (the count tells how far).</summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(ShownCountText), nameof(ShownEmptyText))]
+    private bool _isDupSearching;
+
+    /// <summary>The list shows the duplicates (the bar 「重複」 is shown; Esc or its ✕ ends it).</summary>
+    public bool IsShowingDuplicates => _dupRoot is not null;
+
+    /// <summary>The duplicates can be looked for here: a folder of the disk is listed and on screen (not a network place, not the top level).</summary>
+    public bool CanFindDuplicates => DeepSearchRoot is { } root && !IsNetworkPlace && !OnNetwork(root);
+
+    /// <summary>A share or a mapped network drive: every candidate would cross the network (GetDriveType does not touch it).</summary>
+    private static bool OnNetwork(string path)
+    {
+        if (FolderDeck.Core.Transfer.TransferRules.IsNetworkPath(path))
+        {
+            return true;
+        }
+
+        try
+        {
+            return Path.GetPathRoot(path) is { Length: > 0 } drive && new DriveInfo(drive).DriveType == DriveType.Network;
+        }
+        catch (ArgumentException)
+        {
+            return false;
+        }
+    }
+
+    /// <summary>
+    /// Shows the files of the shown folder (its subfolders too when the setting says
+    /// <c>recursive</c>) that have the same contents as another; with <paramref name="targets"/>
+    /// only the groups of those files. The search by name is cleared: the two do not mix.
+    /// </summary>
+    public void FindDuplicates(IReadOnlyCollection<string>? targets)
+    {
+        if (!CanFindDuplicates)
+        {
+            return;
+        }
+
+        string root = DeepSearchRoot!;
+        if (SearchText.Length > 0)
+        {
+            _quietSearch = true;
+            try
+            {
+                SearchText = string.Empty;
+            }
+            finally
+            {
+                _quietSearch = false;
+            }
+        }
+
+        CancelDeepSearch();
+        CancelContentSearch();
+        CancelDuplicateSearch();
+        _dupRoot = root;
+        _dupTargets = targets;
+        _dupRecursive = _services.Stores.Settings.Current.SearchesRecursively;
+        Selection.Clear();
+        StartDuplicateSearch(root);
+        OnPropertyChanged(nameof(IsShowingDuplicates));
+        Show(_orderedCards);
+    }
+
+    /// <summary>Ends the list of duplicates (Esc, the bar's ✕, another folder): the folder's cards come back.</summary>
+    public void EndDuplicates()
+    {
+        if (_dupRoot is null)
+        {
+            return;
+        }
+
+        CancelDuplicateSearch();
+        Selection.Clear();
+        Show(_orderedCards);
+    }
+
+    /// <summary>
+    /// The folder was listed again (a refresh, a file operation): the duplicates are looked for
+    /// again (the hashes are cached, so only what changed is read). The shown ones stay until then.
+    /// </summary>
+    private void RefreshDuplicates()
+    {
+        if (_dupRoot is { } root && DeepSearchRoot is { } shown && PathTools.PathEquals(root, shown))
+        {
+            StartDuplicateSearch(root);
+        }
+    }
+
+    /// <summary>「各グループで 1 件を残して選択」: every duplicate but the one kept (the oldest), as paths.</summary>
+    public IReadOnlyList<string> DuplicatesExceptKept()
+    {
+        var usable = Cards.Where(c => !c.IsDisabled).Select(c => c.Path).ToHashSet(StringComparer.Ordinal);
+        return [.. _dupGroups.SelectMany(g => g.Skip(1)).Where(usable.Contains)];
+    }
+
+    private void CancelDuplicateSearch()
+    {
+        _dupCts?.Cancel();
+        _dupCts = null;
+        bool was = _dupRoot is not null;
+        _dupRoot = null;
+        _dupTargets = null;
+        _dupResult = null;
+        _dupProgress = default;
+        _dupCards = [];
+        _dupGroups = [];
+        IsDupSearching = false;
+        if (was)
+        {
+            OnPropertyChanged(nameof(IsShowingDuplicates));
+        }
+    }
+
+    private void StartDuplicateSearch(string root)
+    {
+        _dupCts?.Cancel();
+        var cts = new CancellationTokenSource();
+        _dupCts = cts;
+        _dupProgress = default;
+        IsDupSearching = true;
+        _ = RunDuplicateSearchAsync(root, _dupTargets, _dupRecursive, cts);
+    }
+
+    private async Task RunDuplicateSearchAsync(string root, IReadOnlyCollection<string>? targets, bool recursive, CancellationTokenSource cts)
+    {
+        var dispatcher = Dispatcher.CurrentDispatcher;
+        var filter = _services.Listings.Filter;
+        var fs = _services.FileSystem;
+        var pins = PinSet();
+        var location = Location;
+        long started = Environment.TickCount64;
+        try
+        {
+            var result = await DuplicateSearch.RunAsync(
+                fs, root, recursive, filter, targets,
+                path => new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete, 1, FileOptions.SequentialScan),
+                p => dispatcher.BeginInvoke(() =>
+                {
+                    if (ReferenceEquals(cts, _dupCts))
+                    {
+                        _dupProgress = p;
+                        OnPropertyChanged(nameof(ShownCountText));
+                    }
+                }),
+                cts.Token);
+            if (!ReferenceEquals(cts, _dupCts) || Location != location)
+            {
+                return;
+            }
+
+            ShowDuplicates(result, root, location, pins);
+            IsDupSearching = false;
+            AppLog.Info($"Duplicate search: {result.Groups.Count} groups ({_dupCards.Count} files) in {root} in {Environment.TickCount64 - started} ms ({result.End}, {result.Unreadable} unreadable)");
+        }
+        catch (OperationCanceledException)
+        {
+        }
+        catch (Exception ex)
+        {
+            AppLog.Warn($"Duplicate search of {root} failed", ex);
+            if (ReferenceEquals(cts, _dupCts))
+            {
+                IsDupSearching = false;
+            }
+        }
+    }
+
+    private void ShowDuplicates(DuplicateResult result, string root, NavLocation location, PathSet pins)
+    {
+        var cards = new List<CardViewModel>();
+        var groups = new List<IReadOnlyList<string>>(result.Groups.Count);
+        int number = 0;
+        foreach (var group in result.Groups)
+        {
+            number++;
+            int index = 0;
+            foreach (var file in group.Files)
+            {
+                index++;
+                string? folder = Path.GetDirectoryName(Path.GetRelativePath(root, file.FullPath));
+                string note = $"重複 #{number}（{index}/{group.Files.Count}）";
+                cards.Add(NewSearchCard(file, root, location, pins, string.IsNullOrEmpty(folder) ? note : $"{note}・{folder}"));
+            }
+
+            groups.Add([.. group.Files.Select(f => f.FullPath)]);
+        }
+
+        _dupResult = result;
+        _dupCards = cards;
+        _dupGroups = groups;
+        Show(_orderedCards);
+    }
+
+    /// <summary>What the count tells of the duplicates.</summary>
+    private string DuplicateCountText()
+    {
+        string scope = _dupRecursive ? "サブフォルダを含む" : "このフォルダ";
+        string state = IsDupSearching
+            ? (_dupProgress.Hashing ? $"確認中 {_dupProgress.Checked:N0} / {_dupProgress.Candidates:N0}" : $"一覧中 {_dupProgress.Listed:N0} 件")
+            : _dupResult?.End == DeepSearchEnd.Limit ? $"上限 {DeepSearch.MaxResults:N0} 件" : string.Empty;
+        string head = _dupResult is null ? "重複" : $"重複 {_dupGroups.Count:N0} 組・{_dupCards.Count:N0} 件";
+        return state.Length == 0 ? $"{head}（{scope}）" : $"{head}（{scope}・{state}）";
+    }
+
     // ---- breadcrumbs (§5.3) -----------------------------------------------------------------
 
     public void UpdateBreadcrumbs()
@@ -1670,6 +1904,7 @@ public sealed partial class PaneViewModel : ObservableObject
         Selection.Clear();
         CancelDeepSearch(); // a search of the subfolders belongs to the folder it started from
         CancelContentSearch();
+        CancelDuplicateSearch(); // so do the duplicates
         if (!_keepSearch && SearchText.Length > 0)
         {
             // As in Explorer, a search belongs to the folder it was typed in.

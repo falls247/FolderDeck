@@ -629,7 +629,9 @@ public partial class DetailsListView : UserControl, IItemsView
     /// <summary>
     /// The widest cell of the column over <paramref name="items"/>, as DetailsRowView draws it: the name cell's
     /// padding, icon and 📌 around the name (Size.Details.NameFont), the other cells' margin around the text
-    /// (Size.Details.CellFont). The 状態 column shows a mark, not text: its title decides.
+    /// (Size.Details.CellFont). The 状態 column shows a mark, not text: its title decides. A name with a sub line
+    /// after it (the place of a match of the search of the subfolders, 「重複 #n（i/k）」, the use of a top list;
+    /// Size.Details.SubFont) counts with it: the row draws it in the same column.
     /// </summary>
     private double ContentWidth(string key, IReadOnlyList<CardViewModel> items)
     {
@@ -642,7 +644,9 @@ public partial class DetailsListView : UserControl, IItemsView
         double size = TryFindResource(isName ? "Size.Details.NameFont" : "Size.Details.CellFont") is double s ? s : FontSize;
         var typeface = new Typeface(FontFamily, FontStyles.Normal, FontWeights.Normal, FontStretches.Normal);
         double pixelsPerDip = VisualTreeHelper.GetDpi(this).PixelsPerDip;
+        double subSize = TryFindResource(TextScale.DetailsSubFontKey) is double sub ? sub : size;
         var measured = new Dictionary<string, double>(StringComparer.Ordinal); // many rows share a value (種類, 日付)
+        var measuredSub = new Dictionary<string, double>(StringComparer.Ordinal);
         double widest = 0;
         foreach (var item in items)
         {
@@ -662,7 +666,25 @@ public partial class DetailsListView : UserControl, IItemsView
                 measured[text] = width;
             }
 
-            widest = Math.Max(widest, isName && item.IsPinned ? width + PinWidth : width);
+            if (isName && item.IsPinned)
+            {
+                width += PinWidth;
+            }
+
+            if (isName && !string.IsNullOrEmpty(item.SubText))
+            {
+                if (!measuredSub.TryGetValue(item.SubText, out double subWidth))
+                {
+                    subWidth = new FormattedText(
+                        item.SubText, System.Globalization.CultureInfo.CurrentUICulture, FlowDirection.LeftToRight, typeface, subSize,
+                        Brushes.Black, pixelsPerDip).WidthIncludingTrailingWhitespace;
+                    measuredSub[item.SubText] = subWidth;
+                }
+
+                width += SubChrome + subWidth;
+            }
+
+            widest = Math.Max(widest, width);
         }
 
         // + 1: the text's own width is rounded when drawn; without it the fitted text may end in an ellipsis
@@ -674,6 +696,9 @@ public partial class DetailsListView : UserControl, IItemsView
 
     /// <summary>📌 after a pinned name: its 8 px gap and the 26 px button (Btn.CardPin).</summary>
     private const double PinWidth = 8 + 26;
+
+    /// <summary>The sub line after the name cell: its margin 4 + 8 (DetailsRowView.xaml) and 1 for its own rounding.</summary>
+    private const double SubChrome = 4 + 8 + 1;
 
     /// <summary>A cell's margin (the Cell style of DetailsRowView.xaml).</summary>
     private const double CellChrome = 8 + 8;

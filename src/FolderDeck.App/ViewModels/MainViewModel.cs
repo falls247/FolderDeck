@@ -3222,6 +3222,56 @@ public sealed partial class MainViewModel : ObservableObject
     }
 
     /// <summary>
+    /// 「重複ファイルを探す」 / 「同じ中身のファイルを探す」 (Ctrl + Shift + D): the shown folder's files
+    /// with the same contents as another (its subfolders as the setting search_scope says); with
+    /// <paramref name="targets"/> only those of the given files. Nothing in a list that is not a
+    /// folder of the disk (<see cref="PaneViewModel.CanFindDuplicates"/>).
+    /// </summary>
+    public void FindDuplicates(IReadOnlyCollection<string>? targets = null)
+    {
+        if (HasTab)
+        {
+            ActivePane.FindDuplicates(targets is { Count: > 0 } ? targets : null);
+        }
+    }
+
+    /// <summary>Ctrl + Shift + D: the duplicates of the selected files, or of the whole folder when no file is selected.</summary>
+    public void FindDuplicatesFromKeys()
+    {
+        if (!HasTab)
+        {
+            return;
+        }
+
+        var tab = ActivePane;
+        var files = tab.Cards.Where(c => c.Kind == CardKind.File && !c.IsDisabled && tab.Selection.Contains(c.Path)).Select(c => c.Path).ToList();
+        FindDuplicates(files);
+    }
+
+    /// <summary>
+    /// An operation that adds to the shown folder (a new folder, a saved clipboard image, a paste
+    /// into it, undo / redo) ends the list of duplicates first: what it makes is no duplicate and
+    /// would not be shown, nor could its edit box open. Rename and delete keep the list (their
+    /// items are in it).
+    /// </summary>
+    public void LeaveDuplicates()
+    {
+        if (HasTab && ActivePane.IsShowingDuplicates)
+        {
+            ActivePane.EndDuplicates();
+        }
+    }
+
+    /// <summary>「各グループで 1 件を残して選択」: the selection becomes every duplicate but the oldest of its group.</summary>
+    public void SelectDuplicatesExceptKept()
+    {
+        if (HasTab && ActivePane.IsShowingDuplicates)
+        {
+            ActivePane.Selection.Replace(ActivePane.DuplicatesExceptKept());
+        }
+    }
+
+    /// <summary>
     /// Esc, a plain click, a press on the blank area. The keyboard cursor stays where it was (as
     /// Explorer's focus), so the next arrow goes on from there; only another folder forgets it
     /// (<see cref="PaneViewModel"/> clears the model). Returns true when something was selected.

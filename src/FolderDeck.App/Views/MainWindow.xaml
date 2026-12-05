@@ -212,6 +212,18 @@
                       while a search is on and the box is closed, the chip shows it (a click edits it,
                       × clears it). The box lies over the chip while open.
                     -->
+                    <!-- The list shows the duplicates (Ctrl + Shift + D): × (or Esc) brings the folder's own list back -->
+                    <Border x:Name="DuplicateChip" Margin="0,0,8,0" CornerRadius="6" BorderThickness="1" Padding="8,2,2,2" VerticalAlignment="Center"
+                            BorderBrush="{DynamicResource Brush.Accent}" Background="{DynamicResource Brush.AccentSoft}"
+                            ToolTip="{views:ShortcutTip Text=中身が同じファイルを表示中, Id=FindDuplicates, Tail=、× か Esc で終了}"
+                            Visibility="{Binding ActivePane.IsShowingDuplicates, Converter={StaticResource BoolToVis}}">
+                        <StackPanel Orientation="Horizontal">
+                            <TextBlock Text="&#xF413;" FontFamily="{StaticResource Font.Icons}" FontSize="12" VerticalAlignment="Center" Margin="0,0,6,0"
+                                       Foreground="{DynamicResource Brush.Accent}" />
+                            <TextBlock Text="重複" VerticalAlignment="Center" />
+                            <Button Style="{StaticResource Btn.TabClose}" Margin="4,0,0,0" ToolTip="重複の表示を終える" AutomationProperties.Name="重複の表示を終える" Click="OnDuplicateClearClick" />
+                        </StackPanel>
+                    </Border>
                     <Grid Margin="0,0,8,0" VerticalAlignment="Center">
                         <Border x:Name="SearchChip" CornerRadius="6" BorderThickness="1" Padding="8,2,2,2" Cursor="IBeam"
                                 BorderBrush="{DynamicResource Brush.Accent}" Background="{DynamicResource Brush.AccentSoft}"

@@ -31,6 +31,7 @@ public enum ShortcutId
     NextPane,
     MovePane,
     Search,
+    FindDuplicates,
     Address,
     ShortcutHelp,
 }
@@ -117,6 +118,7 @@ public static class ShortcutCatalog
             new("文字を続けて入力 / 日本語を確定", "一覧で：検索の入力欄を開いて打った文字で検索（今の検索と置き換え）"), // MainWindow.HandleTypedName → BeginSearchWith
             new("Enter / ↓", "検索の入力欄：一覧へ戻る（検索はそのまま）"), // MainWindow.OnSearchKeyDown
             new("Esc", "検索の入力欄：検索を解除"), // same handler
+            new("Ctrl + Shift + D", "中身が同じファイル（重複）を探す（ファイルを選んでいればその重複だけ。範囲は設定の「検索の範囲」。Esc で終了）", ShortcutId.FindDuplicates), // OnPreviewKeyDown switch: Key.D with Ctrl + Shift → FindDuplicatesFromKeys; Esc: HandleSelectionKey → EndDuplicates
             new("Ctrl + L / Alt + D / F4", "アドレス欄にパスを入力", ShortcutId.Address), // OnPreviewKeyDown switch: L / Alt + D / F4 → BeginAddressEdit (also with no tab / an empty pane)
             new("Enter", "アドレス欄：入力したパスへ移動（cmd・wsl などはこのフォルダで実行）"), // MainWindow.OnAddressKeyDown → CommitAddressAsync
             new("Esc", "アドレス欄：入力をやめる"), // same handler → EndAddressEdit
