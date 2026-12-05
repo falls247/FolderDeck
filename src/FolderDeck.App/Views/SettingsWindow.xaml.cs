@@ -15,6 +15,9 @@ public partial class SettingsWindow : Window
     private readonly FrameworkElement[] _pages;
     private int _page = -1;
 
+    /// <summary>The window's height is fixed (to the tallest page's): the pages not shown are Collapsed from then on.</summary>
+    private bool _heightFixed;
+
     public SettingsWindow(SettingsViewModel vm)
     {
         InitializeComponent();
@@ -24,6 +27,7 @@ public partial class SettingsWindow : Window
         _pages = [PageView, PageActions, PageFolders, PagePanes, PageHistory, PageData];
         ShowPage(s_lastPage);
         PreviewKeyDown += OnWindowKeyDown;
+        ContentRendered += (_, _) => FixHeight();
         SourceInitialized += (_, _) => (Application.Current as App)?.Theme?.ApplyTitleBar(this);
     }
 
@@ -36,7 +40,35 @@ public partial class SettingsWindow : Window
         }
     }
 
-    /// <summary>Shows one page; the others stay laid out (Hidden) so the window keeps its height.</summary>
+    /// <summary>
+    /// After the first layout, with every page laid out (Hidden), the window is as tall as the tallest page
+    /// (at most MaxHeight): that height is kept (no jump when the tab changes) and the other pages are
+    /// Collapsed, so the scroll bar follows the shown page only. Hidden pages would keep the scroller's
+    /// extent at the tallest page's, and a short page would scroll over empty space.
+    /// </summary>
+    private void FixHeight()
+    {
+        if (_heightFixed)
+        {
+            return;
+        }
+
+        _heightFixed = true;
+        double height = ActualHeight;
+        SizeToContent = SizeToContent.Manual;
+        Height = height;
+        ApplyPageVisibility();
+    }
+
+    private void ApplyPageVisibility()
+    {
+        for (int i = 0; i < _pages.Length; i++)
+        {
+            _pages[i].Visibility = i == _page ? Visibility.Visible : _heightFixed ? Visibility.Collapsed : Visibility.Hidden;
+        }
+    }
+
+    /// <summary>Shows one page (until the height is fixed the others stay laid out, Hidden: see <see cref="FixHeight"/>).</summary>
     private void ShowPage(int index)
     {
         index = Math.Clamp(index, 0, _pages.Length - 1);
@@ -47,11 +79,7 @@ public partial class SettingsWindow : Window
 
         _page = index;
         s_lastPage = index;
-        for (int i = 0; i < _pages.Length; i++)
-        {
-            _pages[i].Visibility = i == index ? Visibility.Visible : Visibility.Hidden;
-        }
-
+        ApplyPageVisibility();
         _tabs[index].IsChecked = true;
         PageScroller.ScrollToTop();
     }

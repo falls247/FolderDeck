@@ -56,8 +56,9 @@
     <!--
       The settings in tabs (表示 / 操作 / フォルダ / 履歴 / データ / ペイン; Ctrl+Tab and Ctrl+PageDown switch).
       New tabs go at the end: SettingsWindow.OnOk finds the page of an invalid field by its index.
-      The pages lie on top of each other and those not shown are Hidden, not Collapsed: the window
-      is as tall as the tallest page and does not jump when the tab changes. It is at most as tall as
+      The pages lie on top of each other. Until the first frame those not shown are Hidden, not Collapsed:
+      the window sizes to the tallest page, then SettingsWindow.FixHeight keeps that height and collapses
+      them, so it does not jump when the tab changes and the scroll bar follows the shown page alone. It is at most as tall as
       the main window (MainWindow.ShowSettings sets MaxHeight): the page scrolls above the message
       and the OK / キャンセル row, which always stay in view.
     -->
