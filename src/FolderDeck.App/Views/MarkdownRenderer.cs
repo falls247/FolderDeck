@@ -78,6 +78,18 @@ public sealed class MarkdownRenderer
     {
         var root = new StackPanel { MinWidth = _width, HorizontalAlignment = HorizontalAlignment.Left };
         AddBlocks(root, document, _width);
+        foreach (FrameworkElement block in root.Children)
+        {
+            // A wide table makes the root wider than _width; a block narrower than its slot is then centred
+            // (Stretch acts as Center once Width/MaxWidth caps it), so the text no longer lines up with the
+            // table's left edge. Left keeps it in line; the fixed width still draws full-width rules (headings, ---).
+            if (block.HorizontalAlignment == HorizontalAlignment.Stretch && !double.IsInfinity(block.MaxWidth))
+            {
+                block.Width = block.MaxWidth;
+                block.HorizontalAlignment = HorizontalAlignment.Left;
+            }
+        }
+
         return root;
     }
 
