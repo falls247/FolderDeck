@@ -299,6 +299,12 @@ public partial class CardGrid : UserControl, IItemsView
         double width = Math.Floor((available - (Gap * (columns - 1))) / columns * 100) / 100;
         width = Math.Max(40, width);
 
+        // Other columns (the sidebar shown or hidden, the window resized, Ctrl + wheel): the viewer
+        // keeps its pixel offset, which now shows other cards, and with fewer rows it is cut to the
+        // end (after End and a scroll back up, hiding the sidebar showed the last cards again). The
+        // card at the top of the view stays there. Read before the metrics change: the old row pitch.
+        var anchor = !force && _columns > 0 && columns != _columns ? TopRowAnchor() : null;
+
         Metrics.CardWidth = width;
         Metrics.ThumbHeight = CardShapes.ThumbHeight(width, CardShape);
         Metrics.IconSize = Math.Clamp(Math.Round(width * 0.4), 48, 96);
@@ -334,6 +340,13 @@ public partial class CardGrid : UserControl, IItemsView
 
             _rows = new ObservableCollection<CardRow>(rows);
             RowsHost.ItemsSource = _rows;
+            if (anchor is { } a && _scroller.Viewer is { } viewer)
+            {
+                // Rows are all the same height: the thumbnail's plus the rest of the card and the gap.
+                double pitch = Metrics.ThumbHeight + a.PitchWithoutThumb;
+                viewer.ScrollToVerticalOffset(((a.Item / columns) + a.Into) * pitch + a.Lead);
+            }
+
             return;
         }
 
@@ -361,6 +374,40 @@ public partial class CardGrid : UserControl, IItemsView
         {
             _rows.RemoveAt(_rows.Count - 1);
         }
+    }
+
+    /// <summary>
+    /// The realized row across the top edge of the view, as the first card in it, how far (0…1 of a
+    /// row) it is scrolled past, the row pitch less the thumbnail (the same at every width) and the
+    /// offset above the first row (the padding). Null at the top or before the rows are laid out.
+    /// </summary>
+    private (int Item, double Into, double PitchWithoutThumb, double Lead)? TopRowAnchor()
+    {
+        if (_scroller.Viewer is not { VerticalOffset: > 0 } viewer || _rowsPanel is null || !IsVisible)
+        {
+            return null;
+        }
+
+        foreach (UIElement child in _rowsPanel.Children)
+        {
+            if (child is not FrameworkElement { IsVisible: true, ActualHeight: > 0 } row)
+            {
+                continue;
+            }
+
+            double top = row.TranslatePoint(default, viewer).Y;
+            int index = RowsHost.ItemContainerGenerator.IndexFromContainer(row);
+            if (top > 0 || top + row.ActualHeight <= 0 || index < 0)
+            {
+                continue;
+            }
+
+            double pitch = row.ActualHeight;
+            double into = -top / pitch;
+            return (index * _columns, into, pitch - Metrics.ThumbHeight, viewer.VerticalOffset - ((index + into) * pitch));
+        }
+
+        return null;
     }
 
     /// <summary>How many rows of <see cref="_rows"/> differ from the rows <paramref name="items"/> makes (added and removed ones included).</summary>
