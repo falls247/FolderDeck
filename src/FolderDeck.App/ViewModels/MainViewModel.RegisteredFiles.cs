@@ -162,9 +162,12 @@ public sealed partial class MainViewModel
 
     /// <summary>
     /// Items dropped on the 登録ファイル section (from Explorer, or the app's own drag once it ended:
-    /// <see cref="FinishDrag"/>). Folders are ignored and counted.
+    /// <see cref="FinishDrag"/>). Folders are ignored and counted. <paramref name="insertIndex"/>: where among
+    /// <see cref="RegisteredFileRows"/> they were dropped (as a dragged row: into the group of the row above, a
+    /// heading: first in that group); the files go there in their order, also those registered already. Null: the
+    /// new ones go after the others, in no group.
     /// </summary>
-    public async Task RegisterDroppedFilesAsync(IReadOnlyList<string> paths)
+    public async Task RegisterDroppedFilesAsync(IReadOnlyList<string> paths, int? insertIndex = null)
     {
         Message.ClearPersistent();
         var (files, folders) = await Task.Run(() =>
@@ -194,6 +197,11 @@ public sealed partial class MainViewModel
         }
 
         var summary = await Task.Run(() => FilesStore.RegisterMany(files, _services.FileSystem));
+        if (insertIndex is int at && PlaceDropped(FilesStore, summary, at))
+        {
+            RefreshRegisteredFiles();
+        }
+
         ReportSummary(summary, extra, () => RefreshRegisteredFiles());
     }
 
@@ -219,19 +227,8 @@ public sealed partial class MainViewModel
     /// counted with the row still in place; the headings count): it goes into the group of the row above the drop
     /// (<see cref="RegisteredGrouping.Drop"/>, as a 登録フォルダ row), and the new order and group are saved.
     /// </summary>
-    public void MoveRegisteredFile(RegisteredFileItemViewModel row, int insertIndex)
-    {
-        var entries = FilesStore.GroupedEntries;
-        var rows = RegisteredGrouping.Arrange(entries, FilesStore.Groups);
-        if (RegisteredGrouping.Drop(rows, entries, row.Id, insertIndex) is not { } drop)
-        {
-            return;
-        }
-
-        FilesStore.SetGroup(row.Id, drop.GroupId);
-        FilesStore.Reorder(drop.Order);
-        RefreshRegisteredFiles();
-    }
+    public void MoveRegisteredFile(RegisteredFileItemViewModel row, int insertIndex) =>
+        MoveRegisteredEntry(RegisteredSectionKind.Files, row.Id, insertIndex, order => FilesStore.Reorder(order));
 
     /// <summary>
     /// The ids of the 登録ファイル in the row's 登録グループ (none: those in no group), in the store's order:

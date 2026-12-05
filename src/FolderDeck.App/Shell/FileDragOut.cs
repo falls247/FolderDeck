@@ -48,6 +48,9 @@ public sealed class OutgoingDrag(DataObject data, IReadOnlyList<string> paths, b
 
     /// <summary>With <see cref="RegisterOnDrop"/>: dropped on the 登録ファイル section, so its files are registered instead.</summary>
     public bool RegisterAsFiles { get; set; }
+
+    /// <summary>With <see cref="RegisterOnDrop"/>: where among the section's rows the items were dropped (null: after the others, in no group).</summary>
+    public int? RegisterIndex { get; set; }
 }
 
 /// <summary>

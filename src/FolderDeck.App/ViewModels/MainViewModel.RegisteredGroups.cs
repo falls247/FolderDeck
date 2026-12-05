@@ -179,6 +179,31 @@ public sealed partial class MainViewModel
         }
     }
 
+    /// <summary>
+    /// A row dragged to <paramref name="insertIndex"/> of its section's rows (<see cref="RegisteredRows"/> /
+    /// <see cref="RegisteredPaneRows"/> / <see cref="RegisteredFileRows"/>: 0…Count, counted with the row still in
+    /// place; the headings count): it goes into the group of the row above the drop (<see cref="RegisteredGrouping.Drop"/>;
+    /// right below a heading: first in that group), and the new order and group are saved.
+    /// </summary>
+    private void MoveRegisteredEntry(RegisteredSectionKind kind, string entryId, int insertIndex, Action<IReadOnlyList<string>> reorder)
+    {
+        var store = GroupStore(kind);
+        var entries = store.GroupedEntries;
+        var rows = RegisteredGrouping.Arrange(entries, store.Groups);
+        if (RegisteredGrouping.Drop(rows, entries, entryId, insertIndex) is not { } drop)
+        {
+            return;
+        }
+
+        store.SetGroup(entryId, drop.GroupId);
+        reorder(drop.Order);
+        RefreshSection(kind);
+    }
+
+    /// <summary>A 登録ペイン row dragged within its section (<see cref="MoveRegisteredEntry"/>).</summary>
+    public void MoveRegisteredPane(RegisteredPaneItemViewModel row, int insertIndex) =>
+        MoveRegisteredEntry(RegisteredSectionKind.Panes, row.Id, insertIndex, order => PanesStore.Reorder(order));
+
     private void RefreshSection(RegisteredSectionKind kind)
     {
         switch (kind)

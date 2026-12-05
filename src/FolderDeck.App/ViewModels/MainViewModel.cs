@@ -3865,7 +3865,7 @@ public sealed partial class MainViewModel : ObservableObject
 
         if (drag.RegisterOnDrop)
         {
-            _ = drag.RegisterAsFiles ? RegisterDroppedFilesAsync(drag.Paths) : RegisterDroppedAsync(drag.Paths);
+            _ = drag.RegisterAsFiles ? RegisterDroppedFilesAsync(drag.Paths, drag.RegisterIndex) : RegisterDroppedAsync(drag.Paths, drag.RegisterIndex);
             return;
         }
 
@@ -4415,9 +4415,11 @@ public sealed partial class MainViewModel : ObservableObject
 
     /// <summary>
     /// Folders dropped from Explorer (§10.1, P1), or the app's own folder drags released on the
-    /// 登録フォルダ section (<see cref="FinishDrag"/>). Files are ignored and counted.
+    /// 登録フォルダ section (<see cref="FinishDrag"/>). Files are ignored and counted. <paramref name="insertIndex"/>:
+    /// where among <see cref="RegisteredRows"/> they were dropped (between rows, on a heading); the folders go there,
+    /// also those registered already (<see cref="PlaceDropped"/>). Null: the new ones go after the others, in no group.
     /// </summary>
-    public async Task RegisterDroppedAsync(IReadOnlyList<string> paths)
+    public async Task RegisterDroppedAsync(IReadOnlyList<string> paths, int? insertIndex = null)
     {
         Message.ClearPersistent();
         var (folders, files) = await Task.Run(() =>
@@ -4447,7 +4449,25 @@ public sealed partial class MainViewModel : ObservableObject
         }
 
         var summary = await Task.Run(() => _services.Stores.Registered.RegisterMany(folders, _services.FileSystem));
+        if (insertIndex is int at && PlaceDropped(_services.Stores.Registered, summary, at))
+        {
+            RefreshRegistered();
+        }
+
         ReportSummary(summary, extra);
+    }
+
+    /// <summary>
+    /// The entries a drop registered (or found registered) go where it was released (<see cref="RegisteredFoldersStore.PlaceDropped"/>).
+    /// True when any moved (the caller refreshes its rows).
+    /// </summary>
+    private static bool PlaceDropped(RegisteredFoldersStore store, RegisterSummary summary, int insertIndex)
+    {
+        var placed = summary.Results
+            .Where(r => r.Folder is not null && r.Outcome is RegisterOutcome.Added or RegisterOutcome.AlreadyRegistered)
+            .ToList();
+        var newIds = placed.Where(r => r.Outcome == RegisterOutcome.Added).Select(r => r.Folder!.Id).ToHashSet(StringComparer.Ordinal);
+        return store.PlaceDropped(placed.Select(r => r.Folder!.Id).ToList(), newIds, insertIndex);
     }
 
     /// <param name="changed">What follows an added entry; null: the 登録フォルダ rows.</param>
@@ -4633,20 +4653,8 @@ public sealed partial class MainViewModel : ObservableObject
     /// above the drop (<see cref="RegisteredGrouping.Drop"/>), and the new order and group are saved in
     /// registered_folders.json.
     /// </summary>
-    public void MoveRegistered(SidebarItemViewModel item, int insertIndex)
-    {
-        var store = _services.Stores.Registered;
-        var entries = store.GroupedEntries;
-        var rows = RegisteredGrouping.Arrange(entries, store.Groups);
-        if (RegisteredGrouping.Drop(rows, entries, item.Id, insertIndex) is not { } drop)
-        {
-            return;
-        }
-
-        store.SetGroup(item.Id, drop.GroupId);
-        store.Reorder(drop.Order);
-        RefreshRegistered();
-    }
+    public void MoveRegistered(SidebarItemViewModel item, int insertIndex) =>
+        MoveRegisteredEntry(RegisteredSectionKind.Folders, item.Id, insertIndex, order => _services.Stores.Registered.Reorder(order));
 
     // ---- × on top-level cards (§6.7) --------------------------------------------------------
 

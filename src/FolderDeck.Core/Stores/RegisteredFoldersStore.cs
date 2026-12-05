@@ -420,6 +420,64 @@ public sealed class RegisteredFoldersStore : StoreBase, IRegisteredGroupStore
         return changed;
     }
 
+    /// <summary>
+    /// A drop on the section put <paramref name="ids"/> (registered by it, or found registered) at
+    /// <paramref name="insertIndex"/> of the rows the drop saw (<see cref="RegisteredGrouping.Arrange"/>, 0…Count; the
+    /// entries of <paramref name="newIds"/> were not listed yet). They go there one after the other, each into the
+    /// group of the row above it (<see cref="RegisteredGrouping.Drop"/>: a heading, first in that group). True when
+    /// any group or the order changed (saved).
+    /// </summary>
+    public bool PlaceDropped(IReadOnlyList<string> ids, IReadOnlySet<string> newIds, int insertIndex)
+    {
+        // The new entries are listed now (last of those in no group): the index is read again among today's rows,
+        // skipping them.
+        var before = RegisteredGrouping.Arrange(GroupedEntries, Groups);
+        int index = before.Count;
+        for (int i = 0, seen = 0; i < before.Count; i++)
+        {
+            if (seen == insertIndex)
+            {
+                index = i;
+                break;
+            }
+
+            if (before[i].ItemId is not { } rowId || !newIds.Contains(rowId))
+            {
+                seen++;
+            }
+        }
+
+        bool moved = false;
+        foreach (string id in ids.Distinct(StringComparer.Ordinal))
+        {
+            var entries = GroupedEntries;
+            var rows = RegisteredGrouping.Arrange(entries, Groups);
+            if (RegisteredGrouping.Drop(rows, entries, id, index) is not { } drop)
+            {
+                continue;
+            }
+
+            moved |= SetGroupChanged(id, drop.GroupId) | Reorder(drop.Order);
+            var placed = RegisteredGrouping.Arrange(GroupedEntries, Groups);
+            for (int i = 0; i < placed.Count; i++)
+            {
+                if (placed[i].ItemId == id)
+                {
+                    index = i + 1; // the next one goes right after it
+                    break;
+                }
+            }
+        }
+
+        return moved;
+    }
+
+    private bool SetGroupChanged(string id, string? groupId)
+    {
+        string? was = FindById(id)?.GroupId;
+        return SetGroup(id, groupId) && !string.Equals(was, groupId, StringComparison.Ordinal);
+    }
+
     protected override byte[] Serialize()
     {
         var doc = new RegisteredFoldersDocument

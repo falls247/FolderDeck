@@ -33,6 +33,10 @@ public sealed partial class SidebarGroupViewModel(RegisteredSectionKind section,
     [ObservableProperty]
     private bool _isExpanded = true;
 
+    /// <summary>A dragged row (or a drop to register) would go into this group: the heading is highlighted.</summary>
+    [ObservableProperty]
+    private bool _isDropTarget;
+
     /// <summary>How many entries are in the group (shown after the name).</summary>
     [ObservableProperty]
     private int _count;

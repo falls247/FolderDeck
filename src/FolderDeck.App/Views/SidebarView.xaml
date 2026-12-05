@@ -163,7 +163,7 @@
                     ToolTip="{Binding ToolTipText}" ToolTipService.InitialShowDelay="900" ToolTipService.Placement="Mouse"
                     AutomationProperties.Name="{Binding Name}"
                     MouseLeftButtonDown="OnFileRowLeftDown" MouseMove="OnFileRowMove" MouseLeftButtonUp="OnFileRowLeftUp"
-                    MouseRightButtonUp="OnFileRowRightUp" LostMouseCapture="OnFileRowLostCapture">
+                    MouseRightButtonUp="OnFileRowRightUp" LostMouseCapture="OnRowDragLostCapture">
                 <Grid>
                     <Grid.ColumnDefinitions>
                         <ColumnDefinition Width="24" />
@@ -199,8 +199,8 @@
             <Border x:Name="Row" Height="{DynamicResource Size.Sidebar.Row}" CornerRadius="6" Padding="8,0,6,0" Background="Transparent" Cursor="Hand"
                     ToolTip="{Binding ToolTipText}" ToolTipService.InitialShowDelay="900" ToolTipService.Placement="Mouse"
                     AutomationProperties.Name="{Binding Name}"
-                    MouseLeftButtonDown="OnPaneRowLeftDown" MouseLeftButtonUp="OnPaneRowLeftUp"
-                    MouseRightButtonUp="OnPaneRowRightUp">
+                    MouseLeftButtonDown="OnPaneRowLeftDown" MouseMove="OnPaneRowMove" MouseLeftButtonUp="OnPaneRowLeftUp"
+                    MouseRightButtonUp="OnPaneRowRightUp" LostMouseCapture="OnRowDragLostCapture">
                 <Grid>
                     <Grid.ColumnDefinitions>
                         <ColumnDefinition Width="24" />
@@ -228,7 +228,8 @@
 
         <!-- The heading of a 登録グループ: 「＞」 (down while open), the name and how many are in it. A click shows or
              hides the members; a right-click opens the group's menu; a drag moves the group among the section's groups
-             (SidebarView.OnGroupMove). Not a drop target of its own: a row dragged right below it lands first in the group. -->
+             (SidebarView.OnGroupMove). A row dragged onto it (or right below it) lands first in the group; the heading is
+             highlighted meanwhile (IsDropTarget), as is a heading that takes a drop of files or folders to register. -->
         <DataTemplate x:Key="GroupRow" DataType="{x:Type vm:SidebarGroupViewModel}">
             <Border x:Name="Row" Height="{DynamicResource Size.Sidebar.Row}" CornerRadius="6" Padding="6,0,6,0" Background="Transparent" Cursor="Hand"
                     ToolTip="クリックで開く / 折りたたむ（ドラッグで並べ替え、右クリックでグループのメニュー）" ToolTipService.InitialShowDelay="900" ToolTipService.Placement="Mouse"
@@ -256,6 +257,9 @@
                             <RotateTransform Angle="-90" />
                         </Setter.Value>
                     </Setter>
+                </DataTrigger>
+                <DataTrigger Binding="{Binding IsDropTarget}" Value="True">
+                    <Setter TargetName="Row" Property="Background" Value="{DynamicResource Brush.AccentSoft}" />
                 </DataTrigger>
             </DataTemplate.Triggers>
         </DataTemplate>
@@ -352,7 +356,7 @@
                     Tag="{Binding DataContext.RegisteredPanesCountText, RelativeSource={RelativeSource AncestorType={x:Type UserControl}}}" />
         </DockPanel>
 
-        <!-- The rows of 登録ペイン (no drop target, no drag of a row; a 登録グループ heading is dragged within the section). -->
+        <!-- The rows of 登録ペイン (no drop target; a row or a 登録グループ heading is dragged within the section). -->
         <Grid x:Name="PanesBody" Grid.Row="7" Background="Transparent" MouseRightButtonUp="OnPanesAreaRightUp" Visibility="{Binding PanesSection.IsExpanded, Converter={StaticResource BoolToVis}}">
             <ScrollViewer x:Name="PanesScroller" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" Focusable="False">
                 <ItemsControl x:Name="PaneRowList" ItemsSource="{Binding RegisteredPaneRows}" ItemTemplateSelector="{StaticResource PaneRows}" Focusable="False" Margin="6,2,6,8" />
@@ -363,7 +367,7 @@
                        Text="ペインを分割して、見出しの右のボタンで登録できます"
                        Visibility="{Binding HasNoRegisteredPaneRows, Converter={StaticResource BoolToVis}}" />
 
-            <!-- where a dragged 登録グループ heading lands -->
+            <!-- where a dragged row or 登録グループ heading lands -->
             <Border x:Name="PanesDropLine" Height="2" CornerRadius="1" Margin="8,0" VerticalAlignment="Top" Background="{DynamicResource Brush.Accent}"
                     Visibility="Collapsed" IsHitTestVisible="False" />
         </Grid>
