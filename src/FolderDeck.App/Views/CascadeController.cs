@@ -73,6 +73,9 @@ public sealed class CascadeController
     private readonly DispatcherTimer _foregroundTimer;
     private readonly PreviewTextCache _previewTexts = new();
 
+    /// <summary>The entry lists of the zip archives shown as lists (setting ZIP の中身を一覧で表示).</summary>
+    private readonly ArchiveTreeCache _archives = new();
+
     /// <summary>Recent pointer moves over the main window and the cascade's popups (see <see cref="OnPointerMoved"/>).</summary>
     private readonly MenuAim _aim = new();
 
@@ -190,6 +193,7 @@ public sealed class CascadeController
         _menus.BeforeNavigate = CloseAll;
         _menus.NativeMenuChanged += SetNativeMenuOpen;
         TrackPointer(_window);
+        ArchiveTempFiles.SweepSoon(); // what earlier runs extracted from zip archives and left
     }
 
     /// <summary>
@@ -971,9 +975,21 @@ public sealed class CascadeController
     {
         level.List.RowHovered += (_, row, _) => OnRowHovered(level, row);
         level.List.RowClicked += (_, row) => OnRowClicked(row);
-        level.List.RowContextMenu += (_, row, element) => ShowMenu(ItemOf(row), element);
+        level.List.RowContextMenu += (_, row, element) =>
+        {
+            if (!row.IsInArchive)
+            {
+                ShowMenu(ItemOf(row), element);
+            }
+        };
         level.List.RowExplorerRequested += (_, row) => OnRowExplorer(row);
-        level.List.RowDragRequested += (_, row) => DragOut(row, ItemOf(row), "row");
+        level.List.RowDragRequested += (_, row) =>
+        {
+            if (!row.IsInArchive)
+            {
+                DragOut(row, ItemOf(row), "row");
+            }
+        };
 
         // Anything opened from this list is anchored to a row that just moved.
         level.List.Scrolled += _ =>
@@ -1212,6 +1228,16 @@ public sealed class CascadeController
 
     private void OnRowClicked(EntryRowViewModel row)
     {
+        if (row.IsInArchive)
+        {
+            if (!row.IsFolder)
+            {
+                _ = OpenArchiveEntryAsync(row); // a folder in a zip opens its list by the hover alone: nowhere to go
+            }
+
+            return;
+        }
+
         var item = ItemOf(row);
         ActivateWindow();
         CloseAll();
@@ -1229,7 +1255,7 @@ public sealed class CascadeController
     /// <summary>Right button held + left click on a row, then released: the row is shown in Explorer.</summary>
     private void OnRowExplorer(EntryRowViewModel row)
     {
-        var item = ItemOf(row);
+        var item = row.Archive is { } entry ? ArchiveItem(entry) : ItemOf(row);
         ActivateWindow();
         CloseAll();
         _ = _vm.ShowInExplorerAsync(item);
@@ -1242,8 +1268,53 @@ public sealed class CascadeController
     /// </summary>
     private ItemRef ItemOf(EntryRowViewModel row) => row.ToItemRef() with { NewTab = FoldersOpenInNewTab };
 
-    private ItemRef HeaderOf(Level level) =>
-        new(level.Model.Path, true, level.Model.Location, ItemContext.FlyoutHeader) { NewTab = FoldersOpenInNewTab };
+    private ItemRef HeaderOf(Level level) => level.Model.Archive is { } archive
+        ? ArchiveItem(archive) // the list of a zip archive: its header is the archive itself (opened, its menu)
+        : new(level.Model.Path, true, level.Model.Location, ItemContext.FlyoutHeader) { NewTab = FoldersOpenInNewTab };
+
+    /// <summary>The zip archive file that <paramref name="entry"/> is in, as an item of the file system.</summary>
+    private static ItemRef ArchiveItem(ArchiveEntryRef entry) => new(entry.ArchivePath, false, null, ItemContext.Row);
+
+    /// <summary>
+    /// Extensions not opened from inside a zip archive even with a question: programs and what starts
+    /// one (a shortcut, a script, a registry file…). The copy in the temporary folder would run where
+    /// nothing asks the way it does for a file of the user's folders.
+    /// </summary>
+    private static readonly HashSet<string> ArchiveBlockedExtensions = new(StringComparer.OrdinalIgnoreCase)
+    {
+        ".lnk", ".url", ".pif", ".reg", ".jar", ".appref-ms", ".application", ".msc", ".gadget", ".ws", ".psm1", ".psd1",
+        ".vb", ".scf", ".inf", ".chm", ".library-ms", ".settingcontent-ms", ".appx", ".msix", ".appinstaller", ".sys", ".dll",
+    };
+
+    /// <summary>
+    /// A click on a file inside a zip archive: the entry is extracted (up to <see cref="ArchiveExtractor.OpenLimit"/>)
+    /// into a temporary folder of its own and that read-only copy opens with its app. Programs are refused.
+    /// </summary>
+    private async Task OpenArchiveEntryAsync(EntryRowViewModel row)
+    {
+        if (row.Archive is not { } entry)
+        {
+            return;
+        }
+
+        ActivateWindow();
+        CloseAll();
+        if (ShellActions.IsExecutable(row.Name) || ArchiveBlockedExtensions.Contains(Core.Paths.PathTools.ExtensionOf(row.Name)))
+        {
+            _vm.Message.Error($"{row.Name} はプログラムなどのため、ZIP から取り出して開きません。");
+            return;
+        }
+
+        var result = await Task.Run(() => ArchiveExtractor.Extract(entry, ArchiveTempFiles.Root, ArchiveExtractor.OpenLimit));
+        ArchiveTempFiles.SweepSoon();
+        if (result.Path is not { } path)
+        {
+            _vm.Message.Error($"{row.Name} を開けません：{result.ErrorText}");
+            return;
+        }
+
+        await _vm.OpenExtractedCopyAsync(path, row.Name);
+    }
 
     /// <summary>The anchor is outside the tab (a sidebar row): the cascade also outlives the tab's content.</summary>
     private bool OpensInNewTab => _anchorItem is { OpensInNewTab: true };
@@ -1294,7 +1365,7 @@ public sealed class CascadeController
 
         Rect anchor = parent.Flyout is { } pf ? ScreenRect(pf.CardElement) : ScreenRect(parent.Card!);
         bool preferLeft = parent.Flyout is not null && parent.DirectionLeft; // keep going left once we went left
-        OpenFlyout(parent.Index + 1, row.FolderPath, row.FolderTarget, container, anchor, preferLeft, row);
+        OpenFlyout(parent.Index + 1, row.FolderPath, row.FolderTarget, container, anchor, preferLeft, row, archive: row.ChildArchive);
         parent.ActiveRow = row;
         row.IsActive = true;
     }
@@ -1315,6 +1386,15 @@ public sealed class CascadeController
         Rect anchorRect = ScreenRect(placement);
         if (item.File is { } file)
         {
+            if (file.Row.PreviewKind == PreviewKind.Archive && _services.Stores.Settings.Current.ArchiveBrowse)
+            {
+                // ZIP の中身を一覧で表示: a zip file (card, details row) lists its contents as a folder would.
+                var root = ArchiveEntryRef.Root(file.Row.Path);
+                OpenFlyout(0, root.DisplayPath, file.Row.Target, hover, anchorRect, preferLeft: false, parentRow: null, below: item.OpensBelow, archive: root);
+                item.IsHoverHeld = true;
+                return;
+            }
+
             OpenPreviewAt(-1, file.Row, file.Card.ToItemRef(), hover, anchorRect, preferLeft: false);
             return;
         }
@@ -1333,13 +1413,13 @@ public sealed class CascadeController
     /// height of <paramref name="origin"/> (the row it hangs at, also what its window is created on: <see cref="OpenOn"/>),
     /// or, when <paramref name="below"/> (<see cref="ICascadeAnchor.OpensBelow"/>), under <paramref name="anchor"/>.
     /// </summary>
-    private void OpenFlyout(int index, string path, NavLocation target, FrameworkElement origin, Rect anchor, bool preferLeft, EntryRowViewModel? parentRow, bool below = false)
+    private void OpenFlyout(int index, string path, NavLocation target, FrameworkElement origin, Rect anchor, bool preferLeft, EntryRowViewModel? parentRow, bool below = false, ArchiveEntryRef? archive = null)
     {
         Rect rowRect = ScreenRect(origin);
         var monitor = MonitorOf(rowRect);
 
         // FoldersOnly narrows only the first list (the crumb's subfolders); deeper lists show files too, like any cascade.
-        var model = new EntryListViewModel(path, target, _services.Icons, foldersOnly: index == 0 && _anchorItem is { FoldersOnly: true });
+        var model = new EntryListViewModel(path, target, _services.Icons, foldersOnly: index == 0 && archive is null && _anchorItem is { FoldersOnly: true }, archive);
         var view = new FlyoutView { DataContext = model };
         double room = monitor.Work.Height; // physical pixels
         if (below)
@@ -1431,6 +1511,49 @@ public sealed class CascadeController
         }
     }
 
+    /// <summary>
+    /// ZIP の中身を一覧で表示: the zip archives of a list that is now shown (at most 256) open their
+    /// contents as a child list, like a folder row; a cloud-only one is not (listing it would download it).
+    /// The check of the attributes runs off the UI thread. Not inside an archive: a zip in a zip is a file.
+    /// </summary>
+    private void ReadArchives(Level level)
+    {
+        const int MaxArchives = 256;
+        if (level.Model.Archive is not null || !_services.Stores.Settings.Current.ArchiveBrowse)
+        {
+            return;
+        }
+
+        var rows = level.Model.Rows.Where(r => !r.IsFolder && r.PreviewKind == PreviewKind.Archive).Take(MaxArchives).ToList();
+        if (rows.Count == 0)
+        {
+            return;
+        }
+
+        var ct = level.Cts.Token;
+        _ = MarkArchivesAsync(rows, ct);
+    }
+
+    private static async Task MarkArchivesAsync(List<EntryRowViewModel> rows, CancellationToken ct)
+    {
+        try
+        {
+            var local = await Task.Run(() => rows.Where(r => !FileContent.IsCloudOnly(r.Path)).ToList(), ct);
+            if (ct.IsCancellationRequested)
+            {
+                return;
+            }
+
+            foreach (var row in local)
+            {
+                row.ArchiveFolder = ArchiveEntryRef.Root(row.Path);
+            }
+        }
+        catch (OperationCanceledException)
+        {
+        }
+    }
+
     private async Task ReadLinkAsync(EntryRowViewModel row, CancellationToken ct)
     {
         try
@@ -1447,7 +1570,17 @@ public sealed class CascadeController
         var ct = level.Cts.Token;
         try
         {
-            var task = _services.Listings.GetAsync(level.Model.Path, ct);
+            bool truncated = false;
+            var task = level.Model.Archive is { } archive
+                ? Task.Run(
+                    () =>
+                    {
+                        var (listing, cut) = _archives.List(archive, ct); // never the folder listings: zip paths stay out of tabs
+                        truncated = cut;
+                        return listing;
+                    },
+                    ct)
+                : _services.Listings.GetAsync(level.Model.Path, ct);
             if (!task.IsCompleted)
             {
                 var slow = Task.Delay(HoverTimings.Slow, ct);
@@ -1464,7 +1597,15 @@ public sealed class CascadeController
             }
 
             level.Model.Apply(listing);
-            ReadLinks(level);
+            if (level.Model.Archive is null)
+            {
+                ReadLinks(level);
+                ReadArchives(level);
+            }
+            else if (truncated)
+            {
+                level.Model.HeaderCounts += $"（先頭 {ArchiveListing.MaxEntries:N0} 件まで）";
+            }
             if (level.SelectFirstWhenLoaded && level.Model.Rows.Count > 0)
             {
                 level.SelectFirstWhenLoaded = false;
@@ -1809,7 +1950,7 @@ public sealed class CascadeController
     {
         p.View.BeginReading();
         p.Model.IsReading = true;
-        p.Reading = new PreviewReading(p.Row.Path, p.Model, p.Model.Excerpt!, () => ReferenceEquals(_preview, p), p.Cts.Token);
+        p.Reading = new PreviewReading(p.Source.Path, p.Model, p.Model.Excerpt!, () => ReferenceEquals(_preview, p), p.Cts.Token);
         p.Reading.Want(p.Model.Lines!.Count + PreviewReading.PrefetchLines);
     }
 
@@ -2025,7 +2166,9 @@ public sealed class CascadeController
         }
 
         Rect anchor = parent.Flyout is { } pf ? ScreenRect(pf.CardElement) : ScreenRect(parent.Card!);
-        OpenPreviewAt(parent.Index, row, ItemOf(row), container, anchor, preferLeft: parent.Flyout is not null && parent.DirectionLeft);
+        // an entry of a zip archive has no item of its own: its click and menu are guarded by Row.IsInArchive
+        var item = row.Archive is { } entry ? ArchiveItem(entry) : ItemOf(row);
+        OpenPreviewAt(parent.Index, row, item, container, anchor, preferLeft: parent.Flyout is not null && parent.DirectionLeft);
     }
 
     /// <summary>
@@ -2150,8 +2293,20 @@ public sealed class CascadeController
             });
             PositionPreview(preview, reveal: false); // grown past the screen: back inside it, now that the drag is over
         };
-        view.ContextMenuRequested += _ => ShowMenu(preview.Item, view.CardElement);
-        view.DragRequested += _ => DragOut(row, preview.Item, "preview");
+        view.ContextMenuRequested += _ =>
+        {
+            if (!row.IsInArchive)
+            {
+                ShowMenu(preview.Item, view.CardElement);
+            }
+        };
+        view.DragRequested += _ =>
+        {
+            if (!row.IsInArchive)
+            {
+                DragOut(row, preview.Item, "preview");
+            }
+        };
         view.CardElement.SizeChanged += (_, _) =>
         {
             // never move a held preview whose box has the keyboard (overview §7: a focused input box
@@ -2215,6 +2370,27 @@ public sealed class CascadeController
         int pixels = PreviewSizes.PictureBucket(preview.View.Size, preview.View.ImageWidth * dpiScale);
         try
         {
+            if (row.Archive is { } entry)
+            {
+                // An entry of a zip archive: previewed from a copy extracted into a temporary folder (the same
+                // name, size and time, so the caches key it the same each time).
+                var extracted = await Task.Run(() => ArchiveExtractor.Extract(entry, ArchiveTempFiles.Root, ArchiveExtractor.PreviewLimit, preview.Cts.Token), preview.Cts.Token);
+                ArchiveTempFiles.SweepSoon();
+                if (!ReferenceEquals(_preview, preview))
+                {
+                    return;
+                }
+
+                if (extracted.Path is not { } copy)
+                {
+                    FailPreview(preview, "プレビューできません：" + extracted.ErrorText);
+                    return;
+                }
+
+                preview.Source = row.WithFile(copy);
+                row = preview.Source;
+            }
+
             // Word / Excel / text: the text itself first. A document without text (or a "text"
             // file that turns out binary, like a .ts video) falls back to a picture below.
             string? emptyNote = null;
@@ -2365,7 +2541,7 @@ public sealed class CascadeController
     /// </summary>
     private async Task StartVideoAsync(Preview preview)
     {
-        string path = preview.Row.Path;
+        string path = preview.Source.Path;
         try
         {
             if (await Task.Run(() => FileContent.IsCloudOnly(path), preview.Cts.Token) || !ReferenceEquals(_preview, preview))
@@ -2386,7 +2562,7 @@ public sealed class CascadeController
     /// </summary>
     private async Task StartGifAsync(Preview preview)
     {
-        string path = preview.Row.Path;
+        string path = preview.Source.Path;
         var token = preview.Cts.Token;
         try
         {
@@ -2409,7 +2585,7 @@ public sealed class CascadeController
     /// </summary>
     private async Task ShowImageSizeAsync(Preview preview)
     {
-        var row = preview.Row;
+        var row = preview.Source;
         try
         {
             string? text = await _services.Thumbnails.ReadSizeAsync(row.Path, preview.Cts.Token) is { } size ? $"{size.Width} × {size.Height}" : null;
@@ -2439,7 +2615,7 @@ public sealed class CascadeController
     /// <summary>Adds a PDF's page count (<see cref="PdfInfo"/>) to the info line, when it can be told.</summary>
     private async Task ShowPageCountAsync(Preview preview)
     {
-        var row = preview.Row;
+        var row = preview.Source;
         try
         {
             if (await _previewTexts.GetAsync(row.Path, PreviewKind.Pdf, row.ModifiedUtc, row.Length, preview.Cts.Token) is PdfSummary pdf
@@ -2503,7 +2679,7 @@ public sealed class CascadeController
     /// </summary>
     private async Task<bool> ShowMarkdownAsync(Preview preview, double dpiScale)
     {
-        var row = preview.Row;
+        var row = preview.Source;
         var token = preview.Cts.Token;
         var text = await _previewTexts.GetDocumentAsync(row.Path, row.ModifiedUtc, row.Length, token);
         if (!ReferenceEquals(_preview, preview))
@@ -2618,6 +2794,12 @@ public sealed class CascadeController
     /// </summary>
     private void OnPreviewClicked(Preview preview)
     {
+        if (preview.Row.IsInArchive)
+        {
+            _ = OpenArchiveEntryAsync(preview.Row);
+            return;
+        }
+
         var item = preview.Item;
         ActivateWindow();
         CloseAll();
@@ -3143,6 +3325,13 @@ public sealed class CascadeController
         public int ParentIndex { get; } = parentIndex;
 
         public EntryRowViewModel Row { get; } = row;
+
+        /// <summary>
+        /// What the content is read from: <see cref="Row"/>, or for an entry of a zip archive a stand-in
+        /// with the path of its extracted copy (set by LoadPreviewAsync). <see cref="Row"/> stays what the
+        /// preview is compared with (the hovered row, the anchor's row).
+        /// </summary>
+        public EntryRowViewModel Source { get; set; } = row;
 
         public PreviewViewModel Model { get; } = model;
 

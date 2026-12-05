@@ -59,6 +59,22 @@ public sealed class IconCache : IDisposable
 
     public bool TryGet(string path, bool isFolder, out ImageSource? icon) => TryGetByKey(KeyOf(path, isFolder), out icon);
 
+    /// <summary>The icon of the kind of <paramref name="name"/> only (an entry inside a zip archive: there is no file to ask).</summary>
+    public bool TryGetGeneric(string name, out ImageSource? icon) => TryGetByKey("ext:" + PathTools.ExtensionOf(name), out icon);
+
+    /// <summary>Reads <see cref="TryGetGeneric"/>'s icon: the file is never touched (also for .exe, .lnk…).</summary>
+    public Task<ImageSource?> GetGenericAsync(string name)
+    {
+        string ext = PathTools.ExtensionOf(name);
+        string key = "ext:" + ext;
+        if (TryGetByKey(key, out var icon))
+        {
+            return Task.FromResult(icon);
+        }
+
+        return _pending.GetOrAdd(key, k => LoadAsync(k, "x" + ext, false));
+    }
+
     /// <summary>The files' own icons are read again when shown next (F5).</summary>
     public void ForgetOwnIcons() => _ownIcons.Clear();
 
