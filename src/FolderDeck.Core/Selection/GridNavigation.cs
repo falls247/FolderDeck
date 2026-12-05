@@ -1,3 +1,5 @@
+using FolderDeck.Core.Layout;
+
 namespace FolderDeck.Core.Selection;
 
 /// <summary>The keys that move the keyboard cursor of an item list.</summary>
@@ -29,9 +31,21 @@ public static class GridNavigation
     /// <item>Home / End: the first / last item.</item>
     /// </list>
     /// </summary>
-    public static int Move(int current, NavKey key, int count, int columns, int pageRows)
+    public static int Move(int current, NavKey key, int count, int columns, int pageRows) =>
+        Move(current, key, RowMap.Uniform(Math.Max(0, count), columns), pageRows);
+
+    /// <summary>
+    /// <see cref="Move(int, NavKey, int, int, int)"/> over the rows of <paramref name="rows"/>, whose
+    /// groups may each end with a partial row: Up / Down go to the same column of the item row above
+    /// / below, or to its last item when that row is shorter; PageUp / PageDown move
+    /// <paramref name="pageRows"/> item rows, stopping at the farthest row that reaches this column
+    /// (then the first / last item when already there). Headings are skipped; Left / Right / Home /
+    /// End run through the items regardless of the groups.
+    /// </summary>
+    public static int Move(int current, NavKey key, RowMap rows, int pageRows)
     {
-        if (count <= 0)
+        int count = rows.Count;
+        if (count <= 0 || rows.ItemRows.Count == 0)
         {
             return -1;
         }
@@ -43,9 +57,15 @@ public static class GridNavigation
 
         int last = count - 1;
         current = Math.Min(current, last); // a stale cursor past a shrunk list counts as the last item
-        columns = Math.Max(1, columns);
-        int page = columns * Math.Max(1, pageRows);
-        int column = current % columns;
+        int itemRow = rows.ItemRowOf(current);
+        if (itemRow < 0)
+        {
+            return current; // not laid out (cannot happen for a map of the shown items)
+        }
+
+        int lastRow = rows.ItemRows.Count - 1;
+        int column = current - rows.ItemRow(itemRow).Start;
+        int page = Math.Max(1, pageRows);
         switch (key)
         {
             case NavKey.Left:
@@ -53,34 +73,58 @@ public static class GridNavigation
             case NavKey.Right:
                 return Math.Min(last, current + 1);
             case NavKey.Up:
-                return current - columns >= 0 ? current - columns : current;
+                return itemRow > 0 ? At(rows, itemRow - 1, column) : current;
             case NavKey.Down:
-                if (current + columns <= last)
-                {
-                    return current + columns;
-                }
-
-                return current / columns < last / columns ? last : current;
+                return itemRow < lastRow ? At(rows, itemRow + 1, column) : current;
             case NavKey.PageUp:
-                if (current - page >= 0)
+            {
+                int target = itemRow - page;
+                if (target >= 0 && rows.ItemRow(target).Count > column)
                 {
-                    return current - page;
+                    return rows.ItemRow(target).Start + column;
                 }
 
-                return column != current ? column : 0;
+                int up = Reaching(rows, Math.Max(0, target), itemRow, column, step: 1);
+                return up != current ? up : 0;
+            }
             case NavKey.PageDown:
-                if (current + page <= last)
+            {
+                int target = itemRow + page;
+                if (target <= lastRow && rows.ItemRow(target).Count > column)
                 {
-                    return current + page;
+                    return rows.ItemRow(target).Start + column;
                 }
 
-                int lastInColumn = (last - column) / columns * columns + column;
-                return lastInColumn != current ? lastInColumn : last;
+                int down = Reaching(rows, Math.Min(lastRow, target), itemRow, column, step: -1);
+                return down != current ? down : last;
+            }
             case NavKey.Home:
                 return 0;
             default:
                 return last;
         }
+    }
+
+    // The item in this column of item row r, or the row's last item when it is shorter.
+    private static int At(RowMap rows, int r, int column)
+    {
+        LayoutRow row = rows.ItemRow(r);
+        return row.Start + Math.Min(column, row.Count - 1);
+    }
+
+    // The first item in this column scanning item rows from `from` toward `to` (inclusive; the
+    // current row reaches the column, so one is always found).
+    private static int Reaching(RowMap rows, int from, int to, int column, int step)
+    {
+        for (int r = from; r != to + step; r += step)
+        {
+            if (rows.ItemRow(r).Count > column)
+            {
+                return rows.ItemRow(r).Start + column;
+            }
+        }
+
+        return rows.ItemRow(to).Start + column;
     }
 
     /// <summary>

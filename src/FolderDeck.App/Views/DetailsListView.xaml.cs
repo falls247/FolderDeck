@@ -368,7 +368,9 @@ public partial class DetailsListView : UserControl, IItemsView
             _rowsPanel = VisualSearch.FindDescendant<VirtualizingStackPanel>(RowsHost);
         }
 
-        return ItemsViewReveal.Reveal(RowsHost, _rowsPanel, index, item);
+        // Grouped: the headings are rows too, so the item's row is further down than its index.
+        int row = index < 0 ? -1 : Rows(1).RowOf(index);
+        return ItemsViewReveal.Reveal(RowsHost, _rowsPanel, row, item);
     }
 
     /// <summary>One item per row: ↑ ↓ step one item, as ← → do.</summary>
@@ -388,8 +390,39 @@ public partial class DetailsListView : UserControl, IItemsView
     private void OnItemsChanged()
     {
         _marquee.End(); // another list: the box's rows mean nothing any more
-        RowsHost.ItemsSource = Items;
+        RowsHost.ItemsSource = WithHeadings(Items);
         UpdateColumns(); // the × column is there only for removable rows
+    }
+
+    /// <summary>
+    /// The rows of <paramref name="items"/>: the items themselves, or for a grouped list each group's heading
+    /// (<see cref="CardGroupView"/>) followed by its items (none while collapsed), in the order of <see cref="Rows"/>.
+    /// </summary>
+    private static System.Collections.IEnumerable? WithHeadings(IReadOnlyList<CardViewModel>? items)
+    {
+        if (items is not GroupedCards { Groups.Count: > 0 } grouped)
+        {
+            return items;
+        }
+
+        var rows = new List<object>(grouped.Count + grouped.Groups.Count);
+        foreach (var group in grouped.Groups)
+        {
+            rows.Add(group);
+            for (int i = group.Start; i < group.Start + group.Count; i++)
+            {
+                rows.Add(grouped[i]);
+            }
+        }
+
+        return rows;
+    }
+
+    /// <summary>The rows of the shown items (a heading is as high as a row): row i of the map is container i of the rows host.</summary>
+    private RowMap Rows(double pitch)
+    {
+        var items = Items ?? [];
+        return RowMap.Build(GroupedCards.SpansOf(items), items.Count, 1, pitch, pitch);
     }
 
     // ---- marquee (rubber-band) selection -------------------------------------------------------
@@ -424,19 +457,23 @@ public partial class DetailsListView : UserControl, IItemsView
         int count = VisualTreeHelper.GetChildrenCount(panel);
         for (int i = 0; i < count; i++)
         {
+            // An item's row (a heading has no columns to measure the cell's width from).
             if (VisualTreeHelper.GetChild(panel, i) is FrameworkElement { IsVisible: true, ActualHeight: > 0, ActualWidth: > 0 } row
-                && RowsHost.ItemContainerGenerator.IndexFromContainer(row) is int at and >= 0)
+                && RowsHost.ItemContainerGenerator.IndexFromContainer(row) is int at and >= 0
+                && VisualSearch.FindDescendant<DetailsRowView>(row) is { } view)
             {
                 double pitch = row.ActualHeight;
+                var rows = Rows(pitch);
+                if (at >= rows.Rows.Count)
+                {
+                    continue;
+                }
+
                 Point o = row.TranslatePoint(default, RowsHost);
                 // As in Explorer, a row is touched only on its shown columns, not on the empty column right
                 // of them: a box started there selects rows once it reaches the columns.
-                double width = VisualSearch.FindDescendant<DetailsRowView>(row) is { } view
-                    ? Math.Clamp(view.TranslatePoint(new Point(view.ContentRight, 0), row).X, 1, row.ActualWidth)
-                    : row.ActualWidth;
-                return new MarqueeLayout(
-                    new Point(o.X, o.Y - (at * pitch)),
-                    new CellGrid(1, items.Count, width, pitch, row.ActualWidth, pitch));
+                double width = Math.Clamp(view.TranslatePoint(new Point(view.ContentRight, 0), row).X, 1, row.ActualWidth);
+                return new MarqueeLayout(new Point(o.X, o.Y - rows.Rows[at].Top), rows, width, pitch, row.ActualWidth);
             }
         }
 
@@ -897,7 +934,9 @@ public partial class DetailsListView : UserControl, IItemsView
     {
         var items = Items;
         _rowsPanel ??= VisualSearch.FindDescendant<VirtualizingStackPanel>(RowsHost);
-        if (items is null || items.Count == 0 || _rowsPanel is not { IsVisible: true } panel)
+
+        // A grouped list cannot be reordered by dragging (PaneViewModel.CanReorder): the rows below assume no headings.
+        if (items is null || items.Count == 0 || items is GroupedCards { Groups.Count: > 0 } || _rowsPanel is not { IsVisible: true } panel)
         {
             return null;
         }

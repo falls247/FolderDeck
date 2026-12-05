@@ -485,6 +485,7 @@ public sealed class ContextMenuFactory
 
         entries.Add(MenuEntry.Separator);
         entries.Add(SortEntry());
+        entries.Add(GroupEntry());
         entries.Add(TypeSelectEntry());
         AddDuplicateEntries(entries, files: null);
         entries.Add(new("最新の情報に更新", RefreshGlyph, true, () => _vm.RefreshCommand.Execute(null), Keys: ShortcutId.Refresh));
@@ -691,6 +692,24 @@ public sealed class ContextMenuFactory
         }
 
         return new("並べ替え", SortGlyph, _vm.HasTab, null, Children: children);
+    }
+
+    /// <summary>
+    /// 「グループで表示」 ▶ of the blank area's menu: the groupings of the tab right-clicked (the same check as
+    /// <see cref="SortEntry"/>: nothing when another tab is shown by the time the item runs).
+    /// </summary>
+    private MenuEntry GroupEntry()
+    {
+        var tab = _vm.ActivePane;
+        var children = new List<MenuEntry>();
+        foreach (var mode in CardGroupModes.All)
+        {
+            bool selected = mode == tab.GroupMode;
+            children.Add(new(SortModeLabels.Group(mode, tab.IsTopList), selected ? CheckGlyph : string.Empty, true,
+                () => _vm.SetGroupMode(tab, mode), Checked: selected));
+        }
+
+        return new(SortModeLabels.GroupMenu, GroupGlyph, _vm.HasTab, null, Children: children);
     }
 
     /// <summary>
@@ -1033,6 +1052,7 @@ public sealed class ContextMenuFactory
     private const string AdminGlyph = "\uEA18"; // Shield
     private const string SortGlyph = "\uE8CB"; // Sort (as the toolbar's sort button)
     private const string CheckGlyph = "\uE73E"; // CheckMark
+    private const string GroupGlyph = "\uE8FD"; // BulletedList (グループで表示)
     private const string SelectGlyph = "\uE762"; // MultiSelect
     private const string DuplicateGlyph = "\uF413"; // CopyTo (重複ファイル)
     private const string FolderGlyph = "\uE8B7"; // Folder

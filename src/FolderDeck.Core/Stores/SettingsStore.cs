@@ -59,6 +59,13 @@ public sealed class OpenTabSetting
     public string? SortMode { get; set; }
 
     /// <summary>
+    /// The tab's grouping (<see cref="CardGroupModes"/>: none / type / day / week / month). Missing in files written
+    /// before grouping existed: <see cref="AppSettings.Normalize"/> makes it <c>none</c>.
+    /// </summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public string? GroupMode { get; set; }
+
+    /// <summary>
     /// The tab's card size (<see cref="AppSettings.CardSizeMin"/>〜<see cref="AppSettings.CardSizeMax"/>). Null in files
     /// written before it was kept per tab: <see cref="AppSettings.Normalize"/> fills it from <see cref="AppSettings.CardSize"/>.
     /// </summary>
@@ -93,6 +100,7 @@ public sealed class OpenTabSetting
         FileId = FileId,
         CardShape = CardShape,
         SortMode = SortMode,
+        GroupMode = GroupMode,
         CardSize = CardSize,
         DetailsColumns = DetailsColumns is null ? null : new Dictionary<string, double>(DetailsColumns),
         DetailsWidenedColumn = DetailsWidenedColumn,
@@ -431,6 +439,9 @@ public sealed class AppSettings
     /// opened, not restored, starts with it and with <see cref="CardShape"/>. Missing: the selected open tab's.
     /// </summary>
     public string? LastSortMode { get; set; }
+
+    /// <summary>Grouping of the tab used last (as <see cref="LastSortMode"/>): a tab that is opened, not restored, starts with it. Missing: <c>none</c>.</summary>
+    public string? LastGroupMode { get; set; }
 
     /// <summary>
     /// What the top level of <see cref="TabRecent"/> / <see cref="TabFrequent"/> shows:
@@ -971,6 +982,7 @@ public sealed class AppSettings
         {
             tab.CardShape = CardShapes.ToSetting(CardShapes.FromSetting(string.IsNullOrWhiteSpace(tab.CardShape) ? CardShape : tab.CardShape));
             tab.SortMode = CardSortModes.ToSetting(tab.SortMode is null ? SortModeOf(tab.Kind!) : CardSortModes.FromSetting(tab.SortMode));
+            tab.GroupMode = CardGroupModes.ToSetting(CardGroupModes.FromSetting(tab.GroupMode));
             tab.CardSize = ClampCardSize(tab.CardSize ?? CardSize);
             (tab.DetailsColumns, tab.DetailsWidenedColumn) = tab.DetailsColumns is null
                 ? (new Dictionary<string, double>(DetailsColumns!), DetailsWidenedColumn) // an older entry: the shared widths
@@ -980,6 +992,7 @@ public sealed class AppSettings
 
         LastSortMode ??= SelectedTab >= 0 && SelectedTab < OpenTabs.Count ? OpenTabs[SelectedTab].SortMode : SortModes![TabFolder];
         LastSortMode = CardSortModes.ToSetting(CardSortModes.FromSetting(LastSortMode));
+        LastGroupMode = CardGroupModes.ToSetting(CardGroupModes.FromSetting(LastGroupMode));
     }
 
     public AppSettings Clone()

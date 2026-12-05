@@ -137,6 +137,22 @@ public sealed partial class PaneViewModel : ObservableObject
     [NotifyPropertyChangedFor(nameof(SortModeText))]
     private CardSortMode _sortMode;
 
+    /// <summary>
+    /// This tab's grouping (種類 / 日 / 週 / 月 under headings, or none). Kept per tab and saved in its
+    /// open_tabs entry like <see cref="SortMode"/>; the shown cards are then a <see cref="GroupedCards"/>.
+    /// </summary>
+    [ObservableProperty]
+    private CardGroupMode _groupMode;
+
+    /// <summary>The keys of the collapsed groups (not saved: a new location opens them all; a refresh keeps them).</summary>
+    private readonly HashSet<string> _collapsedGroups = new(StringComparer.Ordinal);
+
+    /// <summary>The group key of every card of the last grouping (collapsed ones included), to open the group of a card.</summary>
+    private Dictionary<CardViewModel, string> _groupKeyOf = new(ReferenceEqualityComparer.Instance);
+
+    /// <summary>The type names asked for so far for the 種類 grouping (once per type: a failed name is not asked again).</summary>
+    private readonly HashSet<string> _typeNamesAsked = new(StringComparer.OrdinalIgnoreCase);
+
     /// <summary>What the top level of 最近の履歴 / よく使う項目 shows (all, folders only, files only).</summary>
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(FilterText))]
@@ -329,6 +345,9 @@ public sealed partial class PaneViewModel : ObservableObject
     /// <summary>The filter is offered where it applies: the top level of 最近の履歴 / よく使う項目.</summary>
     public bool ShowFilter => IsFixedTab && IsTop;
 
+    /// <summary>The top level of 最近の履歴 / よく使う項目 (its dates are when the items were used).</summary>
+    public bool IsTopList => IsFixedTab && IsTop;
+
     public string FilterText => FilterLabels.Short(Filter);
 
     public string SortModeText => SortModeLabels.Short(SortMode);
@@ -353,10 +372,11 @@ public sealed partial class PaneViewModel : ObservableObject
     /// The view a tab starts with (saved, or inherited from the tab used last). Only for a tab without cards
     /// (new, restored, or a fixed tab reset by <see cref="ResetToTop"/> when closed), so nothing needs re-ordering.
     /// </summary>
-    public void SetViewState(CardShape shape, CardSortMode sort, int cardSize, DetailsWidths details)
+    public void SetViewState(CardShape shape, CardSortMode sort, CardGroupMode group, int cardSize, DetailsWidths details)
     {
         CardShape = shape;
         SortMode = sort;
+        GroupMode = group;
         CardSize = AppSettings.ClampCardSize(cardSize);
         DetailsColumns = details.Columns;
         DetailsWidenedColumn = details.Widened;
@@ -396,7 +416,7 @@ public sealed partial class PaneViewModel : ObservableObject
     /// Cards can be dragged to a new position: the top level of a fixed tab, or the folder a folder
     /// tab shows (<see cref="OrderFolder"/>, not while its subfolders are searched); never while loading.
     /// </summary>
-    public bool CanReorder => !IsLoading && (IsFixedTab
+    public bool CanReorder => !IsLoading && GroupMode == CardGroupMode.None && (IsFixedTab
         ? IsTop && _baseIsTop
         : OrderFolder is not null && _deepRoot is null && _deepCards.Count == 0 && _contentRoot is null && _contentCards.Count == 0 && _dupRoot is null);
 
@@ -1480,10 +1500,11 @@ public sealed partial class PaneViewModel : ObservableObject
             (_direct, _directSource, _directQuery, _directFilter) = (direct, ordered, SearchText, filter);
         }
 
-        Cards = _dupRoot is not null ? _dupCards // the duplicates replace the folder's cards (no filter, no search)
+        IReadOnlyList<CardViewModel> shown = _dupRoot is not null ? _dupCards // the duplicates replace the folder's cards (no filter, no search)
             : _deepCards.Count == 0 && _contentCards.Count == 0 ? direct
             : _contentCards.Count == 0 ? [.. direct, .. _deepCards] // the subfolders' matches after the folder's own
             : WithContentMatches([.. direct, .. _deepCards]);
+        Cards = _dupRoot is not null ? shown : Grouped(shown); // the duplicates are their own grouping (重複 #n)
 
         // The selection keeps the items still shown (a reload, a re-sort, the filter); new card
         // instances get their flags here, since a prune that removes nothing raises nothing.
@@ -1499,6 +1520,133 @@ public sealed partial class PaneViewModel : ObservableObject
         UpdateTopSummary();
         OnPropertyChanged(nameof(ShownCountText));
         OnPropertyChanged(nameof(ShownEmptyText));
+    }
+
+    // ---- grouping (種類 / 日 / 週 / 月) ------------------------------------------------------------
+
+    /// <summary>
+    /// <paramref name="shown"/> under the headings of <see cref="GroupMode"/> (a <see cref="GroupedCards"/>),
+    /// without the items of the collapsed groups; as it is when not grouped. Sorting already happened:
+    /// the groups keep the order of the items.
+    /// </summary>
+    private IReadOnlyList<CardViewModel> Grouped(IReadOnlyList<CardViewModel> shown)
+    {
+        if (GroupMode == CardGroupMode.None || shown.Count == 0)
+        {
+            _groupKeyOf = new(ReferenceEqualityComparer.Instance);
+            return shown;
+        }
+
+        var types = _services.TypeNames;
+        List<(string Extension, bool Folder)>? missing = null;
+        string TypeOf(CardViewModel c)
+        {
+            if (!types.TryGet(c.Extension, c.IsFolderLike, out string name) && _typeNamesAsked.Add(c.IsFolderLike ? "<folder>" : c.Extension))
+            {
+                (missing ??= []).Add((c.Extension, c.IsFolderLike));
+            }
+
+            return name;
+        }
+
+        var groups = CardGrouping.Group(shown, GroupMode, SortMode, c => c.IsFolderLike, TypeOf, LocalTimeOf);
+        var items = new List<CardViewModel>(shown.Count);
+        var views = new List<CardGroupView>(groups.Count);
+        var keyOf = new Dictionary<CardViewModel, string>(ReferenceEqualityComparer.Instance);
+        foreach (var g in groups)
+        {
+            bool collapsed = _collapsedGroups.Contains(g.Key);
+            views.Add(new CardGroupView(g.Key, g.Label, g.Items.Count, collapsed, items.Count, collapsed ? 0 : g.Items.Count));
+            foreach (var card in g.Items)
+            {
+                keyOf[card] = g.Key;
+            }
+
+            if (!collapsed)
+            {
+                items.AddRange(g.Items);
+            }
+        }
+
+        _groupKeyOf = keyOf;
+        if (missing is not null)
+        {
+            _ = RegroupWhenTypeNamesArriveAsync(missing);
+        }
+
+        return new GroupedCards(items, views);
+    }
+
+    /// <summary>The time a date grouping goes by, in local time: when it was used at a top level (最近の履歴 / よく使う項目), else modified.</summary>
+    private static DateTime? LocalTimeOf(CardViewModel c) =>
+        c.IsTopLevel && c.LastUsed is { } used ? used.LocalDateTime
+        : CardOrdering.KnownTime(c.ModifiedUtc) is { } utc ? DateTime.SpecifyKind(utc, DateTimeKind.Utc).ToLocalTime()
+        : null;
+
+    /// <summary>
+    /// The 種類 headings were made with built-in names ("DOCX ファイル") for types the shell has not named yet:
+    /// once the names arrive, the list is grouped again (once; the rows may move then).
+    /// </summary>
+    private async Task RegroupWhenTypeNamesArriveAsync(List<(string Extension, bool Folder)> missing)
+    {
+        var before = _orderedCards;
+        await Task.WhenAll(missing.Select(m => _services.TypeNames.GetAsync(m.Extension, m.Folder)));
+        if (GroupMode == CardGroupMode.Type && !IsLoading && ReferenceEquals(before, _orderedCards))
+        {
+            Show(_orderedCards, reuseDirect: true);
+        }
+    }
+
+    partial void OnGroupModeChanged(CardGroupMode value)
+    {
+        _collapsedGroups.Clear();
+        if (!IsLoading)
+        {
+            Show(_orderedCards, reuseDirect: true);
+        }
+    }
+
+    /// <summary>The ▼ / ▶ of a heading: collapses or expands the group of <paramref name="key"/>.</summary>
+    public void ToggleGroupCollapsed(string key)
+    {
+        if (GroupMode == CardGroupMode.None)
+        {
+            return;
+        }
+
+        if (!_collapsedGroups.Remove(key))
+        {
+            _collapsedGroups.Add(key);
+        }
+
+        Show(_orderedCards, reuseDirect: true);
+    }
+
+    /// <summary>
+    /// Expands the collapsed groups that hold one of <paramref name="paths"/>, so that an item made or
+    /// pasted there can be selected and scrolled to (it is not among <see cref="Cards"/> while collapsed).
+    /// </summary>
+    public void ExpandGroupsOf(IEnumerable<string> paths)
+    {
+        if (_collapsedGroups.Count == 0)
+        {
+            return;
+        }
+
+        var wanted = new HashSet<string>(paths, PathTools.Comparer);
+        bool changed = false;
+        foreach (var (card, key) in _groupKeyOf)
+        {
+            if (wanted.Contains(card.Path) && _collapsedGroups.Remove(key))
+            {
+                changed = true;
+            }
+        }
+
+        if (changed)
+        {
+            Show(_orderedCards, reuseDirect: true);
+        }
     }
 
     /// <summary>The matches by name, then the documents whose text matches that are not among them.</summary>
@@ -1901,6 +2049,7 @@ public sealed partial class PaneViewModel : ObservableObject
     partial void OnLocationChanged(NavLocation value)
     {
         _loadedLocation = null; // nothing of the new location is listed yet
+        _collapsedGroups.Clear(); // as in Explorer, a new folder shows every group
         Selection.Clear();
         CancelDeepSearch(); // a search of the subfolders belongs to the folder it started from
         CancelContentSearch();

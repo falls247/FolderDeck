@@ -1098,7 +1098,7 @@ public class SettingsStoreTests
         Assert.Equal(["empty"], groups[1]!["layout"]!["first"]!.AsObject().Select(kv => kv.Key));
         // Every entry is a plain tab, as version 2 wrote it.
         Assert.All(json["open_tabs"]!.AsArray(), e => Assert.Equal(
-            ["kind", "root", "path", "card_shape", "sort_mode", "card_size", "details_columns"], // card_size, details_columns: an older exe ignores them
+            ["kind", "root", "path", "card_shape", "sort_mode", "group_mode", "card_size", "details_columns"], // group_mode, card_size, details_columns: an older exe ignores them
             e!.AsObject().Select(kv => kv.Key).Where(k => k != "file_id")));
 
         var reloaded = new SettingsStore(file, FakeClock.Fixed());

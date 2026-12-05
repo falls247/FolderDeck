@@ -102,8 +102,31 @@ public partial class CardGrid : UserControl, IItemsView
     private int _columns;
     private VirtualizingStackPanel? _rowsPanel;
 
-    /// <summary>The rows on screen (the rows host's items source), built with <see cref="_columns"/> cards each.</summary>
-    private ObservableCollection<CardRow> _rows = [];
+    /// <summary>
+    /// The rows on screen (the rows host's items source), in the order of <see cref="Rows"/>: a <see cref="CardRow"/>
+    /// of up to <see cref="_columns"/> cards, or a group's heading (<see cref="CardGroupView"/>) when the list is grouped.
+    /// </summary>
+    private ObservableCollection<object> _rows = [];
+
+    /// <summary>The height of a group's heading row (an integer number of device pixels at 100, 125, 150 and 175 %).</summary>
+    public static double HeaderHeight => 32;
+
+    /// <summary>The rows of the shown items in <paramref name="columns"/> columns, card rows <paramref name="itemPitch"/> apart.</summary>
+    private RowMap Rows(int columns, double itemPitch)
+    {
+        var items = Items ?? [];
+        return RowMap.Build(GroupedCards.SpansOf(items), items.Count, columns, itemPitch, HeaderHeight);
+    }
+
+    /// <summary>The object the rows host shows for <paramref name="row"/>: the heading, or the row of cards.</summary>
+    private static object RowItem(IReadOnlyList<CardViewModel> items, LayoutRow row) =>
+        row.IsHeader ? ((GroupedCards)items).Groups[row.Group] : NewRow(items, row.Start, row.Count);
+
+    /// <summary>The shown <paramref name="current"/> row is already <paramref name="row"/> (the same heading, the same cards in the same places).</summary>
+    private static bool Same(object current, IReadOnlyList<CardViewModel> items, LayoutRow row) =>
+        row.IsHeader
+            ? current is CardGroupView shown && shown == ((GroupedCards)items).Groups[row.Group]
+            : current is CardRow cards && cards.Holds(items, row.Start, row.Count);
 
     public CardGrid()
     {
@@ -240,7 +263,7 @@ public partial class CardGrid : UserControl, IItemsView
             _rowsPanel = VisualSearch.FindDescendant<VirtualizingStackPanel>(RowsHost);
         }
 
-        return ItemsViewReveal.Reveal(RowsHost, _rowsPanel, index / _columns, item);
+        return ItemsViewReveal.Reveal(RowsHost, _rowsPanel, Rows(_columns, 1).RowOf(index), item);
     }
 
     /// <summary>The columns of the last layout (§6.1); the rows are built with exactly this many cards.</summary>
@@ -320,8 +343,9 @@ public partial class CardGrid : UserControl, IItemsView
         bool sameColumns = columns == _columns && ReferenceEquals(RowsHost.ItemsSource, _rows);
         _columns = columns;
         var items = Items ?? [];
-        int rowCount = (items.Count + columns - 1) / columns;
-        int changed = sameColumns ? ChangedRows(items, columns, rowCount) : int.MaxValue;
+        var map = Rows(columns, 1);
+        int rowCount = map.Rows.Count;
+        int changed = sameColumns ? ChangedRows(items, map) : int.MaxValue;
         if (changed == 0)
         {
             return; // the same rows: the views, the scroll position and a running marquee stay
@@ -332,19 +356,24 @@ public partial class CardGrid : UserControl, IItemsView
         _marquee.End();
         if (changed > MaxReplacedRows)
         {
-            var rows = new List<CardRow>(rowCount);
-            for (int r = 0; r < rowCount; r++)
+            var rows = new List<object>(rowCount);
+            foreach (var row in map.Rows)
             {
-                rows.Add(NewRow(items, columns, r));
+                rows.Add(RowItem(items, row));
             }
 
-            _rows = new ObservableCollection<CardRow>(rows);
+            _rows = new ObservableCollection<object>(rows);
             RowsHost.ItemsSource = _rows;
             if (anchor is { } a && _scroller.Viewer is { } viewer)
             {
-                // Rows are all the same height: the thumbnail's plus the rest of the card and the gap.
-                double pitch = Metrics.ThumbHeight + a.PitchWithoutThumb;
-                viewer.ScrollToVerticalOffset(((a.Item / columns) + a.Into) * pitch + a.Lead);
+                // Card rows are all the same height: the thumbnail's plus the rest of the card and the gap.
+                var placed = Rows(columns, Metrics.ThumbHeight + a.PitchWithoutThumb);
+                int at = a.Header ? IndexOfHeader(placed, a.Group) : placed.RowOf(a.Item);
+                if (at >= 0)
+                {
+                    LayoutRow top = placed.Rows[at];
+                    viewer.ScrollToVerticalOffset(top.Top + (a.Into * top.Height) + a.Lead);
+                }
             }
 
             return;
@@ -353,13 +382,12 @@ public partial class CardGrid : UserControl, IItemsView
         // Only the changed rows get new containers (the panel recreates a replaced row's container alone).
         for (int r = 0; r < rowCount; r++)
         {
-            int start = r * columns;
-            if (r < _rows.Count && _rows[r].Holds(items, start, Math.Min(columns, items.Count - start)))
+            if (r < _rows.Count && Same(_rows[r], items, map.Rows[r]))
             {
                 continue;
             }
 
-            var row = NewRow(items, columns, r);
+            var row = RowItem(items, map.Rows[r]);
             if (r < _rows.Count)
             {
                 _rows[r] = row;
@@ -377,17 +405,37 @@ public partial class CardGrid : UserControl, IItemsView
     }
 
     /// <summary>
-    /// The realized row across the top edge of the view, as the first card in it, how far (0…1 of a
-    /// row) it is scrolled past, the row pitch less the thumbnail (the same at every width) and the
-    /// offset above the first row (the padding). Null at the top or before the rows are laid out.
+    /// The row across the top edge of the view, kept through a change of the columns: the row the first
+    /// card of it is in (or the heading of a group), how far (0…1 of a row) it is scrolled past, the card
+    /// rows' pitch less the thumbnail (the same at every width) and the offset above the first row (the padding).
     /// </summary>
-    private (int Item, double Into, double PitchWithoutThumb, double Lead)? TopRowAnchor()
+    private readonly record struct ScrollAnchor(bool Header, int Group, int Item, double Into, double PitchWithoutThumb, double Lead);
+
+    /// <summary>The <see cref="ScrollAnchor"/> of the realized rows; null at the top or before the rows are laid out.</summary>
+    private ScrollAnchor? TopRowAnchor()
     {
         if (_scroller.Viewer is not { VerticalOffset: > 0 } viewer || _rowsPanel is null || !IsVisible)
         {
             return null;
         }
 
+        // The card rows' laid-out pitch, from any realized one (a heading is lower).
+        double cardPitch = 0;
+        foreach (UIElement child in _rowsPanel.Children)
+        {
+            if (child is FrameworkElement { IsVisible: true, ActualHeight: > 0, DataContext: CardRow } cards)
+            {
+                cardPitch = cards.ActualHeight;
+                break;
+            }
+        }
+
+        if (cardPitch <= 0)
+        {
+            return null;
+        }
+
+        var map = Rows(_columns, cardPitch);
         foreach (UIElement child in _rowsPanel.Children)
         {
             if (child is not FrameworkElement { IsVisible: true, ActualHeight: > 0 } row)
@@ -397,28 +445,43 @@ public partial class CardGrid : UserControl, IItemsView
 
             double top = row.TranslatePoint(default, viewer).Y;
             int index = RowsHost.ItemContainerGenerator.IndexFromContainer(row);
-            if (top > 0 || top + row.ActualHeight <= 0 || index < 0)
+            if (top > 0 || top + row.ActualHeight <= 0 || index < 0 || index >= map.Rows.Count)
             {
                 continue;
             }
 
-            double pitch = row.ActualHeight;
-            double into = -top / pitch;
-            return (index * _columns, into, pitch - Metrics.ThumbHeight, viewer.VerticalOffset - ((index + into) * pitch));
+            LayoutRow at = map.Rows[index];
+            double into = -top / row.ActualHeight;
+            return new ScrollAnchor(
+                at.IsHeader, at.Group, at.Start, into, cardPitch - Metrics.ThumbHeight,
+                viewer.VerticalOffset - (at.Top + (into * at.Height)));
         }
 
         return null;
     }
 
-    /// <summary>How many rows of <see cref="_rows"/> differ from the rows <paramref name="items"/> makes (added and removed ones included).</summary>
-    private int ChangedRows(IReadOnlyList<CardViewModel> items, int columns, int rowCount)
+    private static int IndexOfHeader(RowMap map, int group)
     {
+        for (int r = 0; r < map.Rows.Count; r++)
+        {
+            if (map.Rows[r].IsHeader && map.Rows[r].Group == group)
+            {
+                return r;
+            }
+        }
+
+        return -1;
+    }
+
+    /// <summary>How many rows of <see cref="_rows"/> differ from the rows of <paramref name="map"/> (added and removed ones included).</summary>
+    private int ChangedRows(IReadOnlyList<CardViewModel> items, RowMap map)
+    {
+        int rowCount = map.Rows.Count;
         int changed = Math.Abs(rowCount - _rows.Count);
         int common = Math.Min(rowCount, _rows.Count);
         for (int r = 0; r < common && changed <= MaxReplacedRows; r++)
         {
-            int start = r * columns;
-            if (!_rows[r].Holds(items, start, Math.Min(columns, items.Count - start)))
+            if (!Same(_rows[r], items, map.Rows[r]))
             {
                 changed++;
             }
@@ -427,10 +490,9 @@ public partial class CardGrid : UserControl, IItemsView
         return changed;
     }
 
-    private static CardRow NewRow(IReadOnlyList<CardViewModel> items, int columns, int r)
+    private static CardRow NewRow(IReadOnlyList<CardViewModel> items, int start, int count)
     {
-        int start = r * columns;
-        var cards = new CardViewModel[Math.Min(columns, items.Count - start)];
+        var cards = new CardViewModel[count];
         for (int i = 0; i < cards.Length; i++)
         {
             cards[i] = items[start + i];
@@ -483,10 +545,14 @@ public partial class CardGrid : UserControl, IItemsView
                     cellWidth = Metrics.CardWidth;
                 }
 
+                var map = Rows(_columns, pitchY);
+                if (r >= map.Rows.Count)
+                {
+                    continue;
+                }
+
                 Point at = row.TranslatePoint(default, RowsHost);
-                return new MarqueeLayout(
-                    new Point(at.X, at.Y - (r * pitchY)),
-                    new CellGrid(_columns, items.Count, cellWidth, pitchY - Gap, cellWidth + Gap, pitchY));
+                return new MarqueeLayout(new Point(at.X, at.Y - map.Rows[r].Top), map, cellWidth, pitchY - Gap, cellWidth + Gap);
             }
         }
 
@@ -521,7 +587,9 @@ public partial class CardGrid : UserControl, IItemsView
     {
         var items = Items;
         _rowsPanel ??= VisualSearch.FindDescendant<VirtualizingStackPanel>(RowsHost);
-        if (items is null || items.Count == 0 || _columns < 1 || _rowsPanel is not { } panel)
+
+        // A grouped list cannot be reordered by dragging (PaneViewModel.CanReorder): the rows below assume no headings.
+        if (items is null || items.Count == 0 || _columns < 1 || items is GroupedCards { Groups.Count: > 0 } || _rowsPanel is not { } panel)
         {
             return null;
         }

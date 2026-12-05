@@ -326,6 +326,22 @@ public partial class MainWindow : Window, IMainView, ICardHost
         // mark a press handled when it takes the focus: handledEventsToo, then OriginalSource decides.
         ContentHost.AddHandler(MouseLeftButtonDownEvent, new MouseButtonEventHandler(OnContentLeftDown), handledEventsToo: true);
         ContentHost.MouseRightButtonUp += OnContentRightUp;
+        ContentHost.AddHandler(GroupHeaderView.ToggleEvent, new EventHandler<GroupToggleEventArgs>(OnGroupToggle));
+    }
+
+    /// <summary>A click on a group's heading (▼ / ▶): collapses or expands that group of the pane it is in.</summary>
+    private void OnGroupToggle(object? sender, GroupToggleEventArgs e)
+    {
+        e.Handled = true;
+        _cascade.CloseAll();
+        for (var node = e.OriginalSource as DependencyObject; node is not null; node = ParentOf(node))
+        {
+            if (node is PaneView { DataContext: PaneViewModel pane })
+            {
+                pane.ToggleGroupCollapsed(e.Key);
+                return;
+            }
+        }
     }
 
     /// <summary>
@@ -1570,6 +1586,25 @@ public partial class MainWindow : Window, IMainView, ICardHost
             item.Click += (_, _) => _vm.SetSortMode(mode);
             menu.Items.Add(item);
         }
+
+        menu.Items.Add(new Separator());
+        var pane = _vm.ActivePane;
+        var groups = new MenuItem { Header = SortModeLabels.GroupMenu, IsEnabled = _vm.HasTab };
+        foreach (var mode in CardGroupModes.All)
+        {
+            bool selected = mode == pane.GroupMode;
+            var item = new MenuItem
+            {
+                Header = SortModeLabels.Group(mode, pane.IsTopList),
+                Tag = selected ? "\uE73E" : string.Empty, // CheckMark
+                IsCheckable = true,
+                IsChecked = selected,
+            };
+            item.Click += (_, _) => _vm.SetGroupMode(pane, mode);
+            groups.Items.Add(item);
+        }
+
+        menu.Items.Add(groups);
 
         if (_vm.ShowResetManualOrder)
         {

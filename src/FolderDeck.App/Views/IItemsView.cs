@@ -148,17 +148,19 @@ internal static class ItemsViewPaging
             return 1;
         }
 
-        double pitch = fallbackPitch;
+        // The tallest realized row: a grouped list mixes its rows with lower group headings.
+        double pitch = 0;
         if (rowsPanel is not null)
         {
             foreach (UIElement child in rowsPanel.Children)
             {
-                if (child.RenderSize.Height > 0)
-                {
-                    pitch = child.RenderSize.Height;
-                    break;
-                }
+                pitch = Math.Max(pitch, child.RenderSize.Height);
             }
+        }
+
+        if (pitch <= 0)
+        {
+            pitch = fallbackPitch;
         }
 
         return pitch > 0 ? Math.Max(1, (int)Math.Floor(viewer.ViewportHeight / pitch)) : 1;
