@@ -335,6 +335,16 @@ public partial class App : Application
             AppLog.Error($"lifecycle: crash (unhandled exception, terminating={e.IsTerminating})", e.ExceptionObject as Exception);
             try
             {
+                // What was saved soon after each change (the window's placement among it) reaches the files.
+                _services?.Stores.FlushAll();
+            }
+            catch (Exception ex)
+            {
+                AppLog.Error("lifecycle: could not save before the crash", ex);
+            }
+
+            try
+            {
                 MessageBox.Show("予期しないエラーが発生しました。アプリを終了します。\n\nログ: " + AppLog.FilePath, "FolderDeck", MessageBoxButton.OK, MessageBoxImage.Error);
             }
             catch

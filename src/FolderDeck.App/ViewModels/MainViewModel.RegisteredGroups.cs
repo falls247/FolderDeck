@@ -106,6 +106,47 @@ public sealed partial class MainViewModel
         RefreshSection(group.Section);
     }
 
+    /// <summary>Where the group stands among its section's groups (-1: not listed), and how many there are.</summary>
+    public (int Index, int Count) RegisteredGroupPosition(SidebarGroupViewModel group)
+    {
+        var groups = GroupStore(group.Section).Groups;
+        int index = -1;
+        for (int i = 0; i < groups.Count; i++)
+        {
+            if (groups[i].Id == group.Id)
+            {
+                index = i;
+                break;
+            }
+        }
+
+        return (index, groups.Count);
+    }
+
+    /// <summary>The heading's menu 「グループを上に移動」 (<paramref name="step"/> -1) / 「グループを下に移動」 (+1).</summary>
+    public void StepRegisteredGroup(SidebarGroupViewModel group, int step)
+    {
+        var (index, count) = RegisteredGroupPosition(group);
+        int to = index + step;
+        if (index >= 0 && to >= 0 && to < count)
+        {
+            // MoveGroup counts with the group still in place: below the next one is index + 2.
+            MoveRegisteredGroup(group, step < 0 ? to : to + 1);
+        }
+    }
+
+    /// <summary>
+    /// A heading dragged among its section's headings (or the menu): the group goes to <paramref name="insertIndex"/>
+    /// of the groups (0…Count, counted with it still in place). Its members go with it.
+    /// </summary>
+    public void MoveRegisteredGroup(SidebarGroupViewModel group, int insertIndex)
+    {
+        if (GroupStore(group.Section).MoveGroup(group.Id, insertIndex))
+        {
+            RefreshSection(group.Section);
+        }
+    }
+
     /// <summary>A row's menu 「登録グループへ移動」: the entry goes into <paramref name="groupId"/> (null: out of its group).</summary>
     public void MoveToRegisteredGroup(RegisteredSectionKind kind, string entryId, string? groupId)
     {

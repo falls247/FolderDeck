@@ -217,6 +217,11 @@ public partial class MainWindow : Window, IMainView, ICardHost
             _cascade.CloseAll(); // the rows below the heading move
             _vm.ToggleRegisteredGroup(group);
         };
+        Sidebar.GroupMoveRequested += (group, insertIndex) =>
+        {
+            _cascade.CloseAll(); // the rows move
+            _vm.MoveRegisteredGroup(group, insertIndex);
+        };
         Sidebar.GroupAreaContextMenu += (kind, group, element) =>
         {
             _cascade.CloseAll();
@@ -236,6 +241,12 @@ public partial class MainWindow : Window, IMainView, ICardHost
         LocationChanged += (_, _) => _cascade.CloseAll();
         SizeChanged += (_, _) => _cascade.CloseAll();
         StateChanged += (_, _) => _cascade.CloseAll();
+        _placementSave = new DispatcherTimer(DispatcherPriority.Background, Dispatcher) { Interval = PlacementSaveDelay };
+        _placementSave.Tick += (_, _) => SavePlacementNow();
+        LocationChanged += (_, _) => QueuePlacementSave();
+        SizeChanged += (_, _) => QueuePlacementSave();
+        StateChanged += (_, _) => QueuePlacementSave();
+        SourceInitialized += (_, _) => ApplyPendingPlacement();
         Application.Current.Deactivated += (_, _) => _cascade.CloseAll();
 
         SourceInitialized += (_, _) => _theme.ApplyTitleBar(this);
@@ -563,9 +574,44 @@ public partial class MainWindow : Window, IMainView, ICardHost
 
     // ---- window placement (§5.5) ------------------------------------------------------------
 
+    /// <summary>How long after the last move, resize or maximize the placement is saved (a crash or a kill keeps it).</summary>
+    private static readonly TimeSpan PlacementSaveDelay = TimeSpan.FromSeconds(1);
+
+    private readonly DispatcherTimer _placementSave;
+
+    /// <summary>The saved restored rectangle (physical pixels) to give the window once it has a handle (null: none).</summary>
+    private Rect? _pendingNormal;
+
+    /// <summary>
+    /// Before the window has a handle: the DIPs (on a monitor of another DPI they land elsewhere, so they only place
+    /// the window when the saved physical rectangle is missing or on no monitor), the physical rectangle for
+    /// <see cref="ApplyPendingPlacement"/>, and maximized.
+    /// </summary>
     public void RestorePlacement(WindowPlacementSetting? placement)
     {
         placement ??= new WindowPlacementSetting();
+        _pendingNormal = placement.Normal is { IsPlausible: true } n
+            && ShellInterop.IsTitleStripOnAnyMonitor(n.Left, n.Top, n.Width, 1.0)
+            ? new Rect(n.Left, n.Top, n.Width, n.Height)
+            : null;
+        if (_pendingNormal is { } physical)
+        {
+            // Before the handle WPF turns DIPs into pixels at the system DPI: so the window is created on the saved
+            // monitor (a maximized one is maximized there), and ApplyPendingPlacement gives it the exact rectangle.
+            double system = Math.Max(1.0, System.Windows.Media.VisualTreeHelper.GetDpi(this).DpiScaleX);
+            WindowStartupLocation = WindowStartupLocation.Manual;
+            Left = physical.Left / system;
+            Top = physical.Top / system;
+            Width = physical.Width / system;
+            Height = physical.Height / system;
+            if (placement.Maximized)
+            {
+                WindowState = WindowState.Maximized;
+            }
+
+            return;
+        }
+
         Width = placement.Width;
         Height = placement.Height;
         var work = SystemParameters.WorkArea; // primary monitor, DIP
@@ -598,16 +644,67 @@ public partial class MainWindow : Window, IMainView, ICardHost
         }
     }
 
+    /// <summary>The handle exists, the window is not shown yet: it gets the saved rectangle in physical pixels.</summary>
+    private void ApplyPendingPlacement()
+    {
+        if (_pendingNormal is not { } normal)
+        {
+            return;
+        }
+
+        _pendingNormal = null;
+        if (!ShellInterop.SetHiddenNormalPlacement(new WindowInteropHelper(this).Handle, normal))
+        {
+            AppLog.Warn($"window: could not restore the placement {normal}; the DIPs place it");
+        }
+    }
+
+    /// <summary>Saves the placement <see cref="PlacementSaveDelay"/> after the last change, while the window is shown.</summary>
+    private void QueuePlacementSave()
+    {
+        if (!IsVisible || _prewarming || _closed)
+        {
+            return;
+        }
+
+        _placementSave.Stop();
+        _placementSave.Start();
+    }
+
+    private void SavePlacementNow()
+    {
+        _placementSave.Stop();
+        if (!IsVisible || _prewarming || _closed)
+        {
+            return;
+        }
+
+        try
+        {
+            _vm.SaveWindowPlacement(CapturePlacement());
+        }
+        catch (Exception ex)
+        {
+            AppLog.Warn("window: could not save the placement", ex);
+        }
+    }
+
     private WindowPlacementSetting CapturePlacement()
     {
         var bounds = WindowState == WindowState.Normal ? new Rect(Left, Top, Width, Height) : RestoreBounds;
+        var native = ShellInterop.GetNormalPlacement(new WindowInteropHelper(this).Handle);
+        PixelRect? normal = native is { Normal: var r } && r.Width > 0 && r.Height > 0
+            ? new PixelRect((int)r.Left, (int)r.Top, (int)r.Width, (int)r.Height)
+            : null;
         return new WindowPlacementSetting
         {
             Left = double.IsFinite(bounds.Left) ? Math.Round(bounds.Left) : null,
             Top = double.IsFinite(bounds.Top) ? Math.Round(bounds.Top) : null,
             Width = double.IsFinite(bounds.Width) ? Math.Round(bounds.Width) : 1280,
             Height = double.IsFinite(bounds.Height) ? Math.Round(bounds.Height) : 800,
-            Maximized = WindowState == WindowState.Maximized,
+            // Minimized: as it comes back from the taskbar.
+            Maximized = WindowState == WindowState.Maximized || (WindowState == WindowState.Minimized && native?.RestoresMaximized == true),
+            Normal = normal is { IsPlausible: true } ? normal : null,
         };
     }
 

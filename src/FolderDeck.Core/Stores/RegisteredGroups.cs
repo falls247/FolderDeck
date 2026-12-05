@@ -24,6 +24,12 @@ public interface IRegisteredGroupStore
 
     bool SetGroupCollapsed(string id, bool collapsed);
 
+    /// <summary>
+    /// Moves the group <paramref name="id"/> to <paramref name="insertIndex"/> of <see cref="Groups"/> (0…Count, counted
+    /// with the group still in place). False when the id is unknown or the order did not change; saves only when it changed.
+    /// </summary>
+    bool MoveGroup(string id, int insertIndex);
+
     bool SetGroup(string entryId, string? groupId);
 }
 
@@ -182,6 +188,35 @@ internal sealed class RegisteredGroupList
     /// <summary>True when the group's name changed (a blank name changes nothing).</summary>
     public bool Rename(string id, string name) =>
         TrimName(name) is { } trimmed && Replace(id, g => g with { Name = trimmed });
+
+    /// <summary>
+    /// True when the group moved to <paramref name="insertIndex"/> (0…Count, counted with the group still in place;
+    /// clamped). Just above or below itself it stays where it is.
+    /// </summary>
+    public bool Move(string id, int insertIndex)
+    {
+        int from = _groups.FindIndex(g => g.Id == id);
+        if (from < 0)
+        {
+            return false;
+        }
+
+        int to = Math.Clamp(insertIndex, 0, _groups.Count);
+        if (to > from)
+        {
+            to--; // the group itself is taken out first
+        }
+
+        if (to == from)
+        {
+            return false;
+        }
+
+        var group = _groups[from];
+        _groups.RemoveAt(from);
+        _groups.Insert(to, group);
+        return true;
+    }
 
     /// <summary>True when the group was folded or unfolded.</summary>
     public bool SetCollapsed(string id, bool collapsed) => Replace(id, g => g with { Collapsed = collapsed });

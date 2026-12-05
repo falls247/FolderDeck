@@ -73,6 +73,32 @@ public class RegisteredGroupingTests
     }
 
     [Fact]
+    public void MoveGroup_ReordersTheGroups_KeepsTheOrderAcrossReload_AndRefusesNoMoves()
+    {
+        using var tmp = new TempDir();
+        string file = tmp.Combine("registered_panes.json");
+        var store = new RegisteredPanesStore(file, FakeClock.Fixed());
+        store.Load();
+        string a = store.AddGroup("A");
+        string b = store.AddGroup("B");
+        string c = store.AddGroup("C");
+
+        Assert.True(store.MoveGroup(c, 0)); // to the top
+        Assert.Equal([c, a, b], store.Groups.Select(g => g.Id));
+        Assert.True(store.MoveGroup(c, 2)); // down one: insert after a (counted with c in place)
+        Assert.Equal([a, c, b], store.Groups.Select(g => g.Id));
+        Assert.False(store.MoveGroup(c, 1)); // just above itself
+        Assert.False(store.MoveGroup(c, 2)); // just below itself
+        Assert.False(store.MoveGroup("unknown", 0));
+        Assert.True(store.MoveGroup(a, 99)); // clamped: to the end
+        store.Flush();
+
+        var reloaded = new RegisteredPanesStore(file, FakeClock.Fixed());
+        reloaded.Load();
+        Assert.Equal([c, b, a], reloaded.Groups.Select(g => g.Id));
+    }
+
+    [Fact]
     public void PanesStore_ForgetsAGroupThatIsNotListed()
     {
         using var tmp = new TempDir();

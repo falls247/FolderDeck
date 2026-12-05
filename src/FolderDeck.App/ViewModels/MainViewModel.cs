@@ -569,6 +569,12 @@ public sealed partial class MainViewModel : ObservableObject
         };
     }
 
+    /// <summary>
+    /// Only the window's placement, soon after it moved or changed size (the window waits for the last change):
+    /// a crash or a kill, which never reach <see cref="SaveState"/>, keep where the window was.
+    /// </summary>
+    public void SaveWindowPlacement(WindowPlacementSetting window) => _services.Stores.Settings.Update(s => s.Window = window);
+
     public void SaveState(WindowPlacementSetting? window)
     {
         bool tabs = _tabsRestored;

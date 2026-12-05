@@ -595,13 +595,16 @@ public sealed class ContextMenuFactory
 
     /// <summary>
     /// The menu of a section's header or blank area (<paramref name="group"/> null): 登録グループ追加, 登録グループ削除 ▶
-    /// (each group). Of a 登録グループ heading: 登録グループ追加, 名前の変更, 登録グループ削除 (that group).
+    /// (each group). Of a 登録グループ heading: 登録グループ追加, グループを上に移動 / 下に移動, 名前の変更, 登録グループ削除 (that group).
     /// </summary>
     public void ShowRegisteredGroups(RegisteredSectionKind kind, SidebarGroupViewModel? group, FrameworkElement target)
     {
         var entries = new List<MenuEntry> { new("登録グループ追加", AddGlyph, true, () => _vm.AddRegisteredGroup(kind)) };
         if (group is not null)
         {
+            var (index, count) = _vm.RegisteredGroupPosition(group);
+            entries.Add(new("グループを上に移動", MoveUpGlyph, index > 0, () => _vm.StepRegisteredGroup(group, -1)));
+            entries.Add(new("グループを下に移動", MoveDownGlyph, index >= 0 && index < count - 1, () => _vm.StepRegisteredGroup(group, +1)));
             entries.Add(new("名前の変更", RenameGlyph, true, () => _vm.RenameRegisteredGroup(group)));
             entries.Add(new("登録グループ削除", DeleteGlyph, true, () => _vm.DeleteRegisteredGroup(group)));
         }
@@ -1109,6 +1112,8 @@ public sealed class ContextMenuFactory
     private const string SelectGlyph = "\uE762"; // MultiSelect
     private const string DuplicateGlyph = "\uF413"; // CopyTo (重複ファイル)
     private const string FolderGlyph = "\uE8B7"; // Folder
+    private const string MoveUpGlyph = "\uE74A"; // Up (グループを上に移動)
+    private const string MoveDownGlyph = "\uE74B"; // Down (グループを下に移動)
     private const string FileGlyph = "\uE8A5"; // Document
     private const string UndoGlyph = "\uE7A7"; // Undo (\u5143\u306B\u623B\u3059; the reset of the manual order, as the toolbar)
     private const string RedoGlyph = "\uE7A6"; // Redo (\u3084\u308A\u76F4\u3057)

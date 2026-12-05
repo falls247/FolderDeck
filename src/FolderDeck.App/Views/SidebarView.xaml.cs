@@ -42,6 +42,12 @@ public partial class SidebarView : UserControl
     /// <summary>The 登録グループ heading pressed with the left button (a release on it folds or unfolds the group).</summary>
     private SidebarGroupViewModel? _pressedGroup;
 
+    /// <summary>Where <see cref="_pressedGroup"/> was pressed (this control's coordinates): past the drag distance it is dragged.</summary>
+    private Point _groupPressedAt;
+
+    /// <summary>The 登録グループ heading being dragged among its section's headings (the row holds the mouse capture).</summary>
+    private GroupDrag? _groupDrag;
+
     /// <summary>
     /// A 登録ペイン row was left-clicked with the right button held: that is no gesture of these rows,
     /// so the release of the right button shows no menu either.
@@ -135,6 +141,12 @@ public partial class SidebarView : UserControl
 
     /// <summary>A 登録グループ heading was clicked (its members are shown or hidden).</summary>
     public event Action<SidebarGroupViewModel>? GroupClicked;
+
+    /// <summary>
+    /// A 登録グループ heading was dragged and released among its section's rows: the group goes to the insertion index
+    /// of the section's groups (0…Count, counted with the group still in place).
+    /// </summary>
+    public event Action<SidebarGroupViewModel, int>? GroupMoveRequested;
 
     /// <summary>
     /// The 登録フォルダ or 登録ペイン section was right-clicked: its header or blank area (group null), or a
@@ -391,11 +403,140 @@ public partial class SidebarView : UserControl
         }
 
         _pressedGroup = !rightHeld && e.ClickCount == 1 ? GroupOf(sender) : null;
+        _groupPressedAt = e.GetPosition(this);
+    }
+
+    /// <summary>
+    /// Past the drag distance with the left button held, a pressed heading is dragged (no click on release): the row
+    /// takes the mouse capture and the line shows where the group lands among the section's groups.
+    /// </summary>
+    private void OnGroupMove(object sender, MouseEventArgs e)
+    {
+        if (_groupDrag is { } drag)
+        {
+            ShowGroupTarget(drag, e);
+            return;
+        }
+
+        if (_pressedGroup is not { } group || !ReferenceEquals(group, GroupOf(sender)) || e.LeftButton != MouseButtonState.Pressed
+            || sender is not FrameworkElement row)
+        {
+            return;
+        }
+
+        Vector moved = e.GetPosition(this) - _groupPressedAt;
+        if (!FileDrag.IsDragGesture(moved.X, moved.Y, SystemParameters.MinimumHorizontalDragDistance, SystemParameters.MinimumVerticalDragDistance))
+        {
+            return;
+        }
+
+        _pressedGroup = null; // a drag never folds the group on release
+        bool folders = group.Section == RegisteredSectionKind.Folders;
+        drag = new GroupDrag(group, row, folders ? Rows : PaneRowList, folders ? RegisteredBody : PanesBody, folders ? DropLine : PanesDropLine);
+        _groupDrag = drag;
+        row.Opacity = 0.5;
+        if (!row.CaptureMouse())
+        {
+            EndGroupDrag();
+            return;
+        }
+
+        ShowGroupTarget(drag, e);
+    }
+
+    /// <summary>The capture went elsewhere (another window, Alt + Tab, a menu) before the release: the group stays.</summary>
+    private void OnGroupLostCapture(object sender, MouseEventArgs e)
+    {
+        if (_groupDrag is { } drag && ReferenceEquals(drag.Row, sender))
+        {
+            EndGroupDrag();
+        }
+    }
+
+    private void EndGroupDrag()
+    {
+        if (_groupDrag is not { } drag)
+        {
+            return;
+        }
+
+        _groupDrag = null; // first: releasing the capture raises LostMouseCapture
+        drag.Row.Opacity = 1;
+        drag.Line.Visibility = Visibility.Collapsed;
+        if (drag.Row.IsMouseCaptured)
+        {
+            drag.Row.ReleaseMouseCapture();
+        }
+    }
+
+    /// <summary>
+    /// The insertion index among the section's groups for the pointer of <paramref name="e"/>: before the first group
+    /// whose block (its heading and the members shown under it) has its middle below the pointer, else after the
+    /// last group. The line is drawn at that heading's top (after the last row for the end); none while the pointer
+    /// is outside the section's rows or the line would leave them.
+    /// </summary>
+    private static void ShowGroupTarget(GroupDrag drag, MouseEventArgs e)
+    {
+        Point p = e.GetPosition(drag.Body);
+        var tops = new List<double>(); // each heading's top, in the groups' order
+        double bottom = 0;
+        for (int i = 0; i < drag.List.Items.Count; i++)
+        {
+            if (drag.List.ItemContainerGenerator.ContainerFromIndex(i) is not FrameworkElement container)
+            {
+                continue;
+            }
+
+            double top = container.TranslatePoint(new Point(0, 0), drag.Body).Y;
+            bottom = top + container.ActualHeight;
+            if (container.DataContext is SidebarGroupViewModel)
+            {
+                tops.Add(top);
+            }
+        }
+
+        int index = tops.Count;
+        double lineY = bottom;
+        for (int g = 0; g < tops.Count; g++)
+        {
+            double end = g + 1 < tops.Count ? tops[g + 1] : bottom;
+            if (p.Y < (tops[g] + end) / 2)
+            {
+                index = g;
+                lineY = tops[g];
+                break;
+            }
+        }
+
+        bool inside = p.X >= 0 && p.X <= drag.Body.ActualWidth && p.Y >= 0 && p.Y <= drag.Body.ActualHeight;
+        drag.Target = inside && tops.Count > 0 ? index : null;
+        if (drag.Target is null || lineY < 0 || lineY > drag.Body.ActualHeight)
+        {
+            drag.Line.Visibility = Visibility.Collapsed;
+            return;
+        }
+
+        drag.Line.Margin = new Thickness(8, Math.Max(0, lineY - 1), 8, 0);
+        drag.Line.Visibility = Visibility.Visible;
     }
 
     private void OnGroupLeftUp(object sender, MouseButtonEventArgs e)
     {
         e.Handled = true;
+        if (_groupDrag is { } drag)
+        {
+            ShowGroupTarget(drag, e);
+            int? target = drag.Target;
+            EndGroupDrag();
+            _rocker.LeftUp();
+            if (target is int index)
+            {
+                GroupMoveRequested?.Invoke(drag.Group, index);
+            }
+
+            return;
+        }
+
         var pressed = _pressedGroup;
         _pressedGroup = null;
         if (_rocker.LeftUp() || _paneRocker)
@@ -610,6 +751,23 @@ public partial class SidebarView : UserControl
 
         DropLine.Margin = new Thickness(8, Math.Max(0, lineY - 1), 8, 0);
         DropLine.Visibility = Visibility.Visible;
+    }
+
+    /// <summary>A 登録グループ heading being dragged: its row (with the capture), its section's list, body and drop line.</summary>
+    private sealed class GroupDrag(SidebarGroupViewModel group, FrameworkElement row, ItemsControl list, FrameworkElement body, FrameworkElement line)
+    {
+        public SidebarGroupViewModel Group { get; } = group;
+
+        public FrameworkElement Row { get; } = row;
+
+        public ItemsControl List { get; } = list;
+
+        public FrameworkElement Body { get; } = body;
+
+        public FrameworkElement Line { get; } = line;
+
+        /// <summary>Where the group lands (null: outside the section's rows, the drop changes nothing).</summary>
+        public int? Target { get; set; }
     }
 
     private sealed class ReorderDrag
