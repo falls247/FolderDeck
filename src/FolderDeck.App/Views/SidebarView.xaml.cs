@@ -33,6 +33,12 @@ public partial class SidebarView : UserControl
     /// </summary>
     private const double PanesMaxShare = 0.25;
 
+    /// <summary>As <see cref="PanesMaxShare"/>, for the 登録ファイル rows (above 登録フォルダ: they must not push the folders down far).</summary>
+    private const double FilesMaxShare = 0.25;
+
+    /// <summary>The 登録ファイル row pressed with the left button (a release on it is a click).</summary>
+    private RegisteredFileItemViewModel? _pressedFile;
+
     private SidebarItemViewModel? _pressed;
     private Point _pressedAt;
 
@@ -84,10 +90,12 @@ public partial class SidebarView : UserControl
             _rocker.Cancel();
             _paneRocker = false;
             _pressedPane = null;
+            _pressedFile = null;
             _pressedGroup = null;
         };
         Scroller.ScrollChanged += OnRowsScrolled;
         PanesScroller.ScrollChanged += OnRowsScrolled;
+        FilesScroller.ScrollChanged += OnRowsScrolled;
         PcScroller.ScrollChanged += OnRowsScrolled;
         SizeChanged += (_, e) =>
         {
@@ -136,6 +144,12 @@ public partial class SidebarView : UserControl
     /// <summary>A 登録ペイン row was clicked (one left click: pressed and released on it).</summary>
     public event Action<RegisteredPaneItemViewModel>? PaneItemClicked;
 
+    /// <summary>A 登録ファイル row was clicked (the file opens).</summary>
+    public event Action<RegisteredFileItemViewModel>? FileItemClicked;
+
+    /// <summary>A 登録ファイル row was right-clicked (its menu).</summary>
+    public event Action<RegisteredFileItemViewModel, FrameworkElement>? FileItemContextMenu;
+
     /// <summary>A 登録ペイン row was right-clicked (its menu: 開く / 現在のペインで上書き / 名前の変更 / 削除), placed at the row.</summary>
     public event Action<RegisteredPaneItemViewModel, FrameworkElement>? PaneItemContextMenu;
 
@@ -168,6 +182,7 @@ public partial class SidebarView : UserControl
     {
         if (_vm is not null)
         {
+            _vm.FilesSection.PropertyChanged -= OnSectionChanged;
             _vm.RegisteredSection.PropertyChanged -= OnSectionChanged;
             _vm.PanesSection.PropertyChanged -= OnSectionChanged;
             _vm.PcSection.PropertyChanged -= OnSectionChanged;
@@ -176,6 +191,7 @@ public partial class SidebarView : UserControl
         _vm = vm;
         if (vm is not null)
         {
+            vm.FilesSection.PropertyChanged += OnSectionChanged;
             vm.RegisteredSection.PropertyChanged += OnSectionChanged;
             vm.PanesSection.PropertyChanged += OnSectionChanged;
             vm.PcSection.PropertyChanged += OnSectionChanged;
@@ -195,9 +211,9 @@ public partial class SidebarView : UserControl
     /// <summary>
     /// Hands the height that is left to one section (its rows scroll inside it): the 登録フォルダ
     /// rows while they are shown; else the drives; else the 登録ペイン rows (a short list, so it
-    /// stretches only when it is the one section open). The sections that do not stretch are as
-    /// high as their rows need, the 登録ペイン rows up to <see cref="PanesMaxShare"/> of the sidebar
-    /// and the drives up to <see cref="PcMaxShare"/>. While all three are folded nothing stretches:
+    /// stretches only when it is the one section open); else the 登録ファイル rows. The sections that do not stretch are as
+    /// high as their rows need, the 登録ファイル rows up to <see cref="FilesMaxShare"/>, the 登録ペイン rows up to <see cref="PanesMaxShare"/> of the sidebar
+    /// and the drives up to <see cref="PcMaxShare"/>. While all four are folded nothing stretches:
     /// the filler row takes the rest, so the headers stay stacked at the top. (The rows themselves
     /// are hidden by bindings in the XAML.)
     /// </summary>
@@ -208,15 +224,19 @@ public partial class SidebarView : UserControl
         bool pc = _vm?.PcSection.IsExpanded ?? true;
         bool pcStretches = !registered && pc;
         bool panesStretch = !registered && !pc && panes;
+        bool files = _vm?.FilesSection.IsExpanded ?? true;
+        bool filesStretch = !registered && !pc && !panes && files;
         var star = new GridLength(1, GridUnitType.Star);
+        FilesBodyRow.Height = filesStretch ? star : GridLength.Auto;
         RegisteredBodyRow.Height = registered ? star : GridLength.Auto;
         PanesBodyRow.Height = panesStretch ? star : GridLength.Auto;
         PcBodyRow.Height = pcStretches ? star : GridLength.Auto;
-        FillerRow.Height = registered || panes || pc ? new GridLength(0) : star;
+        FillerRow.Height = registered || panes || pc || files ? new GridLength(0) : star;
 
         // The limit is on the scroller, not on the row: an Auto row measures its content without a
         // limit, so the scroller would never learn that it has to scroll.
         PanesScroller.MaxHeight = panesStretch ? double.PositiveInfinity : Math.Max(0, ActualHeight * PanesMaxShare);
+        FilesScroller.MaxHeight = filesStretch ? double.PositiveInfinity : Math.Max(0, ActualHeight * FilesMaxShare);
         PcScroller.MaxHeight = pcStretches ? double.PositiveInfinity : Math.Max(0, ActualHeight * PcMaxShare);
     }
 
@@ -387,6 +407,69 @@ public partial class SidebarView : UserControl
             PaneItemContextMenu?.Invoke(item, row);
         }
     }
+
+    // ---- 登録ファイル rows (a click and a right-click, as the 登録ペイン rows) -------------------------------
+
+    private static RegisteredFileItemViewModel? FileOf(object sender) => (sender as FrameworkElement)?.DataContext as RegisteredFileItemViewModel;
+
+    private void OnFileRowLeftDown(object sender, MouseButtonEventArgs e)
+    {
+        e.Handled = true;
+        bool rightHeld = e.RightButton == MouseButtonState.Pressed;
+        _rocker.LeftDown(rightHeld, null); // never arms on these rows; a press without the right button disarms
+        if (rightHeld)
+        {
+            _paneRocker = true; // neither a click nor (on the right release) the menu
+            _pressedFile = null;
+            return;
+        }
+
+        // A double click must not open the file twice: only the first press counts.
+        _pressedFile = e.ClickCount == 1 ? FileOf(sender) : null;
+    }
+
+    private void OnFileRowLeftUp(object sender, MouseButtonEventArgs e)
+    {
+        e.Handled = true;
+        var pressed = _pressedFile;
+        _pressedFile = null;
+        if (_rocker.LeftUp() || _paneRocker)
+        {
+            return;
+        }
+
+        if (FileOf(sender) is { } item && ReferenceEquals(item, pressed))
+        {
+            FileItemClicked?.Invoke(item);
+        }
+    }
+
+    private void OnFileRowRightUp(object sender, MouseButtonEventArgs e)
+    {
+        e.Handled = true;
+        _pressedFile = null;
+        if (_rocker.RightUp() is { } armed)
+        {
+            ItemExplorerRequested?.Invoke(armed); // a folder row's gesture released here
+            _paneRocker = false;
+            return;
+        }
+
+        if (_paneRocker)
+        {
+            _paneRocker = false;
+            return;
+        }
+
+        if (sender is FrameworkElement row && FileOf(sender) is { } item)
+        {
+            FileItemContextMenu?.Invoke(item, row);
+        }
+    }
+
+    /// <summary><paramref name="node"/> is the 登録ファイル section (its header or body): a drop there registers files (<c>MainWindow.IsInFilesArea</c>).</summary>
+    public bool IsFilesArea(DependencyObject node) =>
+        ReferenceEquals(node, FilesBody) || ReferenceEquals(node, FilesHeader);
 
     // ---- 登録グループ headings and the sections' blank area ---------------------------------------------
 

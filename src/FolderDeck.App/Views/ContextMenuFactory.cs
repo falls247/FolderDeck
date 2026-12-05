@@ -162,7 +162,10 @@ public sealed class ContextMenuFactory
 
         bool pinned = _vm.IsPinned(item.Path);
         bool canRegister = item.IsFolder && !network && !inBin && item.Context != ItemContext.Sidebar && !_vm.IsRegistered(item.Path);
-        if ((!drive && !inBin) || canRegister)
+
+        // A file (a card, a row of a list, a cascade row) that is not a 登録ファイル yet.
+        bool canRegisterFile = !item.IsFolder && !drive && !network && !inBin && item.Context != ItemContext.Sidebar && !_vm.IsRegisteredFile(item.Path);
+        if ((!drive && !inBin) || canRegister || canRegisterFile)
         {
             entries.Add(MenuEntry.Separator);
         }
@@ -177,6 +180,11 @@ public sealed class ContextMenuFactory
             // Any folder that is not on the sidebar yet (a card of 最近の履歴 / よく使う項目, a card or
             // row inside a folder, a flyout header) can be put there.
             entries.Add(new("登録フォルダに追加", AddGlyph, !disabled, () => _ = _vm.AddToRegisteredAsync(item)));
+        }
+
+        if (canRegisterFile)
+        {
+            entries.Add(new("登録ファイルに追加", AddGlyph, !disabled, () => _ = _vm.AddToRegisteredFilesAsync(item)));
         }
 
         if (MainViewModel.CanDelete(item))
@@ -570,6 +578,28 @@ public sealed class ContextMenuFactory
             entries.RemoveAt(0);
         }
 
+        Open(Render(entries, target));
+    }
+
+    /// <summary>
+    /// The menu of a 登録ファイル row of the sidebar: 開く, エクスプローラーで表示, パスをコピー, 上に移動 / 下に移動,
+    /// 登録の解除 (also for a missing file: that is how it gets off the sidebar).
+    /// </summary>
+    public void ShowRegisteredFile(RegisteredFileItemViewModel row, FrameworkElement target)
+    {
+        var (index, count) = _vm.RegisteredFilePosition(row);
+        var item = row.ToItemRef();
+        var entries = new List<MenuEntry>
+        {
+            new("開く", OpenGlyph, true, () => _ = _vm.OpenRegisteredFileAsync(row), IsDefault: true),
+            new("エクスプローラーで表示", ExplorerGlyph, !row.IsDisabled, () => _ = _vm.ShowInExplorerAsync(item)),
+            new("パスをコピー", CopyGlyph, true, () => _vm.CopyPath(item)),
+            MenuEntry.Separator,
+            new("上に移動", MoveUpGlyph, index > 0, () => _vm.StepRegisteredFile(row, -1)),
+            new("下に移動", MoveDownGlyph, index >= 0 && index < count - 1, () => _vm.StepRegisteredFile(row, +1)),
+            MenuEntry.Separator,
+            new("登録の解除", RemoveGlyph, true, () => _vm.UnregisterFile(row)),
+        };
         Open(Render(entries, target));
     }
 

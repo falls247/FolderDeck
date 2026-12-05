@@ -258,6 +258,42 @@ public class RegisteredFoldersStoreTests
     }
 
     [Fact]
+    public void FileStore_RegistersFilesOnly_AndRoundTrips()
+    {
+        using var tmp = new TempDir();
+        string folder = tmp.MakeDir("資料");
+        string file = tmp.MakeFile(Path.Combine("資料", "見積.xlsx"));
+        var store = new RegisteredFoldersStore(tmp.Combine(RegisteredFoldersStore.FilesFileName), FakeClock.Fixed(), PathKind.File);
+        store.Load();
+
+        Assert.Equal(RegisterOutcome.Added, store.Register(file, RealFileSystem.Instance).Outcome);
+        Assert.Equal(RegisterOutcome.AlreadyRegistered, store.Register($"\"{file}\"", RealFileSystem.Instance).Outcome);
+        var folderResult = store.Register(folder, RealFileSystem.Instance);
+        Assert.Equal(RegisterOutcome.NotFound, folderResult.Outcome);
+        Assert.StartsWith("ファイルが見つかりません: ", folderResult.Error);
+        store.Flush();
+
+        var reloaded = new RegisteredFoldersStore(store.FilePath, FakeClock.Fixed(), PathKind.File);
+        reloaded.Load();
+        Assert.Equal([file], reloaded.Folders.Select(f => f.Path));
+    }
+
+    [Fact]
+    public void FileStore_Repath_FollowsTheFolderTheFileIsIn()
+    {
+        using var tmp = new TempDir();
+        string folder = tmp.MakeDir("資料");
+        string file = tmp.MakeFile(Path.Combine("資料", "a.txt"));
+        var store = new RegisteredFoldersStore(tmp.Combine(RegisteredFoldersStore.FilesFileName), FakeClock.Fixed(), PathKind.File);
+        store.Load();
+        string id = store.Register(file, RealFileSystem.Instance).Folder!.Id;
+
+        string moved = tmp.Combine("資料2");
+        Assert.Equal(1, store.Repath(folder, moved));
+        Assert.Equal(Path.Combine(moved, "a.txt"), store.FindById(id)!.Path);
+    }
+
+    [Fact]
     public void RegisterMany_SummarizesResults_AndKeepsOrder()
     {
         var (tmp, store, folder) = Create();

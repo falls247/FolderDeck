@@ -10,6 +10,8 @@ public static class PathTools
     public const string MsgNotAbsolute = "絶対パスで指定してください: {0}";
     public const string MsgFolderNotFound = "フォルダが見つかりません: {0}";
 
+    public const string MsgFileNotFound = "ファイルが見つかりません: {0}";
+
     private const string Quotes = "\"'“”‘’";
 
     /// <summary>

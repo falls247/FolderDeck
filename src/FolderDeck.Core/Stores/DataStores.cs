@@ -9,6 +9,7 @@ public sealed class DataStores
     {
         DataDirectory = dataDirectory;
         Registered = new RegisteredFoldersStore(Path.Combine(dataDirectory, RegisteredFoldersStore.DefaultFileName), clock);
+        Files = new RegisteredFoldersStore(Path.Combine(dataDirectory, RegisteredFoldersStore.FilesFileName), clock, PathKind.File);
         History = new HistoryStore(Path.Combine(dataDirectory, HistoryStore.DefaultFileName), clock);
         Pins = new PinStore(Path.Combine(dataDirectory, PinStore.DefaultFileName), clock);
         Excluded = new ExcludedStore(Path.Combine(dataDirectory, ExcludedStore.DefaultFileName), clock);
@@ -24,6 +25,9 @@ public sealed class DataStores
 
     public RegisteredFoldersStore Registered { get; }
 
+    /// <summary>登録ファイル: files listed above 登録フォルダ, opened with a click.</summary>
+    public RegisteredFoldersStore Files { get; }
+
     public HistoryStore History { get; }
 
     public PinStore Pins { get; }
@@ -38,7 +42,7 @@ public sealed class DataStores
     /// <summary>登録ペイン: saved pane groups.</summary>
     public RegisteredPanesStore Panes { get; }
 
-    public IEnumerable<StoreBase> All => [Registered, History, Pins, Excluded, Settings, CardOrders, Panes];
+    public IEnumerable<StoreBase> All => [Registered, Files, History, Pins, Excluded, Settings, CardOrders, Panes];
 
     /// <summary>Loads every store (blocking I/O).</summary>
     public void LoadAll()

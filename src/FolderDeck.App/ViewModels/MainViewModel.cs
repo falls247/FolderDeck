@@ -54,6 +54,9 @@ public interface IMainView
 
     IReadOnlyList<string>? PickFolders();
 
+    /// <summary>Files to register as 登録ファイル (the open dialog, several at once); null when cancelled.</summary>
+    IReadOnlyList<string>? PickFiles();
+
     bool ShowSettings(SettingsViewModel settings);
 
     /// <summary>Switches the colours to the theme chosen in the settings (system / light / dark).</summary>
@@ -232,6 +235,7 @@ public sealed partial class MainViewModel : ObservableObject
         _detailsColumnOrder = DetailsColumnRules.NormalizeOrder(settings.DetailsColumnOrder);
         _detailsExtraColumns = DetailsPropertyColumns.NormalizeShown(settings.DetailsExtraColumns);
         QuickSection = NewSection(SidebarSections.Quick, "クイック アクセス", settings);
+        FilesSection = NewSection(SidebarSections.Files, "登録ファイル", settings);
         RegisteredSection = NewSection(SidebarSections.Registered, "登録フォルダ", settings);
         PanesSection = NewSection(SidebarSections.Panes, "登録ペイン", settings);
         PcSection = NewSection(SidebarSections.Pc, "PC", settings);
@@ -516,6 +520,7 @@ public sealed partial class MainViewModel : ObservableObject
             restoredOf[i] = tab;
         }
 
+        RefreshRegisteredFiles();
         RefreshRegistered();
         RefreshRegisteredPanes();
         _ = DriveList.RefreshAsync(recheck: false); // not awaited: a drive that does not answer must not delay the first tab
@@ -1325,6 +1330,7 @@ public sealed partial class MainViewModel : ObservableObject
             tab.IsStale = true; // the hidden tabs list again when they are shown
         }
 
+        RefreshRegisteredFiles(recheck: true);
         RefreshRegistered(recheck: true);
         _ = DriveList.RefreshAsync(recheck: true);
         RefreshRegisteredPanes();
@@ -3859,7 +3865,7 @@ public sealed partial class MainViewModel : ObservableObject
 
         if (drag.RegisterOnDrop)
         {
-            _ = RegisterDroppedAsync(drag.Paths);
+            _ = drag.RegisterAsFiles ? RegisterDroppedFilesAsync(drag.Paths) : RegisterDroppedAsync(drag.Paths);
             return;
         }
 
@@ -4444,14 +4450,15 @@ public sealed partial class MainViewModel : ObservableObject
         ReportSummary(summary, extra);
     }
 
-    private void ReportRegisterResult(RegisterResult result)
+    /// <param name="changed">What follows an added entry; null: the 登録フォルダ rows.</param>
+    private void ReportRegisterResult(RegisterResult result, Action? changed = null)
     {
         string name = result.Path is null ? result.Input : PathTools.DisplayName(result.Path);
         switch (result.Outcome)
         {
             case RegisterOutcome.Added:
                 Message.Success($"「{name}」を登録しました。");
-                RegisteredChanged();
+                (changed ?? RegisteredChanged)();
                 break;
             case RegisterOutcome.AlreadyRegistered:
                 Message.Info($"「{name}」は登録済みです。");
@@ -4462,7 +4469,8 @@ public sealed partial class MainViewModel : ObservableObject
         }
     }
 
-    private void ReportSummary(RegisterSummary summary, string? extra)
+    /// <param name="changed">What follows added entries; null: the 登録フォルダ rows.</param>
+    private void ReportSummary(RegisterSummary summary, string? extra, Action? changed = null)
     {
         string text = summary.ToMessage() + (extra ?? string.Empty);
         if (summary.Errors.Any())
@@ -4480,7 +4488,7 @@ public sealed partial class MainViewModel : ObservableObject
 
         if (summary.Added > 0)
         {
-            RegisteredChanged();
+            (changed ?? RegisteredChanged)();
         }
     }
 

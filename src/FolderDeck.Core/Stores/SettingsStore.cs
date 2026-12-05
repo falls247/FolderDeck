@@ -216,6 +216,9 @@ public static class SidebarSections
     /// <summary>クイック アクセス: 最近の履歴 and よく使う項目.</summary>
     public const string Quick = "quick";
 
+    /// <summary>登録ファイル (registered_files.json), above 登録フォルダ.</summary>
+    public const string Files = "files";
+
     /// <summary>登録フォルダ.</summary>
     public const string Registered = "registered";
 
@@ -225,7 +228,7 @@ public static class SidebarSections
     /// <summary>PC: the drives.</summary>
     public const string Pc = "pc";
 
-    public static IReadOnlyList<string> All { get; } = [Quick, Registered, Panes, Pc];
+    public static IReadOnlyList<string> All { get; } = [Quick, Files, Registered, Panes, Pc];
 }
 
 /// <summary>settings.json (§13.2). Missing keys keep these defaults.</summary>
